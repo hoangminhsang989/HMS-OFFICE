@@ -1,0 +1,21 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = -3x - 2\u000bR² = 1",
+  "fixture_id": "fx_trend_lin_neg_neg",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "y_values": [
+    -5.0,
+    -8.0,
+    -11.0,
+    -14.0
+  ]
+}

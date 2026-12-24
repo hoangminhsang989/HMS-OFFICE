@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 0.9263e0.996x\u000bR² = 1",
+  "fixture_id": "fx_trend_exp_std",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "exponential",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    2.5,
+    6.8,
+    18.4,
+    50.1,
+    134.0
+  ]
+}

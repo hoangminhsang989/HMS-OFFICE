@@ -1,0 +1,19 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = -3E+20ln(x)\u000bR² = #N/A",
+  "fixture_id": "fx_trend_log_neg_2p5e200_clip6",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "logarithmic",
+  "x_values": [
+    1.0,
+    2.718281828459045,
+    7.3890560989306495
+  ],
+  "y_values": [
+    0.0,
+    -2.5e+200,
+    -5e+200
+  ]
+}

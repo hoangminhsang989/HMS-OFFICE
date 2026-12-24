@@ -1,0 +1,21 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1E-04x + 1E-04\u000bR² = 1",
+  "fixture_id": "fx_trend_lin_15sigfig_9p5e_5",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "y_values": [
+    0.00019490000000000002,
+    0.0002899,
+    0.0003849,
+    0.0004799
+  ]
+}

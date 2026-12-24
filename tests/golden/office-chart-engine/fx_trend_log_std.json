@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1.9964ln(x) + 1.0065\u000bR² = 1",
+  "fixture_id": "fx_trend_log_std",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "logarithmic",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    1.0,
+    2.4,
+    3.2,
+    3.78,
+    4.21
+  ]
+}

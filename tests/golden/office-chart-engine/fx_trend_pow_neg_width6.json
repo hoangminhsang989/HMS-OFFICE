@@ -1,0 +1,21 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 5x-0.123\u000bR² = 1",
+  "fixture_id": "fx_trend_pow_neg_width6",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "power",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "y_values": [
+    5.0,
+    4.589929819612959,
+    4.365827003281954,
+    4.213491149794451
+  ]
+}

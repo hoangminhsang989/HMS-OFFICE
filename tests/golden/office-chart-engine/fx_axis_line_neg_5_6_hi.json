@@ -1,0 +1,23 @@
+{
+  "category": "autoscale_linear",
+  "chart_kind": "line",
+  "expected_y_axis": {
+    "crosses_at": -75.0,
+    "log_base": null,
+    "major": 5.0,
+    "major_auto": true,
+    "max": -75.0,
+    "max_auto": true,
+    "min": -105.0,
+    "min_auto": true,
+    "minor": 1.0,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_axis_line_neg_5_6_hi",
+  "values": [
+    -100.0,
+    -83.34
+  ],
+  "x_values": null
+}

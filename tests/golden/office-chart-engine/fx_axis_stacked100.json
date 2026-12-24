@@ -1,0 +1,31 @@
+{
+  "category": "autoscale_linear",
+  "chart_kind": "column_stacked100",
+  "expected_y_axis": {
+    "crosses_at": 0.0,
+    "log_base": null,
+    "major": 0.1,
+    "major_auto": true,
+    "max": 1.0,
+    "max_auto": true,
+    "min": 0.0,
+    "min_auto": true,
+    "minor": 0.02,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_axis_stacked100",
+  "values": [
+    [
+      10.0,
+      20.0,
+      30.0
+    ],
+    [
+      40.0,
+      50.0,
+      60.0
+    ]
+  ],
+  "x_values": null
+}

@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="3" y="4" width="12" height="3.2" rx="1" fill="{{BLUE}}"/><rect x="3" y="9" width="12" height="3.2" rx="1" fill="{{DANGER}}"/><rect x="3" y="14" width="12" height="3.2" rx="1" fill="{{ACCENT}}"/><circle cx="17.5" cy="17.5" r="4.2" fill="{{DANGER_TINT}}" stroke="{{DANGER}}" stroke-width="1.4"/><path d="M15.8 17.5 H19.2" stroke="{{DANGER}}" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

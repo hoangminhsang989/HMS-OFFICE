@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="sheetBase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#185C37"/>
+      <stop offset="100%" stop-color="#0D4024"/>
+    </linearGradient>
+    <linearGradient id="cellTopRight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3FE08E"/>
+      <stop offset="100%" stop-color="#21A366"/>
+    </linearGradient>
+    <linearGradient id="cellMid" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#21A366"/>
+      <stop offset="100%" stop-color="#107C41"/>
+    </linearGradient>
+    <linearGradient id="badgeCard" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#188A4B"/>
+      <stop offset="100%" stop-color="#0B4F2A"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main Fluent layered workbook base -->
+  <rect x="64" y="24" width="168" height="208" rx="22" fill="url(#sheetBase)"/>
+  <!-- Upper right bright emerald tile -->
+  <path d="M148 24 H210 A22 22 0 0 1 232 46 V94 H148 Z" fill="url(#cellTopRight)"/>
+  <!-- Middle row cells -->
+  <rect x="76" y="94" width="72" height="68" fill="#146B3B"/>
+  <rect x="148" y="94" width="84" height="68" fill="url(#cellMid)"/>
+  <!-- Lower right cell -->
+  <path d="M148 162 H232 V210 A22 22 0 0 1 210 232 H148 Z" fill="#107C41"/>
+  <!-- Soft cell divider hairlines -->
+  <rect x="64" y="92" width="168" height="4" fill="#0B3B20" fill-opacity="0.35"/>
+  <rect x="64" y="160" width="168" height="4" fill="#0B3B20" fill-opacity="0.35"/>
+  <rect x="146" y="24" width="4" height="208" fill="#0B3B20" fill-opacity="0.30"/>
+  <!-- Outer top subtle highlight -->
+  <rect x="65" y="25" width="166" height="206" rx="21" fill="none" stroke="url(#shine)" stroke-width="2"/>
+
+  <!-- Drop shadow behind elevated H monogram card -->
+  <rect x="26" y="68" width="128" height="128" rx="24" fill="#052413" fill-opacity="0.38"/>
+
+  <!-- Front elevated Fluent emblem card -->
+  <rect x="22" y="62" width="128" height="128" rx="24" fill="url(#badgeCard)"/>
+  <rect x="23" y="63" width="126" height="126" rx="23" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2"/>
+
+  <!-- Geometric stylized 'H' monogram formed by twin spreadsheet columns & bridge bar -->
+  <path fill="#FFFFFF" d="
+    M 51 88
+    A 5 5 0 0 1 56 83
+    H 71
+    A 5 5 0 0 1 76 88
+    V 117
+    H 98
+    V 88
+    A 5 5 0 0 1 103 83
+    H 118
+    A 5 5 0 0 1 123 88
+    V 164
+    A 5 5 0 0 1 118 169
+    H 103
+    A 5 5 0 0 1 98 164
+    V 136
+    H 76
+    V 164
+    A 5 5 0 0 1 71 169
+    H 56
+    A 5 5 0 0 1 51 164
+    Z"/>
+  <!-- Subtle emerald notch highlight on right leg to evoke cell grid connection -->
+  <rect x="98" y="117" width="25" height="6" rx="2" fill="#6EE7B7" fill-opacity="0.72"/>
+</svg>

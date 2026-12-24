@@ -1,0 +1,25 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1x3 - 2x2 + 2x + 1\u000bR² = 1",
+  "fixture_id": "fx_trend_poly3_exact_lu",
+  "forced_intercept": null,
+  "order": 3,
+  "trend_type": "polynomial",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0,
+    6.0
+  ],
+  "y_values": [
+    2.0,
+    5.0,
+    16.0,
+    41.0,
+    86.0,
+    157.0
+  ]
+}

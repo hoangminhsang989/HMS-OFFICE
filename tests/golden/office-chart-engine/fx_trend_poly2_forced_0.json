@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1.178x2 + 0.0684x\u000bR² = 1",
+  "fixture_id": "fx_trend_poly2_forced_0",
+  "forced_intercept": 0.0,
+  "order": 2,
+  "trend_type": "polynomial",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    1.2,
+    4.9,
+    10.8,
+    19.1,
+    29.8
+  ]
+}

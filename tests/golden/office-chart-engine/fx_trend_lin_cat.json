@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "line",
+  "expected_label_text": "y = 10.7x - 0.1\u000bR² = 0.9921",
+  "fixture_id": "fx_trend_lin_cat",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    10.0,
+    22.0,
+    31.0,
+    45.0,
+    52.0
+  ]
+}

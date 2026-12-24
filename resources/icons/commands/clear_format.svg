@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 18 L9 6 L14 18 M6 14 H12" fill="none" stroke="{{FG}}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 15 L18 11 L21 14 L17 18 Z M13 18 H20" fill="none" stroke="{{DANGER}}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>

@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1.9982x\u000bR² = 0.9995",
+  "fixture_id": "fx_trend_lin_forced_0",
+  "forced_intercept": 0.0,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    2.1,
+    3.9,
+    6.2,
+    8.1,
+    9.8
+  ]
+}

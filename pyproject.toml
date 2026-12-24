@@ -1,0 +1,34 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "hms-office"
+version = "0.1.0"
+description = "HMS-ESUITE unified productivity suite (HMS-EDOC, HMS-ESHOW, HMS-EMAIL, HMS-EDATA, HMS-EPRINT, HMS-ENOTE, HMS-ECELL Hub)"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.8",
+    "cryptography>=42.0",
+    "lxml>=5.0",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+hms-esuite = "hms_office.hub.__main__:main"
+hms-edoc = "hms_office.werd.__main__:main"
+hms-eshow = "hms_office.ppoint.__main__:main"
+hms-email = "hms_office.outlok.__main__:main"
+hms-edata = "hms_office.axess.__main__:main"
+hms-eprint = "hms_office.publi.__main__:main"
+hms-enote = "hms_office.onote.__main__:main"
+
+[tool.maturin]
+module-name = "hms_office_core"
+python-packages = ["hms_office"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+addopts = "--basetemp=.pytest_tmp"

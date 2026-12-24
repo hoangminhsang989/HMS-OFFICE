@@ -1,0 +1,31 @@
+{
+  "total_pages_stat": 4,
+  "section_count": 1,
+  "footnote_count": 1,
+  "sections": [
+    {
+      "section_index": 1,
+      "section_start_enum": 2,
+      "orientation": 0,
+      "page_width_pt": 612.0,
+      "page_height_pt": 792.0,
+      "top_margin_pt": 72.0,
+      "bottom_margin_pt": 72.0,
+      "left_margin_pt": 72.0,
+      "right_margin_pt": 72.0,
+      "gutter_pt": 36.0,
+      "gutter_pos_enum": 1,
+      "mirror_margins": 0,
+      "book_fold_printing": 0,
+      "book_fold_rev_printing": 0,
+      "two_pages_on_one": 0,
+      "vertical_alignment_enum": 0,
+      "text_columns_count": 1,
+      "start_physical_page": 1,
+      "start_adjusted_page": 1,
+      "end_physical_page": 1,
+      "start_x_pt": 72.0,
+      "start_y_pt": 108.0
+    }
+  ]
+}

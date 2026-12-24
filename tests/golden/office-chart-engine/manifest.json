@@ -1,0 +1,900 @@
+{
+  "tool_slug": "office-chart-engine",
+  "target_binary": "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\CHART.DLL",
+  "target_sha256": "25DDC76865E223121E399A4B40D6936DDA90FB1ADCD936DC68754FF74CB25627",
+  "spec_path": "docs/specs/office-chart-engine.md",
+  "equivalence_bar": "exact IEEE-754 float/int + exact DataLabel.Text string parity",
+  "total_fixtures": 127,
+  "all_two_run_deterministic": true,
+  "fixtures": [
+    {
+      "fixture_id": "fx_axis_area_85_100",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_area_85_100.json",
+      "sha256": "cfd958d830dd45edaf4dabf17307f9e20aeefa27e6a752f4b0edbf867d83fd3d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_bar_85_100",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_bar_85_100.json",
+      "sha256": "3dce8dee210ad44095d2765aa219f0351fbc3acff231e1c18c352cf3cd5bc210",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_cap_auto_1001_m0p5",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_cap_auto_1001_m0p5.json",
+      "sha256": "6294005d2f75b5cd1262a2291ddc72e422a7b3915cbc87827f1a031b1caf5025",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_cap_fixed_1000_m0p5",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_cap_fixed_1000_m0p5.json",
+      "sha256": "3e283bb785b2da2bfc42dbc99a348315a4329a638fb17cedfc2d3f905da9b33e",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_cap_high_900_1000_m0p2",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_cap_high_900_1000_m0p2.json",
+      "sha256": "59afc62f748d43649916d55df38f3370db9fed2d67af7d08c4e6ee1e3b8288a0",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_cap_high_900_1000_m0p3",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_cap_high_900_1000_m0p3.json",
+      "sha256": "f574e9f065435fd46dc6428ff0869c889cdedd361c8cc8f0a40f5fcab967d4d0",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_close_equal",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_close_equal.json",
+      "sha256": "12d0b035364e7e44b20a73be1f22ea69e1308f0499120c98a09f1d77cdc9b555",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_col_85_100",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_col_85_100.json",
+      "sha256": "8775ee09329b1b0ac887784cb0a30f7fc7b36e018fca923b6c1f7afb3f029d2c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_crossed_max_50_m0p5",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_crossed_max_50_m0p5.json",
+      "sha256": "158bac7c51d1eca762ad407f5bbad9b43185474c9f9132b1a8f13f73c654fe87",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_crossed_max_50_m10",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_crossed_max_50_m10.json",
+      "sha256": "cb88b4f20002bdc4d97b523c72bef99a91cc2cad66e11e755e4857e6df44fd51",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_crossed_min_neg50_m0p5",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_crossed_min_neg50_m0p5.json",
+      "sha256": "eb6f07de0881db6b7b920500b5cfcf198cc3f76d20311c7dd8d512be96303700",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_crossed_min_neg50_m10",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_crossed_min_neg50_m10.json",
+      "sha256": "c97e0f594fa74209c04151abddfe81a1337e5b58ae684dfc816f087ff91ef664",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_equal_pos",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_equal_pos.json",
+      "sha256": "b0dfe4c28e6a09fd3271f8e4689fb6fa3b7582eba19ce922d0ec850f97a83c6f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_huge_vals",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_huge_vals.json",
+      "sha256": "d8a82f3b91b2b0e8bf812d2981132fbb761bcdce14492ec8f0fce8d3adb1ecdd",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_5_6_hi",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_5_6_hi.json",
+      "sha256": "48b1e6eee1d1c36ed28e55653e93e53b2b4536f836f3a6bb8871a74de0aa3c8b",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_5_6_lo",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_5_6_lo.json",
+      "sha256": "5c6f1f49287e17c8608156e26f73870a770113b2b5e2cf379d936959b8a19024",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_5pct_pad_hi",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_5pct_pad_hi.json",
+      "sha256": "73fb19c2365301402c8dec23432182e200e3eeabf38b399d3ab6065a426f5fcd",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_5pct_pad_lo",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_5pct_pad_lo.json",
+      "sha256": "383bde4e74054e493e87f9d9310bb79fe21d6c249f5435eec7c23d5a37966470",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_mixed_asym",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_mixed_asym.json",
+      "sha256": "78016406d8785b5cd452d130bac61035efc68fe3f74433778786b19898c2fe12",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_neg_5_6_hi",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_neg_5_6_hi.json",
+      "sha256": "ceeb4970aa885320a067267de9b1b35f71b656418e87f34e62398fce46719e78",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_line_neg_5_6_lo",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_line_neg_5_6_lo.json",
+      "sha256": "49d943e07f91766298337afad63b5f34cfaac74afe9406f33d6d4761a9dfeff1",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_major_15_high",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_major_15_high.json",
+      "sha256": "2f7200b7013633c732cd9650061f9d38967c4dcdc3b2360d648eb1a8a247785d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_major_25",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_major_25.json",
+      "sha256": "9d259b51bd86f1809dac8ed477dd438b72cd9c76da8aea8d1931c29dad2ff1bc",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_max_80",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_max_80.json",
+      "sha256": "cf7660f62947ca89804f7b83422c22d6c644aa682a215501d5c8308c20b48c90",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_min0_max77",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_min0_max77.json",
+      "sha256": "bef97e2b68aa31d7044063aa968d49f235217d0fc718c723a8fe7818349b2880",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_min50_above",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_min50_above.json",
+      "sha256": "e76a9da2abfd33bb8ccfdae0a61ac53007ecd884690da8c78cd8e51218ed0a46",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_min50_maj0p5",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_min50_maj0p5.json",
+      "sha256": "f45185a17830a0477423801c072a3292c1c52910971eb1f163e05fb54ead2646",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_min_20",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_min_20.json",
+      "sha256": "cbda015d3b976111952be0460b1edd083f45ab6ddf10cf4b4222c053a47e306c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_min_neg50",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_min_neg50.json",
+      "sha256": "69248dbe2774ec3d550dff60bf99cb6126db346c4c8d0d73d4535734ee134307",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_minor_10_nopromote",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_minor_10_nopromote.json",
+      "sha256": "0d69f03f5c9e3ffa07b03775043a0cb899a49552cebe8c232bbcd57f0fbef5ff",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_minor_40_promote",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_minor_40_promote.json",
+      "sha256": "82b4e362b8ea853927d6cd7149c94f9169dcb826530ad75c4b2cf42d17cc1e25",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_manual_minor_50_promote",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_manual_minor_50_promote.json",
+      "sha256": "534ddf99f423c71dc53c536f5c53718d3cb4c2fed8aaec919dca38b03e085488",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_crossed_100_95",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_crossed_100_95.json",
+      "sha256": "cb5e6a0dcf45ebf64ba7d99b9544571a6f06085a07e55e3db6063eb48a68ea16",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_crossed_neg10_neg50",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_crossed_neg10_neg50.json",
+      "sha256": "92f0861d33cbedc79f5f38fdf301963a6f16209d98321ccc609018f9de9bee57",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_equal_0_0",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_equal_0_0.json",
+      "sha256": "86d4e36365982abec27fccda75df8c6a60db3ca36d3b1c885af557d18db15ed3",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_equal_10_10",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_equal_10_10.json",
+      "sha256": "b22c2e18ce5f24d10bc65962c7147a5722b668016625c229d7407f7177507904",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_equal_10_maj3",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_equal_10_maj3.json",
+      "sha256": "f540d9c835977536d2353db790d5e09313ab37db22f1629344ef45e464a9d077",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_ooxml_equal_neg10",
+      "category": "autoscale_manual_override",
+      "path": "tests/golden/office-chart-engine/fx_axis_ooxml_equal_neg10.json",
+      "sha256": "d772a669ce1946fa3f9294deb367bf51261ba2241f576bea11bb8a284a7d01a0",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_scatter_5_6_hi",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_scatter_5_6_hi.json",
+      "sha256": "ae908edbdf083eab7b4b93fa9210dae3e8a497322709aafaa78cd5239b20093a",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_scatter_5_6_lo",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_scatter_5_6_lo.json",
+      "sha256": "f7239057500f6940b6b76a8638bb26b754f8e477f87cabb9f419162b3f7a3420",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_single_neg",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_single_neg.json",
+      "sha256": "0bb2b0c085200c308743bc47b496fc0e7a698339cc4dbbb5083307c4fb7f8d40",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_single_pos",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_single_pos.json",
+      "sha256": "bf175f20d66e1ff9c12610f6402f4ba15ac18e7e4eca0525ec3b3eaf8b436515",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_single_zero",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_single_zero.json",
+      "sha256": "de2fefd8efca6e0ca8a17160d0f009f2a3cc0a4ead3434303a8566591ebeadc7",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_stacked100",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_stacked100.json",
+      "sha256": "7e5ce57f981bd801e7b2fe9dee189de5de24f1fc2ee42a132e4ac375daea0424",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_stacked_high",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_stacked_high.json",
+      "sha256": "b8845f74814b7898bbcec96f5e75f0b9e2de92724a8a0cc196770266c2a4fc16",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_stacked_mixed",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_stacked_mixed.json",
+      "sha256": "54c69da75ad37ab7e5b6e3e171148abadd1cf7c5d856d22a7cfa9ce9a2cf546a",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_stacked_pos",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_stacked_pos.json",
+      "sha256": "acf9f721f7b21e3e6b43f46fc9588a3281344391a0121840a21500f6a0f6987d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_axis_tiny_span",
+      "category": "autoscale_linear",
+      "path": "tests/golden/office-chart-engine/fx_axis_tiny_span.json",
+      "sha256": "50454ecb70b5fa2f3627be34faa8f6985d3dcba01bfecbb3fd2e77a82fd2ce8d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_fixed_25_both",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_fixed_25_both.json",
+      "sha256": "3b266f7dab8e96288dc5fb2eecc667ec04313741653112dbbebe145b235fc378",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_fixed_25_minus",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_fixed_25_minus.json",
+      "sha256": "3127cce25b3f3d57718d68acb58272fd6d9076561ad61697d185e38bbcd749fd",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_fixed_25_plus",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_fixed_25_plus.json",
+      "sha256": "89f1ed8fb3e25a6f1a975c3946ed2c357119ae07eed2ef1435d10a068e425b57",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_pct_25_neg_minus",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_pct_25_neg_minus.json",
+      "sha256": "8e4d2ff9b409c1c5e3970bef4a59da1fab6f4e52fa3633e58349c8327ffaff35",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_pct_25_neg_plus",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_pct_25_neg_plus.json",
+      "sha256": "dd6eb3cfcc95ba5e0b2d518627378a403dc812e2d721b92ea9c38b0746581d04",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_pct_50_neg",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_pct_50_neg.json",
+      "sha256": "c5e65bbc12fbf79ad0007fb8ba57919fe7522ae62bcd2acc4a2588f2971bf731",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_pct_50_pos",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_pct_50_pos.json",
+      "sha256": "a448bbee6615e70f5e7101e20583f3afc48a36e3cd1dc383606f44d5732e9405",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stderr_both_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stderr_both_skew.json",
+      "sha256": "c18c7498d2b38ae69fe38341d3c1ab78fb1b9743ed2527a15bfd75ddd85a65f4",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stderr_plus_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stderr_plus_skew.json",
+      "sha256": "39eaaff9ff7c5e2383716afef71b9b24138887e02fdf49890f8e96975f8b9449",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_1_both_high",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_1_both_high.json",
+      "sha256": "79c1dd257883043ae8b4f54d6b2a8d54d59872336cea1e07ef3b8c66f68d6cec",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_1_both_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_1_both_skew.json",
+      "sha256": "7949cb83eda580272fbbbdfed488bee5d07ac6f5d6de677affd118ceb25554bf",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_1_minus_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_1_minus_skew.json",
+      "sha256": "9d4d3667b940ee1cd0ffb80be9857530f90ea9789906a11914f5360fe781f000",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_1_plus_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_1_plus_skew.json",
+      "sha256": "2553da4905d48cc45fe2552a3157d553c4d5bc94d7b0ff69d4d7e82a53ba97df",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_2_both_skew",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_2_both_skew.json",
+      "sha256": "452440355705d077edc0c45f8c686d17ef4a2e8c228586637aec4ea26e5d376c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_3_both_high",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_3_both_high.json",
+      "sha256": "9ccd045609987fa045e365ffcb769a91ac558345cfc7819c8593f5af28e1c2c8",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_err_stdev_n1_noop",
+      "category": "error_bars",
+      "path": "tests/golden/office-chart-engine/fx_err_stdev_n1_noop.json",
+      "sha256": "e190f262350ce57067ff440e215557c3ccf06e6ae12878ba5cb94b8efbda6125",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_1e13_14ticks",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_1e13_14ticks.json",
+      "sha256": "8d5e89e8c14502ddd08db318a2b42a609122edad6763816355d7821cdb3b82f8",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_1e14_14ticks",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_1e14_14ticks.json",
+      "sha256": "5f7d039860e94dbaa85ec191d0d8864420d2f148fd23f81bfd06ea7172d78ef0",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_all_sub1",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_all_sub1.json",
+      "sha256": "96775b3f30d9f691902c69739614a67a396d030cf4ea0e09ce9ec63a5dca2f7d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_equal",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_equal.json",
+      "sha256": "95e80fab87086f145e4b978ca770fce8811d43c7a725d1a09ed953f498dbf678",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_high_5_6",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_high_5_6.json",
+      "sha256": "58230556371a461dfdc65ebbb0c4532ed04406980ce8cd57ce66c562ca4e7e6f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_invalid_nonpos",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_invalid_nonpos.json",
+      "sha256": "b50a219608cfa5a8ff2f10ba03db9ebb44c7aec498eec6df65723d6c5d32929e",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_std",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_std.json",
+      "sha256": "a30392cdb992d529a22f7346faf6df8d05df89ae80d27e36c07ea1e00daef868",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_sub1",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_sub1.json",
+      "sha256": "fd7df68403d4262415f372c31f3e5bf00f9e6425f3277fb850aada5484cd1384",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base10_wide",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base10_wide.json",
+      "sha256": "17d0a282e44c4891cc86e5bc4fd268fe03eb730ecc7007b661d9060008573931",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_base2_std",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_base2_std.json",
+      "sha256": "316768427f88cfd8168a54bde2a7c15b2bd8b8537afede6ab72d8a2295f12ee8",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_crossed_max_100",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_crossed_max_100.json",
+      "sha256": "878b8ef9d07b29567a959d4fe66dd6ffe17a1fb94076813e49b0d23045b4c71c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_crossed_max_1e8",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_crossed_max_1e8.json",
+      "sha256": "9d422eb614e3eaf37e2360d6981078a6d37868888c6f0f9cc959aafe5a06bb8b",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_crossed_min_0p01",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_crossed_min_0p01.json",
+      "sha256": "a62f4cf7935c48e0dd52084eb296b94c324a236f3213c702c1cb9c9271bb4c50",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_crossed_min_1e_8",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_crossed_min_1e_8.json",
+      "sha256": "56797b7bd4003b649f771fe4c8af8331f3b7b5b4894893ed466f04f0e99326b9",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_line_5_6_exact_neg",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_line_5_6_exact_neg.json",
+      "sha256": "d0e89a0cf29507c045814af88647f426fb75f1ad6303f96d36df0a6e56c11c3b",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_line_5_6_exact_pos",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_line_5_6_exact_pos.json",
+      "sha256": "32a75e2c0fc213b298c0e98d5a47c2b6ad4587b19af0de65dd414adf2c791fea",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_scatter_5_6_exact_neg",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_scatter_5_6_exact_neg.json",
+      "sha256": "e98e84613e9a382b35098ebd08de76987ddcc61191ffd0f92c10d3781e15ed79",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_log_scatter_5_6_exact_pos",
+      "category": "autoscale_log",
+      "path": "tests/golden/office-chart-engine/fx_log_scatter_5_6_exact_pos.json",
+      "sha256": "4d1351eeea56427bf26326c3be7e0278793957debb71a9ab16493c28b0e739fb",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_auto_n3",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_auto_n3.json",
+      "sha256": "39fe0e7f0f6222e01b727d4f19ddf864031fd9c4c5518a80f802990435c5ef54",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_auto_n4",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_auto_n4.json",
+      "sha256": "175b34b0cee2aa84bba16803f336e1cace16e0c319d12014c301190535f17535",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_auto_n5",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_auto_n5.json",
+      "sha256": "ef96dd241377afeb73ce9377069c26641cacdcf76a40b9c79c3020c26a003932",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_auto_n6",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_auto_n6.json",
+      "sha256": "0532e978378a09a83365bbb53977b00ef0fc725f06933542974357dfeb473996",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_auto_n7",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_auto_n7.json",
+      "sha256": "faca92f9538b9c175996b9c6e9239556620da74a3996aa38272997d61b8c115f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_split_percent_strict_lt",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_split_percent_strict_lt.json",
+      "sha256": "864264282c77bb89e723f683b880f590e01c02c0ef7875962d3cb14815eae25c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_ofpie_split_value_strict_lt",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_ofpie_split_value_strict_lt.json",
+      "sha256": "470e9d48f06e7db74d811169a050fd5923b018cd3fa2aa068958501b23431e44",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_pie_first_slice_angle_90",
+      "category": "ofpie",
+      "path": "tests/golden/office-chart-engine/fx_pie_first_slice_angle_90.json",
+      "sha256": "f338c0c8bfd82952c429ec093fbd3304e7b95e77c49ed9ea449be935167337aa",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_exp_forced_1",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_exp_forced_1.json",
+      "sha256": "e6a753a917e52ab391e0840cbcb73ec13fc3724c015f522e19c66322c39cd8a7",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_exp_forced_2",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_exp_forced_2.json",
+      "sha256": "8b3c0be4748eab7c2b844ddf27b7e587af059a6bad4833f7e483fb168e40ece0",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_exp_neg_width6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_exp_neg_width6.json",
+      "sha256": "a0258482176ec10a6b790a901622709018cc8bccae0ce844eb19acae43bd72b1",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_exp_noisy",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_exp_noisy.json",
+      "sha256": "7a0a0a4bf8533f77756a42d36b13559729532377d7cad9db9a295c7b6ebeefef",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_exp_std",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_exp_std.json",
+      "sha256": "6cf0cffe0c8cb20ae4c8b5675e6d3518ed8b61c1b8e838260fa64b5cb27c2f06",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_15sigfig_9p5e_5",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_15sigfig_9p5e_5.json",
+      "sha256": "a512327afa7c4362e1c52a7d7b85d588a44b7390e61585074bb4f2e05422bd4e",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_1e80_r2_overflow",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_1e80_r2_overflow.json",
+      "sha256": "ef43df97accb12945cb0783f6c78cfedf95d1657adef74c7930ee323538ef916",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_cat",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_cat.json",
+      "sha256": "0d0f36b8402a4dd4b6a6c520f8a11009ec5adfe9850fe65d4b62a6ecb78b75f9",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_const_na_r2",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_const_na_r2.json",
+      "sha256": "defb431b2dafff11cad172a520fb3b537ab760b47b8f8f3f621d7f4d6d8b5895",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_forced1_zero_slope",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_forced1_zero_slope.json",
+      "sha256": "5361eb1915809bf961de6931ec2c36c993bdde6cbe6c9f25130ba8a8e6c19b2f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_forced_0",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_forced_0.json",
+      "sha256": "e027b9d181a8a3ce43fc8fc82499b81c2d84fc6131ab29c8a71d4c5d3debbd4a",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_forced_5",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_forced_5.json",
+      "sha256": "0fc3be0cc532ac05497b4e14e1f9cdb70e501d900a1b30944d72e75d430e17d8",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_neg_1e100_exact0",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_neg_1e100_exact0.json",
+      "sha256": "a6f28331489cc7656b551875f003c2a794a4712e35c93917638036ec605b353f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_neg_int",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_neg_int.json",
+      "sha256": "7cab8cb0dec8faa4fb1e2da894f4f83ca82a24fd7b48e3e58f9fd65dcf0b36d1",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_neg_neg",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_neg_neg.json",
+      "sha256": "1969c531302f40022e5c75089a925b03860f5436af118a0c8203dd3dadcbc93f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_pos",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_pos.json",
+      "sha256": "e3b11faddf3e01befea8259279230681aca11650457abec8b35afff36dd869e5",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_tiny_slope",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_tiny_slope.json",
+      "sha256": "63a69738c86c2fadc9bba2b5e91dfd4022f15b93e9d366930eb8c5fec031574a",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_unit_neg",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_unit_neg.json",
+      "sha256": "31d7b9a6a3ef68dc687cc5d84554e6ffc166506c73509029205bc686218ac12d",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_unit_pos",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_unit_pos.json",
+      "sha256": "efa9d63df134ff1b50a1157a2951d8f9de695024c5b33c3f87c97dd4dca55ccb",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_lin_zero_slope_r2",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_lin_zero_slope_r2.json",
+      "sha256": "c3393e358ae026671e4dd9ce5ba703be55ff0046ee5329fa89a495998176d5af",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg1",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg1.json",
+      "sha256": "21de3394a1830b19a598e5eec39a4f875b27e25f78c95ce744cd346bfd37945c",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg_1e100_clip6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg_1e100_clip6.json",
+      "sha256": "94daa01c01e3c8487ad82ca48a2549db7884bf09b645ca01c2d8738443fdfb78",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg_1e_100_clip6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg_1e_100_clip6.json",
+      "sha256": "3a2a218024232e818f70727a6f13278255c2c8c5f84e1e5b4871c917e7e3b3ca",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg_2p5e200_clip6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg_2p5e200_clip6.json",
+      "sha256": "e9d0c7574f2b15f1e88d4c76fd92d645eeb721649ad6595e877194e04486e853",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg_big_width6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg_big_width6.json",
+      "sha256": "14facd4a826d4bcba571116e7a6d3cabdd192c730560c52d5e034409e57a45f6",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_neg_width6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_neg_width6.json",
+      "sha256": "e0d3237440320ff9b5ed855add8f0de3830bd42462bf3f3edcb93ca4df79777f",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_log_std",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_log_std.json",
+      "sha256": "84353e23b9699ae2f0c1c14de2aae499a2fcb989bfefd79d95f4842e27c197b9",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly2",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly2.json",
+      "sha256": "b932026da47d4de95238a46a199db7095deb71150b63cd30db9d454dc32fe3c6",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly2_forced_0",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly2_forced_0.json",
+      "sha256": "82ce79173c14c64389388fe4f61752721e3c65437eb37d9d908a2065a49f0042",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly2_forced_2",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly2_forced_2.json",
+      "sha256": "fc4c285608d0d81cff8c626fee2501d4f497e9659bea4af076ee0f534be8e632",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly3_exact_lu",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly3_exact_lu.json",
+      "sha256": "427e9cf09ec01590ab2e6e7fc2e9d166ea54f7ac872f2cb152f05ca3c92a7020",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly5_rank_def",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly5_rank_def.json",
+      "sha256": "9c896a55c81ec5619e1c4251566171b5295615c432582123935c23ca9c16adba",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly6.json",
+      "sha256": "da4fabfeebdf13f2505b9874a12b20c157ab269f025b19b35086eb7bf13fb469",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_poly6_huge_y_offset",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_poly6_huge_y_offset.json",
+      "sha256": "8a22d4d5305af394df59357ac1a8cd9bd51a361d72b407bafd48e3e28166d5b2",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_pow_neg_width6",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_pow_neg_width6.json",
+      "sha256": "423ad8ae16a4a78f301f1d053d20c60fde721ac23c6ce856e65cc75718c4d918",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_pow_noisy",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_pow_noisy.json",
+      "sha256": "b5f06e5ee30bd82330a4e82a0f30ba7b65efed88498ec107b6332fbe4ad78d1e",
+      "two_run_deterministic": true
+    },
+    {
+      "fixture_id": "fx_trend_pow_std",
+      "category": "trendline",
+      "path": "tests/golden/office-chart-engine/fx_trend_pow_std.json",
+      "sha256": "8bba786b6c4078c7a926a7c357cee1d774c57f776f02f56f66f1f9caf0dcfcb4",
+      "two_run_deterministic": true
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64" width="96" height="64">
+  <rect x="4" y="4" width="88" height="56" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="4" y="4" width="88" height="14" rx="5" fill="#185ABD"/>
+  <rect x="4" y="13" width="88" height="5" fill="#185ABD"/>
+  <circle cx="15" cy="11" r="3.5" fill="#FFFFFF"/>
+  <rect x="22" y="9" width="30" height="4" rx="2" fill="#DBEAFE"/>
+  <rect x="70" y="9" width="16" height="4" rx="2" fill="#93C5FD"/>
+  <!-- Invoice rows -->
+  <rect x="10" y="23" width="76" height="5" rx="1" fill="#EFF6FF"/>
+  <rect x="10" y="31" width="44" height="3.5" rx="1" fill="#CBD5E1"/>
+  <rect x="70" y="31" width="16" height="3.5" rx="1" fill="#64748B"/>
+  <rect x="10" y="37" width="38" height="3.5" rx="1" fill="#CBD5E1"/>
+  <rect x="70" y="37" width="16" height="3.5" rx="1" fill="#64748B"/>
+  <rect x="10" y="43" width="48" height="3.5" rx="1" fill="#CBD5E1"/>
+  <rect x="70" y="43" width="16" height="3.5" rx="1" fill="#64748B"/>
+  <!-- Total pill -->
+  <rect x="56" y="49" width="30" height="6" rx="2" fill="#107C41"/>
+</svg>

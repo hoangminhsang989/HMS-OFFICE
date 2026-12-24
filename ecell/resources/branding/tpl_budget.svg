@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64" width="96" height="64">
+  <rect x="4" y="4" width="88" height="56" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="4" y="4" width="88" height="12" rx="5" fill="#0F766E"/>
+  <rect x="4" y="12" width="88" height="4" fill="#0F766E"/>
+  <!-- Mini summary table on left -->
+  <rect x="10" y="22" width="38" height="6" rx="1.5" fill="#CCFBF1"/>
+  <rect x="10" y="31" width="24" height="4" rx="1" fill="#94A3B8"/>
+  <rect x="37" y="31" width="11" height="4" rx="1" fill="#107C41"/>
+  <rect x="10" y="38" width="22" height="4" rx="1" fill="#94A3B8"/>
+  <rect x="37" y="38" width="11" height="4" rx="1" fill="#185ABD"/>
+  <rect x="10" y="45" width="26" height="4" rx="1" fill="#94A3B8"/>
+  <rect x="37" y="45" width="11" height="4" rx="1" fill="#D97706"/>
+  <line x1="10" y1="52" x2="48" y2="52" stroke="#0F766E" stroke-width="1.2"/>
+  <!-- Bar chart on right -->
+  <rect x="56" y="38" width="6" height="15" rx="1.5" fill="#34D399"/>
+  <rect x="65" y="28" width="6" height="25" rx="1.5" fill="#107C41"/>
+  <rect x="74" y="34" width="6" height="19" rx="1.5" fill="#185ABD"/>
+  <rect x="83" y="24" width="6" height="29" rx="1.5" fill="#F59E0B"/>
+</svg>

@@ -1,0 +1,18 @@
+{
+  "category": "ofpie",
+  "chart_kind": "pie_of_pie",
+  "expected_ofpie": {
+    "first_slice_angle": 0,
+    "gap_width": 150,
+    "second_plot_size": 75,
+    "split_type": 1,
+    "split_value": 2.0
+  },
+  "fixture_id": "fx_ofpie_auto_n4",
+  "values": [
+    40.0,
+    30.0,
+    20.0,
+    10.0
+  ]
+}

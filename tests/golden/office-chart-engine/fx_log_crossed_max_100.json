@@ -1,0 +1,27 @@
+{
+  "category": "autoscale_log",
+  "chart_kind": "line",
+  "expected_y_axis": {
+    "crosses_at": 1.0,
+    "log_base": 10.0,
+    "major": 10.0,
+    "major_auto": true,
+    "max": 100.0,
+    "max_auto": false,
+    "min": 1.0,
+    "min_auto": true,
+    "minor": 10.0,
+    "minor_auto": true,
+    "scale_type": "log"
+  },
+  "fixture_id": "fx_log_crossed_max_100",
+  "log_base": 10.0,
+  "overrides": {
+    "max": 100.0
+  },
+  "rejected_nonpositive": false,
+  "values": [
+    1000.0,
+    10000.0
+  ]
+}

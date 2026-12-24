@@ -1,0 +1,2283 @@
+{
+  "schema_version": "hms-excel-formula-xll-calc-oracle-v1",
+  "oracle_engine": "Microsoft Excel 16.0.20326.0 (Live COM Headless, 2-Run Deterministic)",
+  "target_binary": "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\EXCEL.EXE",
+  "target_sha256": "afe748bb1cd46294cd049dc85e184ea375d8cf4a6f5e6c986a3318291a6e43fb",
+  "runs_verified": 2,
+  "inter_run_diffs": 0,
+  "case_count": 232,
+  "cases": [
+    {
+      "id": "kb78113_sub_1_1_minus_1_minus_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.1-1.0-0.1",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sub_0_3_minus_0_2_minus_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=0.3-0.2-0.1",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_parens_blocks_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(1.1-1.0-0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 8.326672684688674e-17,
+        "bits_hex": "0x3c98000000000000"
+      }
+    },
+    {
+      "id": "kb78113_parens_plus_zero_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(1.1-1.0-0.1)+0",
+      "expected": {
+        "kind": "number",
+        "value": 8.326672684688674e-17,
+        "bits_hex": "0x3c98000000000000"
+      }
+    },
+    {
+      "id": "kb78113_parens_mul_one_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(1.1-1.0-0.1)*1",
+      "expected": {
+        "kind": "number",
+        "value": 8.326672684688674e-17,
+        "bits_hex": "0x3c98000000000000"
+      }
+    },
+    {
+      "id": "kb78113_exp_drop_50_pow2_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1+2^-50-1",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_exp_drop_49_pow2_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1+2^-49-1",
+      "expected": {
+        "kind": "number",
+        "value": 1.7763568394002505e-15,
+        "bits_hex": "0x3ce0000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_exp50_pow2_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(1,2^-50,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_exp49_pow2_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(1,2^-49,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 1.7763568394002505e-15,
+        "bits_hex": "0x3ce0000000000000"
+      }
+    },
+    {
+      "id": "kb78113_exp_drop_50_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.000000000000001-1",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_exp_drop_49_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.000000000000002-1",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_add_opposite_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.1+(-1.0)+(-0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_args_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(1.1,-1.0,-0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_0_3_args_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(0.3,-0.2,-0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_range_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(O1:O3)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_exp50_snaps",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(1.000000000000001,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_sum_exp49_no_snap",
+      "obligation": "OBL-XLC-001",
+      "formula": "=SUM(1.000000000000002,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "kb78113_large_cancel_1e15",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1000000000000000+0.5-1000000000000000",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "cmp15_0_3_minus_0_2_eq_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(0.3-0.2)=0.1",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_1_1_minus_1_eq_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(1.1-1.0)=0.1",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_0_3_minus_0_2_lt_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(0.3-0.2)<0.1",
+      "expected": {
+        "kind": "bool",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp15_0_3_minus_0_2_gt_0_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(0.3-0.2)>0.1",
+      "expected": {
+        "kind": "bool",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp15_0_1_plus_0_2_eq_0_3",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(0.1+0.2)=0.3",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_1_000000000000001_eq_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.000000000000001=1",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_1_000000000000002_eq_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.000000000000002=1",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_third_times_3_eq_1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=((1/3)*3)=1",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp15_ne_false_when_15sig_eq",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(0.3-0.2)<>0.1",
+      "expected": {
+        "kind": "bool",
+        "value": false
+      }
+    },
+    {
+      "id": "lit15_16digits_trunc",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1234567890123456",
+      "expected": {
+        "kind": "number",
+        "value": 1234567890123450.0,
+        "bits_hex": "0x43118b54f22aeae8"
+      }
+    },
+    {
+      "id": "lit15_16nines_trunc",
+      "obligation": "OBL-XLC-001",
+      "formula": "=9999999999999999",
+      "expected": {
+        "kind": "number",
+        "value": 9999999999999990.0,
+        "bits_hex": "0x4341c37937e07ffb"
+      }
+    },
+    {
+      "id": "lit15_16digits_mid",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1234567890123455",
+      "expected": {
+        "kind": "number",
+        "value": 1234567890123450.0,
+        "bits_hex": "0x43118b54f22aeae8"
+      }
+    },
+    {
+      "id": "lit15_decimal_19digits",
+      "obligation": "OBL-XLC-001",
+      "formula": "=0.1234567890123456789",
+      "expected": {
+        "kind": "number",
+        "value": 0.123456789012345,
+        "bits_hex": "0x3fbf9add3746f62e"
+      }
+    },
+    {
+      "id": "lit15_sci_16digits",
+      "obligation": "OBL-XLC-001",
+      "formula": "=1.234567890123456E+20",
+      "expected": {
+        "kind": "number",
+        "value": 1.23456789012345e+20,
+        "bits_hex": "0x441ac53a7e04bcb0"
+      }
+    },
+    {
+      "id": "pow_0_0_caret",
+      "obligation": "OBL-XLC-001",
+      "formula": "=0^0",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_0_0_fn",
+      "obligation": "OBL-XLC-001",
+      "formula": "=POWER(0,0)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_0_neg1",
+      "obligation": "OBL-XLC-001",
+      "formula": "=0^(-1)",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "pow_0_half",
+      "obligation": "OBL-XLC-001",
+      "formula": "=0^0.5",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "pow_neg8_third",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-8)^(1/3)",
+      "expected": {
+        "kind": "number",
+        "value": -1.9999999999999998,
+        "bits_hex": "0xbfffffffffffffff"
+      }
+    },
+    {
+      "id": "pow_neg8_neg_third",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-8)^(-1/3)",
+      "expected": {
+        "kind": "number",
+        "value": -0.5,
+        "bits_hex": "0xbfe0000000000000"
+      }
+    },
+    {
+      "id": "pow_neg8_two_thirds_num",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-8)^(2/3)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_neg27_third",
+      "obligation": "OBL-XLC-001",
+      "formula": "=POWER(-27,1/3)",
+      "expected": {
+        "kind": "number",
+        "value": -2.9999999999999996,
+        "bits_hex": "0xc007ffffffffffff"
+      }
+    },
+    {
+      "id": "pow_neg16_quarter_num",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-16)^(1/4)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_neg32_fifth",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-32)^(1/5)",
+      "expected": {
+        "kind": "number",
+        "value": -2.0,
+        "bits_hex": "0xc000000000000000"
+      }
+    },
+    {
+      "id": "pow_neg4_half_num",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-4)^0.5",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_neg2_int3",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-2)^3",
+      "expected": {
+        "kind": "number",
+        "value": -8.0,
+        "bits_hex": "0xc020000000000000"
+      }
+    },
+    {
+      "id": "pow_neg2_int2",
+      "obligation": "OBL-XLC-001",
+      "formula": "=(-2)^2",
+      "expected": {
+        "kind": "number",
+        "value": 4.0,
+        "bits_hex": "0x4010000000000000"
+      }
+    },
+    {
+      "id": "pow_overflow_10_309",
+      "obligation": "OBL-XLC-001",
+      "formula": "=10^309",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "pow_max_10_308",
+      "obligation": "OBL-XLC-001",
+      "formula": "=10^308",
+      "expected": {
+        "kind": "number",
+        "value": 1e+308,
+        "bits_hex": "0x7fe1ccf385ebc8a0"
+      }
+    },
+    {
+      "id": "round_0_145_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(0.145,2)",
+      "expected": {
+        "kind": "number",
+        "value": 0.15,
+        "bits_hex": "0x3fc3333333333333"
+      }
+    },
+    {
+      "id": "round_1_005_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(1.005,2)",
+      "expected": {
+        "kind": "number",
+        "value": 1.01,
+        "bits_hex": "0x3ff028f5c28f5c29"
+      }
+    },
+    {
+      "id": "round_35_855_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(35.855,2)",
+      "expected": {
+        "kind": "number",
+        "value": 35.86,
+        "bits_hex": "0x4041ee147ae147ae"
+      }
+    },
+    {
+      "id": "round_neg_0_145_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(-0.145,2)",
+      "expected": {
+        "kind": "number",
+        "value": -0.15,
+        "bits_hex": "0xbfc3333333333333"
+      }
+    },
+    {
+      "id": "round_neg_1_005_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(-1.005,2)",
+      "expected": {
+        "kind": "number",
+        "value": -1.01,
+        "bits_hex": "0xbff028f5c28f5c29"
+      }
+    },
+    {
+      "id": "round_2_5_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(2.5,0)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "round_neg_2_5_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(-2.5,0)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "round_12345_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(12345,-2)",
+      "expected": {
+        "kind": "number",
+        "value": 12300.0,
+        "bits_hex": "0x40c8060000000000"
+      }
+    },
+    {
+      "id": "round_12350_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(12350,-2)",
+      "expected": {
+        "kind": "number",
+        "value": 12400.0,
+        "bits_hex": "0x40c8380000000000"
+      }
+    },
+    {
+      "id": "round_999_995_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(999.995,2)",
+      "expected": {
+        "kind": "number",
+        "value": 1000.0,
+        "bits_hex": "0x408f400000000000"
+      }
+    },
+    {
+      "id": "round_0_00499999999999999_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(0.00499999999999999,2)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "round_1_5_neg1_zero",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(4.9,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "round_5_neg1_ten",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUND(5,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 10.0,
+        "bits_hex": "0x4024000000000000"
+      }
+    },
+    {
+      "id": "roundup_0_3_div_0_1_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(0.3/0.1,0)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "roundup_neg_0_3_div_0_1_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(-0.3/0.1,0)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "roundup_3_2_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(3.2,0)",
+      "expected": {
+        "kind": "number",
+        "value": 4.0,
+        "bits_hex": "0x4010000000000000"
+      }
+    },
+    {
+      "id": "roundup_neg_3_2_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(-3.2,0)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "roundup_3_14159_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(3.14159,2)",
+      "expected": {
+        "kind": "number",
+        "value": 3.15,
+        "bits_hex": "0x4009333333333333"
+      }
+    },
+    {
+      "id": "roundup_1234_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(1234,-2)",
+      "expected": {
+        "kind": "number",
+        "value": 1300.0,
+        "bits_hex": "0x4094500000000000"
+      }
+    },
+    {
+      "id": "roundup_0_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDUP(0,2)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "rounddown_0_3_div_0_1_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDDOWN(0.3/0.1,0)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "trunc_0_3_div_0_1_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=TRUNC(0.3/0.1,0)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "rounddown_neg_0_3_div_0_1_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDDOWN(-0.3/0.1,0)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "trunc_neg_3_9",
+      "obligation": "OBL-XLC-002",
+      "formula": "=TRUNC(-3.9)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "rounddown_3_999_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDDOWN(3.999,2)",
+      "expected": {
+        "kind": "number",
+        "value": 3.99,
+        "bits_hex": "0x400feb851eb851ec"
+      }
+    },
+    {
+      "id": "rounddown_1234_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=ROUNDDOWN(1234,-2)",
+      "expected": {
+        "kind": "number",
+        "value": 1200.0,
+        "bits_hex": "0x4092c00000000000"
+      }
+    },
+    {
+      "id": "int_0_3_div_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=INT(0.3/0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "int_neg_0_3_div_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=INT(-0.3/0.1)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "int_neg_3_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=INT(-3.1)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "int_neg_3_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=INT(-3.0)",
+      "expected": {
+        "kind": "number",
+        "value": -3.0,
+        "bits_hex": "0xc008000000000000"
+      }
+    },
+    {
+      "id": "mod_10_3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(10,3)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "mod_neg10_3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(-10,3)",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "mod_10_neg3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(10,-3)",
+      "expected": {
+        "kind": "number",
+        "value": -2.0,
+        "bits_hex": "0xc000000000000000"
+      }
+    },
+    {
+      "id": "mod_neg10_neg3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(-10,-3)",
+      "expected": {
+        "kind": "number",
+        "value": -1.0,
+        "bits_hex": "0xbff0000000000000"
+      }
+    },
+    {
+      "id": "mod_0_3_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(0.3,0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.09999999999999998,
+        "bits_hex": "0x3fb9999999999998"
+      }
+    },
+    {
+      "id": "mod_just_below_limit",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(1125899999999,1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "mod_at_limit_num",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(1125900000000,1)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "mod_1e15_3_num",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(1E+15,3)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "mod_div0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MOD(5,0)",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "mround_10_3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(10,3)",
+      "expected": {
+        "kind": "number",
+        "value": 9.0,
+        "bits_hex": "0x4022000000000000"
+      }
+    },
+    {
+      "id": "mround_neg10_neg3",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(-10,-3)",
+      "expected": {
+        "kind": "number",
+        "value": -9.0,
+        "bits_hex": "0xc022000000000000"
+      }
+    },
+    {
+      "id": "mround_10_neg3_num",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(10,-3)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "mround_1_25_0_5",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(1.25,0.5)",
+      "expected": {
+        "kind": "number",
+        "value": 1.5,
+        "bits_hex": "0x3ff8000000000000"
+      }
+    },
+    {
+      "id": "mround_0_15_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(0.15,0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.2,
+        "bits_hex": "0x3fc999999999999a"
+      }
+    },
+    {
+      "id": "mround_zero_mult",
+      "obligation": "OBL-XLC-002",
+      "formula": "=MROUND(5,0)",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "ceiling_2_5_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING(2.5,1)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "ceiling_neg5_5_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING(-5.5,2)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "ceiling_neg5_5_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING(-5.5,-2)",
+      "expected": {
+        "kind": "number",
+        "value": -6.0,
+        "bits_hex": "0xc018000000000000"
+      }
+    },
+    {
+      "id": "ceiling_5_5_neg2_num",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING(5.5,-2)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "ceiling_0_3_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING(0.3,0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.30000000000000004,
+        "bits_hex": "0x3fd3333333333334"
+      }
+    },
+    {
+      "id": "ceiling_math_neg5_5_2_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING.MATH(-5.5,2,0)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "ceiling_math_neg5_5_2_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=CEILING.MATH(-5.5,2,1)",
+      "expected": {
+        "kind": "number",
+        "value": -6.0,
+        "bits_hex": "0xc018000000000000"
+      }
+    },
+    {
+      "id": "floor_2_5_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(2.5,1)",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "floor_neg5_5_2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(-5.5,2)",
+      "expected": {
+        "kind": "number",
+        "value": -6.0,
+        "bits_hex": "0xc018000000000000"
+      }
+    },
+    {
+      "id": "floor_neg5_5_neg2",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(-5.5,-2)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "floor_5_5_neg2_num",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(5.5,-2)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "floor_0_3_0_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(0.3,0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.30000000000000004,
+        "bits_hex": "0x3fd3333333333334"
+      }
+    },
+    {
+      "id": "floor_5_0_div0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR(5,0)",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "floor_math_neg5_5_2_0",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR.MATH(-5.5,2,0)",
+      "expected": {
+        "kind": "number",
+        "value": -6.0,
+        "bits_hex": "0xc018000000000000"
+      }
+    },
+    {
+      "id": "floor_math_neg5_5_2_1",
+      "obligation": "OBL-XLC-002",
+      "formula": "=FLOOR.MATH(-5.5,2,1)",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "date_1900_01_01",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(1900,1,1)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "date_1900_02_28",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(1900,2,28)",
+      "expected": {
+        "kind": "number",
+        "value": 59.0,
+        "bits_hex": "0x404d800000000000"
+      }
+    },
+    {
+      "id": "date_1900_02_29_lotus",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(1900,2,29)",
+      "expected": {
+        "kind": "number",
+        "value": 60.0,
+        "bits_hex": "0x404e000000000000"
+      }
+    },
+    {
+      "id": "date_1900_03_01",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(1900,3,1)",
+      "expected": {
+        "kind": "number",
+        "value": 61.0,
+        "bits_hex": "0x404e800000000000"
+      }
+    },
+    {
+      "id": "date_year0_plus1900",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(0,1,1)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "date_year99_plus1900",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(99,12,31)",
+      "expected": {
+        "kind": "number",
+        "value": 36525.0,
+        "bits_hex": "0x40e1d5a000000000"
+      }
+    },
+    {
+      "id": "date_year9999_max",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(9999,12,31)",
+      "expected": {
+        "kind": "number",
+        "value": 2958465.0,
+        "bits_hex": "0x4146924080000000"
+      }
+    },
+    {
+      "id": "date_year10000_num",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(10000,1,1)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "date_month_rollover",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(2024,13,1)",
+      "expected": {
+        "kind": "number",
+        "value": 45658.0,
+        "bits_hex": "0x40e64b4000000000"
+      }
+    },
+    {
+      "id": "date_day0_prev_month",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(2024,3,0)",
+      "expected": {
+        "kind": "number",
+        "value": 45351.0,
+        "bits_hex": "0x40e624e000000000"
+      }
+    },
+    {
+      "id": "datedif_jan31_mar1_2023_md_neg2",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,1,31),DATE(2023,3,1),\"MD\")",
+      "expected": {
+        "kind": "number",
+        "value": -2.0,
+        "bits_hex": "0xc000000000000000"
+      }
+    },
+    {
+      "id": "datedif_jan31_mar1_2024_md_neg1",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2024,1,31),DATE(2024,3,1),\"MD\")",
+      "expected": {
+        "kind": "number",
+        "value": -1.0,
+        "bits_hex": "0xbff0000000000000"
+      }
+    },
+    {
+      "id": "datedif_jan31_mar2_2024_md_0",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2024,1,31),DATE(2024,3,2),\"MD\")",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "datedif_2020_0229_2021_0228_y",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2020,2,29),DATE(2021,2,28),\"Y\")",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "datedif_2020_0229_2021_0228_yd",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2020,2,29),DATE(2021,2,28),\"YD\")",
+      "expected": {
+        "kind": "number",
+        "value": 365.0,
+        "bits_hex": "0x4076d00000000000"
+      }
+    },
+    {
+      "id": "datedif_2020_0301_2021_0301_yd",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2020,3,1),DATE(2021,3,1),\"YD\")",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "datedif_2023_0301_2024_0301_yd",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,3,1),DATE(2024,3,1),\"YD\")",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "datedif_ym",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,5,15),DATE(2024,2,10),\"YM\")",
+      "expected": {
+        "kind": "number",
+        "value": 8.0,
+        "bits_hex": "0x4020000000000000"
+      }
+    },
+    {
+      "id": "datedif_m",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,5,15),DATE(2024,2,10),\"M\")",
+      "expected": {
+        "kind": "number",
+        "value": 8.0,
+        "bits_hex": "0x4020000000000000"
+      }
+    },
+    {
+      "id": "datedif_d",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,5,15),DATE(2024,2,10),\"D\")",
+      "expected": {
+        "kind": "number",
+        "value": 271.0,
+        "bits_hex": "0x4070f00000000000"
+      }
+    },
+    {
+      "id": "datedif_lowercase_md",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,1,31),DATE(2023,3,1),\"md\")",
+      "expected": {
+        "kind": "number",
+        "value": -2.0,
+        "bits_hex": "0xc000000000000000"
+      }
+    },
+    {
+      "id": "datedif_1900_jan31_mar1_md",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(1900,1,31),DATE(1900,3,1),\"MD\")",
+      "expected": {
+        "kind": "number",
+        "value": -1.0,
+        "bits_hex": "0xbff0000000000000"
+      }
+    },
+    {
+      "id": "datedif_2100_jan31_mar1_md",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2100,1,31),DATE(2100,3,1),\"MD\")",
+      "expected": {
+        "kind": "number",
+        "value": -2.0,
+        "bits_hex": "0xc000000000000000"
+      }
+    },
+    {
+      "id": "date_2100_02_28_nonleap",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATE(2100,3,1)-DATE(2100,2,28)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "datedif_start_gt_end_num",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2024,1,1),DATE(2023,1,1),\"D\")",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "datedif_bad_unit_num",
+      "obligation": "OBL-XLC-003",
+      "formula": "=DATEDIF(DATE(2023,1,1),DATE(2024,1,1),\"XX\")",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "yearfrac_b0_std",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2020,7,1),0)",
+      "expected": {
+        "kind": "number",
+        "value": 0.5,
+        "bits_hex": "0x3fe0000000000000"
+      }
+    },
+    {
+      "id": "yearfrac_b1_leap_same_yr",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2020,7,1),1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.4972677595628415,
+        "bits_hex": "0x3fdfd33c272b5dba"
+      }
+    },
+    {
+      "id": "yearfrac_b1_feb29_to_feb28",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2020,2,29),DATE(2021,2,28),1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.9972677595628415,
+        "bits_hex": "0x3fefe99e1395aedd"
+      }
+    },
+    {
+      "id": "yearfrac_b1_feb28_to_feb28",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2020,2,28),DATE(2021,2,28),1)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "yearfrac_b0_jan31_feb28",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,1,31),DATE(2023,2,28),0)",
+      "expected": {
+        "kind": "number",
+        "value": 0.07777777777777778,
+        "bits_hex": "0x3fb3e93e93e93e94"
+      }
+    },
+    {
+      "id": "yearfrac_b4_jan31_feb28",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,1,31),DATE(2023,2,28),4)",
+      "expected": {
+        "kind": "number",
+        "value": 0.07777777777777778,
+        "bits_hex": "0x3fb3e93e93e93e94"
+      }
+    },
+    {
+      "id": "yearfrac_b0_feb28_feb28_leap",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,2,28),DATE(2024,2,29),0)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "yearfrac_b1_multiyear",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2020,1,1),DATE(2024,1,1),1)",
+      "expected": {
+        "kind": "number",
+        "value": 3.9983579638752054,
+        "bits_hex": "0x400ffca319a45c7b"
+      }
+    },
+    {
+      "id": "yearfrac_b2_act360",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,1,1),DATE(2023,7,1),2)",
+      "expected": {
+        "kind": "number",
+        "value": 0.5027777777777778,
+        "bits_hex": "0x3fe016c16c16c16c"
+      }
+    },
+    {
+      "id": "yearfrac_b3_act365",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,1,1),DATE(2023,7,1),3)",
+      "expected": {
+        "kind": "number",
+        "value": 0.4958904109589041,
+        "bits_hex": "0x3fdfbcab225dfbcb"
+      }
+    },
+    {
+      "id": "yearfrac_reversed_pos",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2024,7,1),DATE(2024,1,1),3)",
+      "expected": {
+        "kind": "number",
+        "value": 0.4986301369863014,
+        "bits_hex": "0x3fdfe98e60c9fe99"
+      }
+    },
+    {
+      "id": "yearfrac_bad_basis_num",
+      "obligation": "OBL-XLC-003",
+      "formula": "=YEARFRAC(DATE(2023,1,1),DATE(2024,1,1),5)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "networkdays_with_holidays",
+      "obligation": "OBL-XLC-003",
+      "formula": "=NETWORKDAYS(DATE(2024,1,1),DATE(2024,2,29),H1:H3)",
+      "expected": {
+        "kind": "number",
+        "value": 41.0,
+        "bits_hex": "0x4044800000000000"
+      }
+    },
+    {
+      "id": "networkdays_reversed_neg",
+      "obligation": "OBL-XLC-003",
+      "formula": "=NETWORKDAYS(DATE(2024,1,10),DATE(2024,1,2))",
+      "expected": {
+        "kind": "number",
+        "value": -7.0,
+        "bits_hex": "0xc01c000000000000"
+      }
+    },
+    {
+      "id": "workday_pos_holidays",
+      "obligation": "OBL-XLC-003",
+      "formula": "=WORKDAY(DATE(2024,1,1),10,H1:H3)",
+      "expected": {
+        "kind": "number",
+        "value": 45307.0,
+        "bits_hex": "0x40e61f6000000000"
+      }
+    },
+    {
+      "id": "workday_neg_holidays",
+      "obligation": "OBL-XLC-003",
+      "formula": "=WORKDAY(DATE(2024,1,20),-5,H1:H3)",
+      "expected": {
+        "kind": "number",
+        "value": 45303.0,
+        "bits_hex": "0x40e61ee000000000"
+      }
+    },
+    {
+      "id": "edate_jan31_plus1_nonleap",
+      "obligation": "OBL-XLC-003",
+      "formula": "=EDATE(DATE(2023,1,31),1)",
+      "expected": {
+        "kind": "number",
+        "value": 44985.0,
+        "bits_hex": "0x40e5f72000000000"
+      }
+    },
+    {
+      "id": "edate_jan31_plus1_leap",
+      "obligation": "OBL-XLC-003",
+      "formula": "=EDATE(DATE(2024,1,31),1)",
+      "expected": {
+        "kind": "number",
+        "value": 45351.0,
+        "bits_hex": "0x40e624e000000000"
+      }
+    },
+    {
+      "id": "eomonth_feb2024",
+      "obligation": "OBL-XLC-003",
+      "formula": "=EOMONTH(DATE(2024,2,1),0)",
+      "expected": {
+        "kind": "number",
+        "value": 45351.0,
+        "bits_hex": "0x40e624e000000000"
+      }
+    },
+    {
+      "id": "eomonth_neg1",
+      "obligation": "OBL-XLC-003",
+      "formula": "=EOMONTH(DATE(2024,3,15),-1)",
+      "expected": {
+        "kind": "number",
+        "value": 45351.0,
+        "bits_hex": "0x40e624e000000000"
+      }
+    },
+    {
+      "id": "coerce_pct_plus_1",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"50%\"+1",
+      "expected": {
+        "kind": "number",
+        "value": 1.5,
+        "bits_hex": "0x3ff8000000000000"
+      }
+    },
+    {
+      "id": "coerce_comma_num",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"1,234.50\"+0",
+      "expected": {
+        "kind": "number",
+        "value": 1234.5,
+        "bits_hex": "0x40934a0000000000"
+      }
+    },
+    {
+      "id": "coerce_dollar_comma",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"$1,000\"+5",
+      "expected": {
+        "kind": "number",
+        "value": 1005.0,
+        "bits_hex": "0x408f680000000000"
+      }
+    },
+    {
+      "id": "coerce_sci_str",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"1e3\"+1",
+      "expected": {
+        "kind": "number",
+        "value": 1001.0,
+        "bits_hex": "0x408f480000000000"
+      }
+    },
+    {
+      "id": "coerce_ws_neg",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"  -42.5  \"+0",
+      "expected": {
+        "kind": "number",
+        "value": -42.5,
+        "bits_hex": "0xc045400000000000"
+      }
+    },
+    {
+      "id": "coerce_parens_neg_plus",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"(100)\"+0",
+      "expected": {
+        "kind": "number",
+        "value": -100.0,
+        "bits_hex": "0xc059000000000000"
+      }
+    },
+    {
+      "id": "value_pct",
+      "obligation": "OBL-XLC-004",
+      "formula": "=VALUE(\"50%\")",
+      "expected": {
+        "kind": "number",
+        "value": 0.5,
+        "bits_hex": "0x3fe0000000000000"
+      }
+    },
+    {
+      "id": "value_currency",
+      "obligation": "OBL-XLC-004",
+      "formula": "=VALUE(\"$1,234.50\")",
+      "expected": {
+        "kind": "number",
+        "value": 1234.5,
+        "bits_hex": "0x40934a0000000000"
+      }
+    },
+    {
+      "id": "value_parens_neg",
+      "obligation": "OBL-XLC-004",
+      "formula": "=VALUE(\"(100)\")",
+      "expected": {
+        "kind": "number",
+        "value": -100.0,
+        "bits_hex": "0xc059000000000000"
+      }
+    },
+    {
+      "id": "value_empty_err",
+      "obligation": "OBL-XLC-004",
+      "formula": "=VALUE(\"\")",
+      "expected": {
+        "kind": "error",
+        "code": "#VALUE!"
+      }
+    },
+    {
+      "id": "coerce_bool_true_plus",
+      "obligation": "OBL-XLC-004",
+      "formula": "=TRUE+1",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "coerce_bool_false_mul",
+      "obligation": "OBL-XLC-004",
+      "formula": "=FALSE*5",
+      "expected": {
+        "kind": "number",
+        "value": 0.0,
+        "bits_hex": "0x0000000000000000"
+      }
+    },
+    {
+      "id": "coerce_bad_text_value",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"abc\"+1",
+      "expected": {
+        "kind": "error",
+        "code": "#VALUE!"
+      }
+    },
+    {
+      "id": "rank_num_lt_text",
+      "obligation": "OBL-XLC-004",
+      "formula": "=1<\"a\"",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "rank_text_lt_bool",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"z\"<FALSE",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "rank_false_lt_true",
+      "obligation": "OBL-XLC-004",
+      "formula": "=FALSE<TRUE",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "rank_empty_str_ne_zero",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"\"=0",
+      "expected": {
+        "kind": "bool",
+        "value": false
+      }
+    },
+    {
+      "id": "rank_empty_cell_eq_zero",
+      "obligation": "OBL-XLC-004",
+      "formula": "=Z99=0",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "rank_empty_cell_eq_empty_str",
+      "obligation": "OBL-XLC-004",
+      "formula": "=Z99=\"\"",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "rank_empty_cell_eq_false",
+      "obligation": "OBL-XLC-004",
+      "formula": "=Z99=FALSE",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "text_cmp_case_insensitive",
+      "obligation": "OBL-XLC-004",
+      "formula": "=\"ABC\"=\"abc\"",
+      "expected": {
+        "kind": "bool",
+        "value": true
+      }
+    },
+    {
+      "id": "countif_wildcard_star",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(A1:A6,\"a*c\")",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "countif_wildcard_escaped_star",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(A1:A6,\"a~*c\")",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "countif_wildcard_qmark",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(A1:A6,\"a?c\")",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "countif_gt_15",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(B1:B6,\">15\")",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "countif_empty_str",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(A1:A6,\"\")",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "countif_num_matches_text_010",
+      "obligation": "OBL-XLC-004",
+      "formula": "=COUNTIF(A1:A6,10)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "sumif_gt_15",
+      "obligation": "OBL-XLC-004",
+      "formula": "=SUMIF(B1:B6,\">15\",C1:C6)",
+      "expected": {
+        "kind": "number",
+        "value": 900.0,
+        "bits_hex": "0x408c200000000000"
+      }
+    },
+    {
+      "id": "sumif_wildcard_a_star",
+      "obligation": "OBL-XLC-004",
+      "formula": "=SUMIF(A1:A6,\"a*\",C1:C6)",
+      "expected": {
+        "kind": "number",
+        "value": 800.0,
+        "bits_hex": "0x4089000000000000"
+      }
+    },
+    {
+      "id": "vlookup_exact_ci",
+      "obligation": "OBL-XLC-005",
+      "formula": "=VLOOKUP(\"beta\",A1:C6,3,FALSE)",
+      "expected": {
+        "kind": "number",
+        "value": 200.0,
+        "bits_hex": "0x4069000000000000"
+      }
+    },
+    {
+      "id": "vlookup_wildcard_star",
+      "obligation": "OBL-XLC-005",
+      "formula": "=VLOOKUP(\"a*c\",A1:C6,3,FALSE)",
+      "expected": {
+        "kind": "number",
+        "value": 300.0,
+        "bits_hex": "0x4072c00000000000"
+      }
+    },
+    {
+      "id": "vlookup_escaped_star",
+      "obligation": "OBL-XLC-005",
+      "formula": "=VLOOKUP(\"a~*c\",A1:C6,3,FALSE)",
+      "expected": {
+        "kind": "number",
+        "value": 300.0,
+        "bits_hex": "0x4072c00000000000"
+      }
+    },
+    {
+      "id": "vlookup_not_found_na",
+      "obligation": "OBL-XLC-005",
+      "formula": "=VLOOKUP(\"missing\",A1:C6,2,FALSE)",
+      "expected": {
+        "kind": "error",
+        "code": "#N/A"
+      }
+    },
+    {
+      "id": "vlookup_approx_asc",
+      "obligation": "OBL-XLC-005",
+      "formula": "=VLOOKUP(25,J1:J5,1,TRUE)",
+      "expected": {
+        "kind": "number",
+        "value": 20.0,
+        "bits_hex": "0x4034000000000000"
+      }
+    },
+    {
+      "id": "match_exact_ci",
+      "obligation": "OBL-XLC-005",
+      "formula": "=MATCH(\"BETA\",A1:A6,0)",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "match_asc_le",
+      "obligation": "OBL-XLC-005",
+      "formula": "=MATCH(35,J1:J5,1)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "match_desc_ge",
+      "obligation": "OBL-XLC-005",
+      "formula": "=MATCH(350,I1:I5,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "match_asc_below_min_na",
+      "obligation": "OBL-XLC-005",
+      "formula": "=MATCH(5,J1:J5,1)",
+      "expected": {
+        "kind": "error",
+        "code": "#N/A"
+      }
+    },
+    {
+      "id": "xlookup_exact_default",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(\"beta\",A1:A6,C1:C6)",
+      "expected": {
+        "kind": "number",
+        "value": 200.0,
+        "bits_hex": "0x4069000000000000"
+      }
+    },
+    {
+      "id": "xlookup_not_found_custom",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(\"nope\",A1:A6,C1:C6,\"MISS\")",
+      "expected": {
+        "kind": "text",
+        "value": "MISS"
+      }
+    },
+    {
+      "id": "xlookup_next_smaller",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(25,J1:J5,J1:J5,-1,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 20.0,
+        "bits_hex": "0x4034000000000000"
+      }
+    },
+    {
+      "id": "xlookup_next_larger",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(25,J1:J5,J1:J5,-1,1)",
+      "expected": {
+        "kind": "number",
+        "value": 30.0,
+        "bits_hex": "0x403e000000000000"
+      }
+    },
+    {
+      "id": "xlookup_wildcard_mode2",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(\"a?c\",A1:A6,C1:C6,\"MISS\",2)",
+      "expected": {
+        "kind": "number",
+        "value": 300.0,
+        "bits_hex": "0x4072c00000000000"
+      }
+    },
+    {
+      "id": "xlookup_reverse_search",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XLOOKUP(10,B1:B6,C1:C6,-1,0,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 500.0,
+        "bits_hex": "0x407f400000000000"
+      }
+    },
+    {
+      "id": "xmatch_next_larger",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XMATCH(25,J1:J5,1)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "xmatch_reverse_exact",
+      "obligation": "OBL-XLC-005",
+      "formula": "=XMATCH(10,B1:B6,0,-1)",
+      "expected": {
+        "kind": "number",
+        "value": 5.0,
+        "bits_hex": "0x4014000000000000"
+      }
+    },
+    {
+      "id": "xirr_ms_docs_classic",
+      "obligation": "OBL-XLC-006",
+      "formula": "=XIRR(E1:E5,F1:F5)",
+      "expected": {
+        "kind": "number",
+        "value": 0.3733625352382659,
+        "bits_hex": "0x3fd7e52bf9999998"
+      }
+    },
+    {
+      "id": "xirr_neg_return",
+      "obligation": "OBL-XLC-006",
+      "formula": "=XIRR(K1:K4,L1:L4)",
+      "expected": {
+        "kind": "number",
+        "value": -0.16362753994762894,
+        "bits_hex": "0xbfc4f1bf4a666665"
+      }
+    },
+    {
+      "id": "xirr_unordered_dates_after_d0",
+      "obligation": "OBL-XLC-006",
+      "formula": "=XIRR(M1:M5,N1:N5)",
+      "expected": {
+        "kind": "number",
+        "value": 0.3733625352382659,
+        "bits_hex": "0x3fd7e52bf9999998"
+      }
+    },
+    {
+      "id": "xirr_all_pos_num",
+      "obligation": "OBL-XLC-006",
+      "formula": "=XIRR(J1:J5,F1:F5)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "irr_classic",
+      "obligation": "OBL-XLC-006",
+      "formula": "=IRR(G1:G6)",
+      "expected": {
+        "kind": "number",
+        "value": 0.08663094803652216,
+        "bits_hex": "0x3fb62d7220a36a20"
+      }
+    },
+    {
+      "id": "irr_with_guess_neg",
+      "obligation": "OBL-XLC-006",
+      "formula": "=IRR(G1:G6,-0.1)",
+      "expected": {
+        "kind": "number",
+        "value": 0.08663094803624949,
+        "bits_hex": "0x3fb62d7220a31d60"
+      }
+    },
+    {
+      "id": "irr_all_pos_num",
+      "obligation": "OBL-XLC-006",
+      "formula": "=IRR(J1:J5)",
+      "expected": {
+        "kind": "error",
+        "code": "#NUM!"
+      }
+    },
+    {
+      "id": "npv_period1_discount",
+      "obligation": "OBL-XLC-006",
+      "formula": "=NPV(0.1,100,200,300)",
+      "expected": {
+        "kind": "number",
+        "value": 481.59278737791124,
+        "bits_hex": "0x407e197c0e9e19c4"
+      }
+    },
+    {
+      "id": "npv_rate_neg1_div0",
+      "obligation": "OBL-XLC-006",
+      "formula": "=NPV(-1,100,200)",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "pmt_std_type0",
+      "obligation": "OBL-XLC-006",
+      "formula": "=PMT(0.08/12,10,10000)",
+      "expected": {
+        "kind": "number",
+        "value": -1037.0320893591522,
+        "bits_hex": "0xc0903420dc08706f"
+      }
+    },
+    {
+      "id": "pmt_std_type1",
+      "obligation": "OBL-XLC-006",
+      "formula": "=PMT(0.08/12,10,10000,0,1)",
+      "expected": {
+        "kind": "number",
+        "value": -1030.1643271779658,
+        "bits_hex": "0xc09018a845623cd4"
+      }
+    },
+    {
+      "id": "pmt_zero_rate",
+      "obligation": "OBL-XLC-006",
+      "formula": "=PMT(0,10,10000,500,0)",
+      "expected": {
+        "kind": "number",
+        "value": -1050.0,
+        "bits_hex": "0xc090680000000000"
+      }
+    },
+    {
+      "id": "prec_unary_minus_before_pow_even",
+      "obligation": "OBL-XLC-007",
+      "formula": "=-2^2",
+      "expected": {
+        "kind": "number",
+        "value": 4.0,
+        "bits_hex": "0x4010000000000000"
+      }
+    },
+    {
+      "id": "prec_unary_minus_before_pow_odd",
+      "obligation": "OBL-XLC-007",
+      "formula": "=-2^3",
+      "expected": {
+        "kind": "number",
+        "value": -8.0,
+        "bits_hex": "0xc020000000000000"
+      }
+    },
+    {
+      "id": "prec_binary_sub_after_pow",
+      "obligation": "OBL-XLC-007",
+      "formula": "=0-2^2",
+      "expected": {
+        "kind": "number",
+        "value": -4.0,
+        "bits_hex": "0xc010000000000000"
+      }
+    },
+    {
+      "id": "prec_pow_left_assoc",
+      "obligation": "OBL-XLC-007",
+      "formula": "=2^3^2",
+      "expected": {
+        "kind": "number",
+        "value": 64.0,
+        "bits_hex": "0x4050000000000000"
+      }
+    },
+    {
+      "id": "prec_pow_neg_exp",
+      "obligation": "OBL-XLC-007",
+      "formula": "=2^-3",
+      "expected": {
+        "kind": "number",
+        "value": 0.125,
+        "bits_hex": "0x3fc0000000000000"
+      }
+    },
+    {
+      "id": "prec_pct_postfix",
+      "obligation": "OBL-XLC-007",
+      "formula": "=50%+1",
+      "expected": {
+        "kind": "number",
+        "value": 1.5,
+        "bits_hex": "0x3ff8000000000000"
+      }
+    },
+    {
+      "id": "prec_double_pct",
+      "obligation": "OBL-XLC-007",
+      "formula": "=100%%",
+      "expected": {
+        "kind": "number",
+        "value": 0.01,
+        "bits_hex": "0x3f847ae147ae147b"
+      }
+    },
+    {
+      "id": "prec_concat_after_add",
+      "obligation": "OBL-XLC-007",
+      "formula": "=1&2+3",
+      "expected": {
+        "kind": "text",
+        "value": "15"
+      }
+    },
+    {
+      "id": "err_ltr_div0_value",
+      "obligation": "OBL-XLC-007",
+      "formula": "=#DIV/0!+#VALUE!",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "err_ltr_ref_na",
+      "obligation": "OBL-XLC-007",
+      "formula": "=#REF!+#N/A",
+      "expected": {
+        "kind": "error",
+        "code": "#REF!"
+      }
+    },
+    {
+      "id": "err_ltr_sum_name_div0",
+      "obligation": "OBL-XLC-007",
+      "formula": "=SUM(#NAME?,#DIV/0!)",
+      "expected": {
+        "kind": "error",
+        "code": "#NAME?"
+      }
+    },
+    {
+      "id": "err_if_short_circuit",
+      "obligation": "OBL-XLC-007",
+      "formula": "=IF(TRUE,1,#DIV/0!)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "err_iferror_catches_num",
+      "obligation": "OBL-XLC-007",
+      "formula": "=IFERROR(#NUM!,99)",
+      "expected": {
+        "kind": "number",
+        "value": 99.0,
+        "bits_hex": "0x4058c00000000000"
+      }
+    },
+    {
+      "id": "err_ifna_passes_div0",
+      "obligation": "OBL-XLC-007",
+      "formula": "=IFNA(#DIV/0!,99)",
+      "expected": {
+        "kind": "error",
+        "code": "#DIV/0!"
+      }
+    },
+    {
+      "id": "errtype_null",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#NULL!)",
+      "expected": {
+        "kind": "number",
+        "value": 1.0,
+        "bits_hex": "0x3ff0000000000000"
+      }
+    },
+    {
+      "id": "errtype_div0",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#DIV/0!)",
+      "expected": {
+        "kind": "number",
+        "value": 2.0,
+        "bits_hex": "0x4000000000000000"
+      }
+    },
+    {
+      "id": "errtype_value",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#VALUE!)",
+      "expected": {
+        "kind": "number",
+        "value": 3.0,
+        "bits_hex": "0x4008000000000000"
+      }
+    },
+    {
+      "id": "errtype_ref",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#REF!)",
+      "expected": {
+        "kind": "number",
+        "value": 4.0,
+        "bits_hex": "0x4010000000000000"
+      }
+    },
+    {
+      "id": "errtype_name",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#NAME?)",
+      "expected": {
+        "kind": "number",
+        "value": 5.0,
+        "bits_hex": "0x4014000000000000"
+      }
+    },
+    {
+      "id": "errtype_num",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#NUM!)",
+      "expected": {
+        "kind": "number",
+        "value": 6.0,
+        "bits_hex": "0x4018000000000000"
+      }
+    },
+    {
+      "id": "errtype_na",
+      "obligation": "OBL-XLC-007",
+      "formula": "=ERROR.TYPE(#N/A)",
+      "expected": {
+        "kind": "number",
+        "value": 7.0,
+        "bits_hex": "0x401c000000000000"
+      }
+    }
+  ]
+}

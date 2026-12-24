@@ -1,0 +1,26 @@
+{
+  "amount": 3.0,
+  "category": "error_bars",
+  "error_type": "stdev",
+  "expected_y_axis": {
+    "crosses_at": 75.0,
+    "log_base": null,
+    "major": 5.0,
+    "major_auto": true,
+    "max": 100.0,
+    "max_auto": true,
+    "min": 75.0,
+    "min_auto": true,
+    "minor": 1.0,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_err_stdev_3_both_high",
+  "include": "both",
+  "values": [
+    88.0,
+    90.0,
+    92.0,
+    94.0
+  ]
+}

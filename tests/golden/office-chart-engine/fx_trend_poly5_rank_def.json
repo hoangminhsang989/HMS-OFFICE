@@ -1,0 +1,25 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = x2 + 1\u000bR² = 1",
+  "fixture_id": "fx_trend_poly5_rank_def",
+  "forced_intercept": null,
+  "order": 5,
+  "trend_type": "polynomial",
+  "x_values": [
+    1.0,
+    1.0,
+    2.0,
+    2.0,
+    3.0,
+    3.0
+  ],
+  "y_values": [
+    2.0,
+    2.0,
+    5.0,
+    5.0,
+    10.0,
+    10.0
+  ]
+}

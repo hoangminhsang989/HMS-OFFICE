@@ -1,0 +1,23 @@
+{
+  "category": "autoscale_linear",
+  "chart_kind": "line",
+  "expected_y_axis": {
+    "crosses_at": 0.0,
+    "log_base": null,
+    "major": 2e-05,
+    "major_auto": true,
+    "max": 0.00012,
+    "max_auto": true,
+    "min": 0.0,
+    "min_auto": true,
+    "minor": 4.000000000000001e-06,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_axis_tiny_span",
+  "values": [
+    0.0,
+    0.0001
+  ],
+  "x_values": null
+}

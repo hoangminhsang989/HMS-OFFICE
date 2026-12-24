@@ -1,0 +1,14 @@
+# Versions the test suite is verified against (Python 3.14, Windows x64)
+PySide6==6.11.1
+numpy==2.4.6
+scipy==1.18.1
+cryptography==48.0.1
+pillow==12.3.0
+lxml==6.1.1
+PyMuPDF==1.27.2.3
+openpyxl==3.1.5
+fonttools==4.63.0
+pywin32==312
+pytest==9.1.1
+pytest-qt==4.5.0
+maturin==1.16.0

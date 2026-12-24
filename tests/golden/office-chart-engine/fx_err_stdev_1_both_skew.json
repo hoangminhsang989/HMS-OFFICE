@@ -1,0 +1,26 @@
+{
+  "amount": 1.0,
+  "category": "error_bars",
+  "error_type": "stdev",
+  "expected_y_axis": {
+    "crosses_at": 0.0,
+    "log_base": null,
+    "major": 20.0,
+    "major_auto": true,
+    "max": 120.0,
+    "max_auto": true,
+    "min": -20.0,
+    "min_auto": true,
+    "minor": 4.0,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_err_stdev_1_both_skew",
+  "include": "both",
+  "values": [
+    10.0,
+    20.0,
+    30.0,
+    100.0
+  ]
+}

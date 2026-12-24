@@ -1,0 +1,13 @@
+{
+  "category": "ofpie",
+  "chart_kind": "pie",
+  "expected_pie": {
+    "first_slice_angle": 90
+  },
+  "fixture_id": "fx_pie_first_slice_angle_90",
+  "values": [
+    50.0,
+    30.0,
+    20.0
+  ]
+}

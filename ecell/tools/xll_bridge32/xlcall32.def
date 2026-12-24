@@ -1,0 +1,11 @@
+LIBRARY xlcall32
+EXPORTS
+    XLCallVer
+    Excel4
+    Excel4v
+    Excel12
+    Excel12v
+    MdCallBack
+    MdCallBack12
+    LPenHelper
+    HmsBindHostCallbacks

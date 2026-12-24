@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="3" y="5" width="7" height="6" rx="1" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.6"/><rect x="14" y="13" width="7" height="6" rx="1" fill="{{TINT}}" stroke="{{BLUE}}" stroke-width="1.6"/><path d="M10 8 H17 V13" fill="none" stroke="{{FG}}" stroke-width="1.7"/></svg>

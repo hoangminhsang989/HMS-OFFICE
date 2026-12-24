@@ -1,0 +1,22 @@
+target/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc
+*.pyd
+.pytest_cache/
+.pytest_tmp/
+*.spec.bak
+data/office_specs/
+wheelhouse/
+docs/claims/*.lock
+
+# Working notes stay out of the public repository
+*.md
+/docs/
+/ecell/docs/
+.opencode/
+.claude/
+.codex/
+.gemini/

@@ -1,0 +1,21 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1E-07x + 1\u000bR² = 0.9825",
+  "fixture_id": "fx_trend_lin_tiny_slope",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "y_values": [
+    1.0000001,
+    1.0000002,
+    1.0000003,
+    1.0000004
+  ]
+}

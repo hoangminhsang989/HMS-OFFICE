@@ -1,0 +1,15 @@
+target/
+__pycache__/
+*.pyc
+*.pyd
+*.so
+*.dll
+.pytest_cache/
+.superpowers/sdd/
+.worktrees/
+dist/
+build/
+*.egg-info/
+.venv/
+hms_excel/bin/
+wheelhouse/

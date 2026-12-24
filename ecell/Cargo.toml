@@ -1,0 +1,154 @@
+[package]
+name = "hms_excel_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "hms_excel_core"
+crate-type = ["cdylib", "rlib"]
+path = "rust/src/lib.rs"
+
+[[test]]
+name = "grid_tests"
+path = "rust/tests/grid_tests.rs"
+
+[[test]]
+name = "formula_tests"
+path = "rust/tests/formula_tests.rs"
+
+[[test]]
+name = "format_tests"
+path = "rust/tests/format_tests.rs"
+
+[[test]]
+name = "style_tests"
+path = "rust/tests/style_tests.rs"
+
+[[test]]
+name = "search_tests"
+path = "rust/tests/search_tests.rs"
+
+[[test]]
+name = "ooxml_tests"
+path = "rust/tests/ooxml_tests.rs"
+
+[[test]]
+name = "array_name_tests"
+path = "rust/tests/array_name_tests.rs"
+
+[[test]]
+name = "catalog_parity_tests"
+path = "rust/tests/catalog_parity_tests.rs"
+
+[[test]]
+name = "table_filter_tests"
+path = "rust/tests/table_filter_tests.rs"
+
+[[test]]
+name = "cf_validation_tests"
+path = "rust/tests/cf_validation_tests.rs"
+
+[[test]]
+name = "drawing_chart_tests"
+path = "rust/tests/drawing_chart_tests.rs"
+
+[[test]]
+name = "pivot_sparkline_tests"
+path = "rust/tests/pivot_sparkline_tests.rs"
+
+[[test]]
+name = "page_protect_tests"
+path = "rust/tests/page_protect_tests.rs"
+
+[[test]]
+name = "biff_tests"
+path = "rust/tests/biff_tests.rs"
+
+[[test]]
+name = "macro_rec_tests"
+path = "rust/tests/macro_rec_tests.rs"
+
+[[test]]
+name = "vba_xll_tests"
+path = "rust/tests/vba_xll_tests.rs"
+
+[[test]]
+name = "perf_parallel_tests"
+path = "rust/tests/perf_parallel_tests.rs"
+
+[[test]]
+name = "dax_model_tests"
+path = "rust/tests/dax_model_tests.rs"
+
+[[test]]
+name = "phase10e_ecosystem_tests"
+path = "rust/tests/phase10e_ecosystem_tests.rs"
+
+[[test]]
+name = "ods_template_tests"
+path = "rust/tests/ods_template_tests.rs"
+
+[[test]]
+name = "phase12b_tests"
+path = "rust/tests/phase12b_tests.rs"
+
+[[test]]
+name = "phase12c_tests"
+path = "rust/tests/phase12c_tests.rs"
+
+[[test]]
+name = "phase12d_tests"
+path = "rust/tests/phase12d_tests.rs"
+
+[[test]]
+name = "phase12e_tests"
+path = "rust/tests/phase12e_tests.rs"
+
+[[test]]
+name = "phase13a_tests"
+path = "rust/tests/phase13a_tests.rs"
+
+[[test]]
+name = "phase13b_tests"
+path = "rust/tests/phase13b_tests.rs"
+
+[[test]]
+name = "phase13c_tests"
+path = "rust/tests/phase13c_tests.rs"
+
+[[test]]
+name = "phase14a_tests"
+path = "rust/tests/phase14a_tests.rs"
+
+[[test]]
+name = "phase14b_tests"
+path = "rust/tests/phase14b_tests.rs"
+
+[[test]]
+name = "excel_formula_xll_calc_golden"
+path = "rust/tests/excel_formula_xll_calc_golden.rs"
+
+[dependencies]
+hms_shared = { path = "../crates/hms_shared" }
+pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+thiserror = "2.0"
+zip = { version = "2.6", default-features = false, features = ["deflate"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+quick-xml = { version = "0.42", features = ["encoding"] }
+encoding_rs = "0.8"
+cfb = "0.14"
+aes = "0.8"
+cbc = "0.1"
+cipher = "0.4"
+sha1 = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+digest = "0.10"
+base64 = "0.22"
+byteorder = "1.5"
+zeroize = "1.9"
+getrandom = "0.2"
+libloading = "0.8"
+rayon = "1.12"

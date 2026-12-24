@@ -1,0 +1,7512 @@
+{
+  "source": "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\EXCEL.EXE",
+  "typelib_method_count": 414,
+  "function_count": 456,
+  "functions": [
+    {
+      "name": "ABS",
+      "com_name": "ABS",
+      "params": [
+        "Number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "ACCRINT",
+      "com_name": "AccrInt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 6,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ACCRINTM",
+      "com_name": "AccrIntM",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ACOS",
+      "com_name": "Acos",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ACOSH",
+      "com_name": "Acosh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ACOT",
+      "com_name": "Acot",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ACOTH",
+      "com_name": "Acoth",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AGGREGATE",
+      "com_name": "Aggregate",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 3,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AMORDEGRC",
+      "com_name": "AmorDegrc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 6,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AMORLINC",
+      "com_name": "AmorLinc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 6,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AND",
+      "com_name": "And",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ARABIC",
+      "com_name": "Arabic",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ARRAYTOTEXT",
+      "com_name": "ArrayToText",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ASC",
+      "com_name": "Asc",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ASIN",
+      "com_name": "Asin",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ASINH",
+      "com_name": "Asinh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ATAN2",
+      "com_name": "Atan2",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ATANH",
+      "com_name": "Atanh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AVEDEV",
+      "com_name": "AveDev",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AVERAGE",
+      "com_name": "Average",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AVERAGEIF",
+      "com_name": "AverageIf",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "AVERAGEIFS",
+      "com_name": "AverageIfs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 3,
+      "max_args": 29,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BAHTTEXT",
+      "com_name": "BahtText",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BASE",
+      "com_name": "Base",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "BSTR",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BESSELI",
+      "com_name": "BesselI",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BESSELJ",
+      "com_name": "BesselJ",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BESSELK",
+      "com_name": "BesselK",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BESSELY",
+      "com_name": "BesselY",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BETA.DIST",
+      "com_name": "Beta_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 4,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BETA.INV",
+      "com_name": "Beta_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BETADIST",
+      "com_name": "BetaDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BETAINV",
+      "com_name": "BetaInv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BIN2DEC",
+      "com_name": "Bin2Dec",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BIN2HEX",
+      "com_name": "Bin2Hex",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BIN2OCT",
+      "com_name": "Bin2Oct",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BINOM.DIST",
+      "com_name": "Binom_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BINOM.DIST.RANGE",
+      "com_name": "Binom_Dist_Range",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BINOM.INV",
+      "com_name": "Binom_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BINOMDIST",
+      "com_name": "BinomDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BITAND",
+      "com_name": "Bitand",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BITLSHIFT",
+      "com_name": "Bitlshift",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BITOR",
+      "com_name": "Bitor",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BITRSHIFT",
+      "com_name": "Bitrshift",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "BITXOR",
+      "com_name": "Bitxor",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CEILING",
+      "com_name": "Ceiling",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CEILING.MATH",
+      "com_name": "Ceiling_Math",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 1,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CEILING.PRECISE",
+      "com_name": "Ceiling_Precise",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CELL",
+      "com_name": "CELL",
+      "params": [
+        "Info_type",
+        "Reference"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "CHAR",
+      "com_name": "CHAR",
+      "params": [
+        "Number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "CHIDIST",
+      "com_name": "ChiDist",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHIINV",
+      "com_name": "ChiInv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHISQ.DIST",
+      "com_name": "ChiSq_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHISQ.DIST.RT",
+      "com_name": "ChiSq_Dist_RT",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHISQ.INV",
+      "com_name": "ChiSq_Inv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHISQ.INV.RT",
+      "com_name": "ChiSq_Inv_RT",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHISQ.TEST",
+      "com_name": "ChiSq_Test",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHITEST",
+      "com_name": "ChiTest",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CHOOSE",
+      "com_name": "Choose",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 2,
+      "max_args": 30,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CLEAN",
+      "com_name": "Clean",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CODE",
+      "com_name": "CODE",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "COMBIN",
+      "com_name": "Combin",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COMBINA",
+      "com_name": "Combina",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COMPLEX",
+      "com_name": "Complex",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CONCAT",
+      "com_name": "Concat",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 1,
+      "max_args": 29,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CONFIDENCE",
+      "com_name": "Confidence",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CONFIDENCE.NORM",
+      "com_name": "Confidence_Norm",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CONFIDENCE.T",
+      "com_name": "Confidence_T",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CONVERT",
+      "com_name": "Convert",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CORREL",
+      "com_name": "Correl",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COSH",
+      "com_name": "Cosh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COT",
+      "com_name": "Cot",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COTH",
+      "com_name": "Coth",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUNT",
+      "com_name": "Count",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUNTA",
+      "com_name": "CountA",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUNTBLANK",
+      "com_name": "CountBlank",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUNTIF",
+      "com_name": "CountIf",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUNTIFS",
+      "com_name": "CountIfs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 2,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPDAYBS",
+      "com_name": "CoupDayBs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPDAYS",
+      "com_name": "CoupDays",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPDAYSNC",
+      "com_name": "CoupDaysNc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPNCD",
+      "com_name": "CoupNcd",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPNUM",
+      "com_name": "CoupNum",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COUPPCD",
+      "com_name": "CoupPcd",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COVAR",
+      "com_name": "Covar",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COVARIANCE.P",
+      "com_name": "Covariance_P",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "COVARIANCE.S",
+      "com_name": "Covariance_S",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CRITBINOM",
+      "com_name": "CritBinom",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CSC",
+      "com_name": "Csc",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CSCH",
+      "com_name": "Csch",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CUMIPMT",
+      "com_name": "CumIPmt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 6,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "CUMPRINC",
+      "com_name": "CumPrinc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 6,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DATE",
+      "com_name": "DATE",
+      "params": [
+        "Year",
+        "Month",
+        "Day"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "DAVERAGE",
+      "com_name": "DAverage",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DAY",
+      "com_name": "DAY",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "DAYS",
+      "com_name": "Days",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DAYS360",
+      "com_name": "Days360",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DB",
+      "com_name": "Db",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DBCS",
+      "com_name": "Dbcs",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DCOUNT",
+      "com_name": "DCount",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DCOUNTA",
+      "com_name": "DCountA",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DDB",
+      "com_name": "Ddb",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DEC2BIN",
+      "com_name": "Dec2Bin",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DEC2HEX",
+      "com_name": "Dec2Hex",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DEC2OCT",
+      "com_name": "Dec2Oct",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DECIMAL",
+      "com_name": "Decimal",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DEGREES",
+      "com_name": "Degrees",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DELTA",
+      "com_name": "Delta",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DEVSQ",
+      "com_name": "DevSq",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DGET",
+      "com_name": "DGet",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "VARIANT",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DISC",
+      "com_name": "Disc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DMAX",
+      "com_name": "DMax",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DMIN",
+      "com_name": "DMin",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DOLLAR",
+      "com_name": "Dollar",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DOLLARDE",
+      "com_name": "DollarDe",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DOLLARFR",
+      "com_name": "DollarFr",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DPRODUCT",
+      "com_name": "DProduct",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DSTDEV",
+      "com_name": "DStDev",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DSTDEVP",
+      "com_name": "DStDevP",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DSUM",
+      "com_name": "DSum",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DURATION",
+      "com_name": "Duration",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 5,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DVAR",
+      "com_name": "DVar",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "DVARP",
+      "com_name": "DVarP",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Database",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "EDATE",
+      "com_name": "EDate",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "EFFECT",
+      "com_name": "Effect",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ENCODEURL",
+      "com_name": "EncodeURL",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Web",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "EOMONTH",
+      "com_name": "EoMonth",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ERF",
+      "com_name": "Erf",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ERF.PRECISE",
+      "com_name": "Erf_Precise",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ERFC",
+      "com_name": "ErfC",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ERFC.PRECISE",
+      "com_name": "ErfC_Precise",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ERROR.TYPE",
+      "com_name": "ERROR.TYPE",
+      "params": [
+        "Error_val"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "EVEN",
+      "com_name": "Even",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "EXACT",
+      "com_name": "EXACT",
+      "params": [
+        "Text1",
+        "Text2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BOOL",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "EXP",
+      "com_name": "EXP",
+      "params": [
+        "Number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "EXPON.DIST",
+      "com_name": "Expon_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "EXPONDIST",
+      "com_name": "ExponDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "F.DIST",
+      "com_name": "F_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "F.DIST.RT",
+      "com_name": "F_Dist_RT",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "F.INV",
+      "com_name": "F_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "F.INV.RT",
+      "com_name": "F_Inv_RT",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "F.TEST",
+      "com_name": "F_Test",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FACT",
+      "com_name": "Fact",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FACTDOUBLE",
+      "com_name": "FactDouble",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FALSE",
+      "com_name": "FALSE",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "FDIST",
+      "com_name": "FDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FIELDVALUE",
+      "com_name": "FieldValue",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FILTER",
+      "com_name": "Filter",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FILTERXML",
+      "com_name": "FilterXML",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Web",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FIND",
+      "com_name": "Find",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FINDB",
+      "com_name": "FindB",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FINV",
+      "com_name": "FInv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FISHER",
+      "com_name": "Fisher",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FISHERINV",
+      "com_name": "FisherInv",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FIXED",
+      "com_name": "Fixed",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 1,
+      "max_args": 3,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FLOOR",
+      "com_name": "Floor",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FLOOR.MATH",
+      "com_name": "Floor_Math",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 1,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FLOOR.PRECISE",
+      "com_name": "Floor_Precise",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST",
+      "com_name": "Forecast",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST.ETS",
+      "com_name": "Forecast_ETS",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 3,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST.ETS.CONFINT",
+      "com_name": "Forecast_ETS_ConfInt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 3,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST.ETS.SEASONALITY",
+      "com_name": "Forecast_ETS_Seasonality",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 2,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST.ETS.STAT",
+      "com_name": "Forecast_ETS_STAT",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 3,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FORECAST.LINEAR",
+      "com_name": "Forecast_Linear",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FREQUENCY",
+      "com_name": "Frequency",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FTEST",
+      "com_name": "FTest",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FV",
+      "com_name": "Fv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "FVSCHEDULE",
+      "com_name": "FVSchedule",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMA",
+      "com_name": "Gamma",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMA.DIST",
+      "com_name": "Gamma_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMA.INV",
+      "com_name": "Gamma_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMADIST",
+      "com_name": "GammaDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMAINV",
+      "com_name": "GammaInv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMALN",
+      "com_name": "GammaLn",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAMMALN.PRECISE",
+      "com_name": "GammaLn_Precise",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GAUSS",
+      "com_name": "Gauss",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GCD",
+      "com_name": "Gcd",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GEOMEAN",
+      "com_name": "GeoMean",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GESTEP",
+      "com_name": "GeStep",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "GROWTH",
+      "com_name": "Growth",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HARMEAN",
+      "com_name": "HarMean",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HEX2BIN",
+      "com_name": "Hex2Bin",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HEX2DEC",
+      "com_name": "Hex2Dec",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HEX2OCT",
+      "com_name": "Hex2Oct",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HLOOKUP",
+      "com_name": "HLookup",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HOUR",
+      "com_name": "HOUR",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "HYPGEOM.DIST",
+      "com_name": "HypGeom_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 5,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "HYPGEOMDIST",
+      "com_name": "HypGeomDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IF",
+      "com_name": "IF",
+      "params": [
+        "Logical_test",
+        "Value_if_true",
+        "Value_if_false"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "IFERROR",
+      "com_name": "IfError",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IFNA",
+      "com_name": "IfNa",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IFS",
+      "com_name": "IFS",
+      "params": [
+        "Logical_test1",
+        "Value_if_true1"
+      ],
+      "min_args": 2,
+      "max_args": 254,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "IMABS",
+      "com_name": "ImAbs",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMAGINARY",
+      "com_name": "Imaginary",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMARGUMENT",
+      "com_name": "ImArgument",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCONJUGATE",
+      "com_name": "ImConjugate",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCOS",
+      "com_name": "ImCos",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCOSH",
+      "com_name": "ImCosh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCOT",
+      "com_name": "ImCot",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCSC",
+      "com_name": "ImCsc",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMCSCH",
+      "com_name": "ImCsch",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMDIV",
+      "com_name": "ImDiv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMEXP",
+      "com_name": "ImExp",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMLN",
+      "com_name": "ImLn",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMLOG10",
+      "com_name": "ImLog10",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMLOG2",
+      "com_name": "ImLog2",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMPOWER",
+      "com_name": "ImPower",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMPRODUCT",
+      "com_name": "ImProduct",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMREAL",
+      "com_name": "ImReal",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSEC",
+      "com_name": "ImSec",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSECH",
+      "com_name": "ImSech",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSIN",
+      "com_name": "ImSin",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSINH",
+      "com_name": "ImSinh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSQRT",
+      "com_name": "ImSqrt",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSUB",
+      "com_name": "ImSub",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMSUM",
+      "com_name": "ImSum",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IMTAN",
+      "com_name": "ImTan",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "INDEX",
+      "com_name": "Index",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 2,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "INFO",
+      "com_name": "INFO",
+      "params": [
+        "Type_text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "INT",
+      "com_name": "INT",
+      "params": [
+        "Number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Math & Trig",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "INTERCEPT",
+      "com_name": "Intercept",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "INTRATE",
+      "com_name": "IntRate",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IPMT",
+      "com_name": "Ipmt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 4,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "IRR",
+      "com_name": "Irr",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISERR",
+      "com_name": "IsErr",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISERROR",
+      "com_name": "IsError",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISEVEN",
+      "com_name": "IsEven",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISFORMULA",
+      "com_name": "IsFormula",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISLOGICAL",
+      "com_name": "IsLogical",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISNA",
+      "com_name": "IsNA",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISNONTEXT",
+      "com_name": "IsNonText",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISNUMBER",
+      "com_name": "IsNumber",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISO.CEILING",
+      "com_name": "ISO_Ceiling",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISODD",
+      "com_name": "IsOdd",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISOWEEKNUM",
+      "com_name": "IsoWeekNum",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISPMT",
+      "com_name": "Ispmt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISTEXT",
+      "com_name": "IsText",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ISTHAIDIGIT",
+      "com_name": "IsThaiDigit",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Information",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "KURT",
+      "com_name": "Kurt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LARGE",
+      "com_name": "Large",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LCM",
+      "com_name": "Lcm",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LEFT",
+      "com_name": "LEFT",
+      "params": [
+        "Text",
+        "Num_chars"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "LEFTB",
+      "com_name": "LEFTB",
+      "params": [
+        "Text",
+        "Num_bytes"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "LEN",
+      "com_name": "LEN",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "LENB",
+      "com_name": "LENB",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "LINEST",
+      "com_name": "LinEst",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LN",
+      "com_name": "Ln",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOG",
+      "com_name": "Log",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOG10",
+      "com_name": "Log10",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOGEST",
+      "com_name": "LogEst",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOGINV",
+      "com_name": "LogInv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOGNORM.DIST",
+      "com_name": "LogNorm_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOGNORM.INV",
+      "com_name": "LogNorm_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOGNORMDIST",
+      "com_name": "LogNormDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOOKUP",
+      "com_name": "Lookup",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "LOWER",
+      "com_name": "LOWER",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MATCH",
+      "com_name": "Match",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MAX",
+      "com_name": "Max",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MAXIFS",
+      "com_name": "MaxIfs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 3,
+      "max_args": 29,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MDETERM",
+      "com_name": "MDeterm",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MDURATION",
+      "com_name": "MDuration",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 5,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MEDIAN",
+      "com_name": "Median",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MID",
+      "com_name": "MID",
+      "params": [
+        "Text",
+        "Start_num",
+        "Num_chars"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MIDB",
+      "com_name": "MIDB",
+      "params": [
+        "Text",
+        "Start_num",
+        "Num_bytes"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MIN",
+      "com_name": "Min",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MINIFS",
+      "com_name": "MinIfs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 3,
+      "max_args": 29,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MINUTE",
+      "com_name": "MINUTE",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MINVERSE",
+      "com_name": "MInverse",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MIRR",
+      "com_name": "MIrr",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MMULT",
+      "com_name": "MMult",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "VARIANT",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MOD",
+      "com_name": "MOD",
+      "params": [
+        "Number",
+        "Divisor"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MODE",
+      "com_name": "Mode",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MODE.MULT",
+      "com_name": "Mode_Mult",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MODE.SNGL",
+      "com_name": "Mode_Sngl",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MONTH",
+      "com_name": "MONTH",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "MROUND",
+      "com_name": "MRound",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MULTINOMIAL",
+      "com_name": "MultiNomial",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "MUNIT",
+      "com_name": "Munit",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "N",
+      "com_name": "N",
+      "params": [
+        "Value"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "NA",
+      "com_name": "NA",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "ERROR",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "NEGBINOM.DIST",
+      "com_name": "NegBinom_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NEGBINOMDIST",
+      "com_name": "NegBinomDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NETWORKDAYS",
+      "com_name": "NetworkDays",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NETWORKDAYS.INTL",
+      "com_name": "NetworkDays_Intl",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 2,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NOMINAL",
+      "com_name": "Nominal",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORM.DIST",
+      "com_name": "Norm_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORM.INV",
+      "com_name": "Norm_Inv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORM.S.DIST",
+      "com_name": "Norm_S_Dist",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORM.S.INV",
+      "com_name": "Norm_S_Inv",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORMDIST",
+      "com_name": "NormDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORMINV",
+      "com_name": "NormInv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORMSDIST",
+      "com_name": "NormSDist",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NORMSINV",
+      "com_name": "NormSInv",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NOT",
+      "com_name": "NOT",
+      "params": [
+        "Logical"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "NOW",
+      "com_name": "NOW",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "NPER",
+      "com_name": "NPer",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NPV",
+      "com_name": "Npv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 2,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "NUMBERVALUE",
+      "com_name": "NumberValue",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "OCT2BIN",
+      "com_name": "Oct2Bin",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "OCT2DEC",
+      "com_name": "Oct2Dec",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "OCT2HEX",
+      "com_name": "Oct2Hex",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Engineering",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ODD",
+      "com_name": "Odd",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ODDFPRICE",
+      "com_name": "OddFPrice",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9"
+      ],
+      "min_args": 8,
+      "max_args": 9,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ODDFYIELD",
+      "com_name": "OddFYield",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9"
+      ],
+      "min_args": 8,
+      "max_args": 9,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ODDLPRICE",
+      "com_name": "OddLPrice",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8"
+      ],
+      "min_args": 7,
+      "max_args": 8,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ODDLYIELD",
+      "com_name": "OddLYield",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8"
+      ],
+      "min_args": 7,
+      "max_args": 8,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "OR",
+      "com_name": "Or",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PDURATION",
+      "com_name": "PDuration",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PEARSON",
+      "com_name": "Pearson",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTILE",
+      "com_name": "Percentile",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTILE.EXC",
+      "com_name": "Percentile_Exc",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTILE.INC",
+      "com_name": "Percentile_Inc",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTRANK",
+      "com_name": "PercentRank",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTRANK.EXC",
+      "com_name": "PercentRank_Exc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERCENTRANK.INC",
+      "com_name": "PercentRank_Inc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERMUT",
+      "com_name": "Permut",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PERMUTATIONA",
+      "com_name": "Permutationa",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PHI",
+      "com_name": "Phi",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PHONETIC",
+      "com_name": "Phonetic",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PI",
+      "com_name": "Pi",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PMT",
+      "com_name": "Pmt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "POISSON",
+      "com_name": "Poisson",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "POISSON.DIST",
+      "com_name": "Poisson_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "POWER",
+      "com_name": "Power",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PPMT",
+      "com_name": "Ppmt",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 4,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PRICE",
+      "com_name": "Price",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 6,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PRICEDISC",
+      "com_name": "PriceDisc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PRICEMAT",
+      "com_name": "PriceMat",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 5,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PROB",
+      "com_name": "Prob",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PRODUCT",
+      "com_name": "Product",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PROPER",
+      "com_name": "Proper",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "PV",
+      "com_name": "Pv",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 3,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "QUARTILE",
+      "com_name": "Quartile",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "QUARTILE.EXC",
+      "com_name": "Quartile_Exc",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "QUARTILE.INC",
+      "com_name": "Quartile_Inc",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "QUOTIENT",
+      "com_name": "Quotient",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RADIANS",
+      "com_name": "Radians",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RANDARRAY",
+      "com_name": "RandArray",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 0,
+      "max_args": 5,
+      "return_type": "VARIANT",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RANDBETWEEN",
+      "com_name": "RandBetween",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RANK",
+      "com_name": "Rank",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RANK.AVG",
+      "com_name": "Rank_Avg",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RANK.EQ",
+      "com_name": "Rank_Eq",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RATE",
+      "com_name": "Rate",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 3,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RECEIVED",
+      "com_name": "Received",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "REPLACE",
+      "com_name": "Replace",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "REPLACEB",
+      "com_name": "ReplaceB",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "REPT",
+      "com_name": "Rept",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RIGHT",
+      "com_name": "RIGHT",
+      "params": [
+        "Text",
+        "Num_chars"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "RIGHTB",
+      "com_name": "RIGHTB",
+      "params": [
+        "Text",
+        "Num_bytes"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "ROMAN",
+      "com_name": "Roman",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ROUND",
+      "com_name": "Round",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ROUNDBAHTDOWN",
+      "com_name": "RoundBahtDown",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ROUNDBAHTUP",
+      "com_name": "RoundBahtUp",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ROUNDDOWN",
+      "com_name": "RoundDown",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ROUNDUP",
+      "com_name": "RoundUp",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RRI",
+      "com_name": "Rri",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RSQ",
+      "com_name": "RSq",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "RTD",
+      "com_name": "RTD",
+      "params": [
+        "progID",
+        "server",
+        "topic1",
+        "topic2",
+        "topic3",
+        "topic4",
+        "topic5",
+        "topic6",
+        "topic7",
+        "topic8",
+        "topic9",
+        "topic10",
+        "topic11",
+        "topic12",
+        "topic13",
+        "topic14",
+        "topic15",
+        "topic16",
+        "topic17",
+        "topic18",
+        "topic19",
+        "topic20",
+        "topic21",
+        "topic22",
+        "topic23",
+        "topic24",
+        "topic25",
+        "topic26",
+        "topic27",
+        "topic28"
+      ],
+      "min_args": 3,
+      "max_args": 30,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SEARCH",
+      "com_name": "Search",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SEARCHB",
+      "com_name": "SearchB",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SEC",
+      "com_name": "Sec",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SECH",
+      "com_name": "Sech",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SECOND",
+      "com_name": "SECOND",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "SEQUENCE",
+      "com_name": "Sequence",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SERIESSUM",
+      "com_name": "SeriesSum",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SIGN",
+      "com_name": "SIGN",
+      "params": [
+        "Number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Math & Trig",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "SINGLE",
+      "com_name": "Single",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SINH",
+      "com_name": "Sinh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SKEW",
+      "com_name": "Skew",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SKEW.P",
+      "com_name": "Skew_p",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SLN",
+      "com_name": "Sln",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SLOPE",
+      "com_name": "Slope",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SMALL",
+      "com_name": "Small",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SORT",
+      "com_name": "Sort",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SORTBY",
+      "com_name": "SortBy",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 3,
+      "max_args": 30,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SQRTPI",
+      "com_name": "SqrtPi",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STANDARDIZE",
+      "com_name": "Standardize",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STDEV",
+      "com_name": "StDev",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STDEV.P",
+      "com_name": "StDev_P",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STDEV.S",
+      "com_name": "StDev_S",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STDEVP",
+      "com_name": "StDevP",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STEYX",
+      "com_name": "StEyx",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "STOCKHISTORY",
+      "com_name": "StockHistory",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 2,
+      "max_args": 29,
+      "return_type": "VARIANT",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUBSTITUTE",
+      "com_name": "Substitute",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUBTOTAL",
+      "com_name": "Subtotal",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 2,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUM",
+      "com_name": "Sum",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMIF",
+      "com_name": "SumIf",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMIFS",
+      "com_name": "SumIfs",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 3,
+      "max_args": 29,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMPRODUCT",
+      "com_name": "SumProduct",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMSQ",
+      "com_name": "SumSq",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMX2MY2",
+      "com_name": "SumX2MY2",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMX2PY2",
+      "com_name": "SumX2PY2",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SUMXMY2",
+      "com_name": "SumXMY2",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "SWITCH",
+      "com_name": "SWITCH",
+      "params": [
+        "Expression",
+        "Value1",
+        "Result1"
+      ],
+      "min_args": 3,
+      "max_args": 254,
+      "return_type": "VARIANT",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "SYD",
+      "com_name": "Syd",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T",
+      "com_name": "T",
+      "params": [
+        "Value"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "T.DIST",
+      "com_name": "T_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T.DIST.2T",
+      "com_name": "T_Dist_2T",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T.DIST.RT",
+      "com_name": "T_Dist_RT",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T.INV",
+      "com_name": "T_Inv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T.INV.2T",
+      "com_name": "T_Inv_2T",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "T.TEST",
+      "com_name": "T_Test",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TANH",
+      "com_name": "Tanh",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Math & Trig",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TBILLEQ",
+      "com_name": "TBillEq",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TBILLPRICE",
+      "com_name": "TBillPrice",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TBILLYIELD",
+      "com_name": "TBillYield",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TDIST",
+      "com_name": "TDist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TEXT",
+      "com_name": "Text",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TEXTJOIN",
+      "com_name": "TextJoin",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29"
+      ],
+      "min_args": 3,
+      "max_args": 29,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAIDAYOFWEEK",
+      "com_name": "ThaiDayOfWeek",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAIDIGIT",
+      "com_name": "ThaiDigit",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAIMONTHOFYEAR",
+      "com_name": "ThaiMonthOfYear",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAINUMSOUND",
+      "com_name": "ThaiNumSound",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAINUMSTRING",
+      "com_name": "ThaiNumString",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAISTRINGLENGTH",
+      "com_name": "ThaiStringLength",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "THAIYEAR",
+      "com_name": "ThaiYear",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TIME",
+      "com_name": "TIME",
+      "params": [
+        "Hour",
+        "Minute",
+        "Second"
+      ],
+      "min_args": 3,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "TINV",
+      "com_name": "TInv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TODAY",
+      "com_name": "TODAY",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "TRANSPOSE",
+      "com_name": "Transpose",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TREND",
+      "com_name": "Trend",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 1,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TRIM",
+      "com_name": "Trim",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TRIMMEAN",
+      "com_name": "TrimMean",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TRUE",
+      "com_name": "TRUE",
+      "params": [],
+      "min_args": 0,
+      "max_args": 0,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "TTEST",
+      "com_name": "TTest",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "TYPE",
+      "com_name": "TYPE",
+      "params": [
+        "Value"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Information",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "UNICHAR",
+      "com_name": "Unichar",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "UNICODE",
+      "com_name": "Unicode",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "UNIQUE",
+      "com_name": "Unique",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 1,
+      "max_args": 3,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "UPPER",
+      "com_name": "UPPER",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "USDOLLAR",
+      "com_name": "USDollar",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VALUE",
+      "com_name": "VALUE",
+      "params": [
+        "Text"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "R8",
+      "category": "Text",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "VALUETOTEXT",
+      "com_name": "ValueToText",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "BSTR",
+      "category": "Text",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VAR",
+      "com_name": "Var",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VAR.P",
+      "com_name": "Var_P",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VAR.S",
+      "com_name": "Var_S",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VARP",
+      "com_name": "VarP",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VDB",
+      "com_name": "Vdb",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7"
+      ],
+      "min_args": 5,
+      "max_args": 7,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "VLOOKUP",
+      "com_name": "VLookup",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 3,
+      "max_args": 4,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WEBSERVICE",
+      "com_name": "WebService",
+      "params": [
+        "Arg1"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "VARIANT",
+      "category": "Web",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WEEKDAY",
+      "com_name": "Weekday",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WEEKNUM",
+      "com_name": "WeekNum",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 1,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WEIBULL",
+      "com_name": "Weibull",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WEIBULL.DIST",
+      "com_name": "Weibull_Dist",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 4,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WORKDAY",
+      "com_name": "WorkDay",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "WORKDAY.INTL",
+      "com_name": "WorkDay_Intl",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 2,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "XIRR",
+      "com_name": "Xirr",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "XLOOKUP",
+      "com_name": "XLookup",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 3,
+      "max_args": 6,
+      "return_type": "VARIANT",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "XMATCH",
+      "com_name": "XMatch",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4"
+      ],
+      "min_args": 2,
+      "max_args": 4,
+      "return_type": "R8",
+      "category": "Lookup & Reference",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "XNPV",
+      "com_name": "Xnpv",
+      "params": [
+        "Arg1",
+        "Arg2"
+      ],
+      "min_args": 2,
+      "max_args": 2,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "XOR",
+      "com_name": "Xor",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6",
+        "Arg7",
+        "Arg8",
+        "Arg9",
+        "Arg10",
+        "Arg11",
+        "Arg12",
+        "Arg13",
+        "Arg14",
+        "Arg15",
+        "Arg16",
+        "Arg17",
+        "Arg18",
+        "Arg19",
+        "Arg20",
+        "Arg21",
+        "Arg22",
+        "Arg23",
+        "Arg24",
+        "Arg25",
+        "Arg26",
+        "Arg27",
+        "Arg28",
+        "Arg29",
+        "Arg30"
+      ],
+      "min_args": 1,
+      "max_args": 30,
+      "return_type": "BOOL",
+      "category": "Logical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "YEAR",
+      "com_name": "YEAR",
+      "params": [
+        "Serial_number"
+      ],
+      "min_args": 1,
+      "max_args": 1,
+      "return_type": "I4",
+      "category": "Date & Time",
+      "source": "excel_builtin_vba_shadowed"
+    },
+    {
+      "name": "YEARFRAC",
+      "com_name": "YearFrac",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Date & Time",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "YIELDDISC",
+      "com_name": "YieldDisc",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5"
+      ],
+      "min_args": 4,
+      "max_args": 5,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "YIELDMAT",
+      "com_name": "YieldMat",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3",
+        "Arg4",
+        "Arg5",
+        "Arg6"
+      ],
+      "min_args": 5,
+      "max_args": 6,
+      "return_type": "R8",
+      "category": "Financial",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "Z.TEST",
+      "com_name": "Z_Test",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    },
+    {
+      "name": "ZTEST",
+      "com_name": "ZTest",
+      "params": [
+        "Arg1",
+        "Arg2",
+        "Arg3"
+      ],
+      "min_args": 2,
+      "max_args": 3,
+      "return_type": "R8",
+      "category": "Statistical",
+      "source": "typelib_WorksheetFunction"
+    }
+  ]
+}

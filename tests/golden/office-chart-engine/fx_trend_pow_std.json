@@ -1,0 +1,23 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = 1.9991x1.5002\u000bR² = 1",
+  "fixture_id": "fx_trend_pow_std",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "power",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0,
+    5.0
+  ],
+  "y_values": [
+    2.0,
+    5.65,
+    10.39,
+    16.0,
+    22.36
+  ]
+}

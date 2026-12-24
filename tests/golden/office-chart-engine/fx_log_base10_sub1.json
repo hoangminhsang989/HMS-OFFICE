@@ -1,0 +1,25 @@
+{
+  "category": "autoscale_log",
+  "chart_kind": "line",
+  "expected_y_axis": {
+    "crosses_at": 1.0,
+    "log_base": 10.0,
+    "major": 10.0,
+    "major_auto": true,
+    "max": 100.0,
+    "max_auto": true,
+    "min": 0.001,
+    "min_auto": true,
+    "minor": 10.0,
+    "minor_auto": true,
+    "scale_type": "log"
+  },
+  "fixture_id": "fx_log_base10_sub1",
+  "log_base": 10.0,
+  "rejected_nonpositive": false,
+  "values": [
+    0.003,
+    0.5,
+    12.0
+  ]
+}

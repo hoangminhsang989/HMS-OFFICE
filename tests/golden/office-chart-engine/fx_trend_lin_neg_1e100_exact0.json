@@ -1,0 +1,19 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = -1E+100x\u000bR² = 0",
+  "fixture_id": "fx_trend_lin_neg_1e100_exact0",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "linear",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0
+  ],
+  "y_values": [
+    -1e+100,
+    -2e+100,
+    -3e+100
+  ]
+}

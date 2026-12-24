@@ -1,0 +1,25 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "hms-excel"
+version = "0.1.0"
+description = "HMS-ECELL spreadsheet core and PySide6 desktop shell"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.8",
+]
+
+[project.scripts]
+hms-excel = "hms_excel.__main__:main"
+
+[tool.maturin]
+module-name = "hms_excel_core"
+python-packages = ["hms_excel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python"]
+python_files = ["test_*.py"]
+pythonpath = ["."]
+addopts = "--basetemp=.pytest_tmp"

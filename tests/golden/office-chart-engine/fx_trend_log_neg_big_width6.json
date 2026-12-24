@@ -1,0 +1,21 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = -12.35ln(x) - 12.346\u000bR² = 1",
+  "fixture_id": "fx_trend_log_neg_big_width6",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "logarithmic",
+  "x_values": [
+    1.0,
+    2.0,
+    3.0,
+    4.0
+  ],
+  "y_values": [
+    -12.3456,
+    -20.90291783232086,
+    -25.908627870981014,
+    -29.460235664641722
+  ]
+}

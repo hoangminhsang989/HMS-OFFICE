@@ -1,0 +1,25 @@
+{
+  "category": "autoscale_linear",
+  "chart_kind": "bar",
+  "expected_y_axis": {
+    "crosses_at": 75.0,
+    "log_base": null,
+    "major": 5.0,
+    "major_auto": true,
+    "max": 105.0,
+    "max_auto": true,
+    "min": 75.0,
+    "min_auto": true,
+    "minor": 1.0,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_axis_bar_85_100",
+  "values": [
+    85.0,
+    90.0,
+    95.0,
+    100.0
+  ],
+  "x_values": null
+}

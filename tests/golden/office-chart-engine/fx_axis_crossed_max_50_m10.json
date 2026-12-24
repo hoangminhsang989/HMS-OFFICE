@@ -1,0 +1,26 @@
+{
+  "category": "autoscale_manual_override",
+  "chart_kind": "line",
+  "expected_y_axis": {
+    "crosses_at": 0.0,
+    "log_base": null,
+    "major": 10.0,
+    "major_auto": false,
+    "max": 50.0,
+    "max_auto": false,
+    "min": 0.0,
+    "min_auto": true,
+    "minor": 2.0,
+    "minor_auto": true,
+    "scale_type": "linear"
+  },
+  "fixture_id": "fx_axis_crossed_max_50_m10",
+  "overrides": {
+    "major": 10.0,
+    "max": 50.0
+  },
+  "values": [
+    100.0,
+    200.0
+  ]
+}

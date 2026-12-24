@@ -1,0 +1,681 @@
+{
+  "tool_slug": "word-page-layout-breaks",
+  "target_binary": "C:\\Program Files (x86)\\Microsoft Office\\root\\Office16\\PAGELAYOUT.DLL",
+  "target_sha256": "62F913E4BB851E56F10D0ACDAAEBB50075A068026635B19CE1CAAB7A1696EC76",
+  "spec_path": "docs/specs/word-page-layout-breaks.md",
+  "equivalence_bar": "normalized XML/COM + exact integer layout math",
+  "noise_rules": {
+    "values": [
+      "dcterms:created",
+      "dcterms:modified",
+      "rsidR"
+    ],
+    "order": "exact",
+    "lines": "exact"
+  },
+  "branch_coverage_map": [
+    {
+      "branch_or_error_id": "BR-MERGE-001 (FCanMergeSectL allow_diff_cols -> true)",
+      "evidence_id": "ev_64c393af79ad68eddb21fc0a72ab72fd7e72cf72e9934a26e21eea1e6ecdc4fd",
+      "fixture_ids": [
+        "fx_merge_continuous_same_geom"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MERGE-002 (FCanMergeSectL SEP+0x1c6 orient mismatch -> false)",
+      "evidence_id": "ev_64c393af79ad68eddb21fc0a72ab72fd7e72cf72e9934a26e21eea1e6ecdc4fd",
+      "fixture_ids": [
+        "fx_nomerge_continuous_orient_diff"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MERGE-003 (FPaperCodesEq + SEP+0x0c yaPage mismatch -> false)",
+      "evidence_id": "ev_c57925eb974285d49aaf4be2c451801372153c3fcc71742a2e9198fee776d252",
+      "fixture_ids": [
+        "fx_nomerge_continuous_pagesize_diff"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-COL-001 (FColumnSectionBreak bkc==1 && ccolM1<1 -> false)",
+      "evidence_id": "ev_2851ca2f716991fdab4d6d5507bb128b30b00b9fb249c191bb932de5ec24efb2",
+      "fixture_ids": [
+        "fx_colbreak_1col_becomes_pagebreak"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-COL-002 (FColumnSectionBreak bkc==1 && ccolM1>=1 -> true)",
+      "evidence_id": "ev_2851ca2f716991fdab4d6d5507bb128b30b00b9fb249c191bb932de5ec24efb2",
+      "fixture_ids": [
+        "fx_colbreak_2col_stays_page1"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-SKIP-001 (FserrFSkipPage parity==0 && bkc==4 -> skip=1)",
+      "evidence_id": "ev_90d85d315cd79bf6f1af35f6cba5a479b3285336b2c6f2b6edfd7afd8d532548",
+      "fixture_ids": [
+        "fx_skip_oddpage_from_page1"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-SKIP-002 (FserrFSkipPage parity==0 && bkc==3 -> skip=0)",
+      "evidence_id": "ev_90d85d315cd79bf6f1af35f6cba5a479b3285336b2c6f2b6edfd7afd8d532548",
+      "fixture_ids": [
+        "fx_skip_evenpage_chain"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-SKIP-003 (FserrFSkipPage parity==1 && bkc==3 -> skip=1)",
+      "evidence_id": "ev_90d85d315cd79bf6f1af35f6cba5a479b3285336b2c6f2b6edfd7afd8d532548",
+      "fixture_ids": [
+        "fx_skip_evenpage_chain"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-VJC-001 (vjc=0 -> top)",
+      "evidence_id": "ev_df9cf86a169e312d5e729850fd27222386e8b4bc564cad544bef3853335a46f9",
+      "fixture_ids": [
+        "fx_valign_all_four_modes"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-VJC-002 (vjc=1 -> fskalignpage=2 center)",
+      "evidence_id": "ev_df9cf86a169e312d5e729850fd27222386e8b4bc564cad544bef3853335a46f9",
+      "fixture_ids": [
+        "fx_valign_all_four_modes"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-VJC-003 (vjc=2 -> fskalignpage=1 both)",
+      "evidence_id": "ev_df9cf86a169e312d5e729850fd27222386e8b4bc564cad544bef3853335a46f9",
+      "fixture_ids": [
+        "fx_valign_all_four_modes"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-VJC-004 (vjc=3 -> fskalignpage=0 + fBottomAlign=1)",
+      "evidence_id": "ev_df9cf86a169e312d5e729850fd27222386e8b4bc564cad544bef3853335a46f9",
+      "fixture_ids": [
+        "fx_valign_all_four_modes"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-001 (FFacingPages mirrorMargins=1 -> true)",
+      "evidence_id": "ev_5003f1926dfc42fcb04ae254ebf9aef70c0ad08698ba506ffbe983e69278de19",
+      "fixture_ids": [
+        "fx_mirror_gutter_neg_margins_rotation"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-002 (FUN_10005c9d abs(negative dyaTop/dyaBottom))",
+      "evidence_id": "ev_8fac928bab7a57759711d3fd74f25db0f6f73f3ae702ccc884cfd7341b305855",
+      "fixture_ids": [
+        "fx_mirror_gutter_neg_margins_rotation"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-003 (FUN_10005d40 portrait doc + landscape sec + dzaGutter!=0 -> gutter_side=1 top)",
+      "evidence_id": "ev_077b45c200cc9eb005f374f02423acaace13e2aa5732033a9b523a09c0936181",
+      "fixture_ids": [
+        "fx_mirror_gutter_neg_margins_rotation"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-UNIT-001 (FUN_10008b61 twips conversion exact 1440/720)",
+      "evidence_id": "ev_94812acf6f885ea098e5b6de233db6c3eb4ff2c244eef14df2d25e9f94bfe8cc",
+      "fixture_ids": [
+        "fx_mirror_gutter_neg_margins_rotation"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-004 (FUN_10005d40 fGutterAtTop=1 & same orient -> gutter_side=1 top)",
+      "evidence_id": "ev_077b45c200cc9eb005f374f02423acaace13e2aa5732033a9b523a09c0936181",
+      "fixture_ids": [
+        "fx_gutter_top_rtl_and_footnote_cont"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-FTN-001 (FContFtns_CompatClient & PfsbrsectFromFsbrpg spanning footnote)",
+      "evidence_id": "ev_20dd231e56f5dfdd7c2c29328819a9ac459b6bd4b52d9f74049018d4533e8e79",
+      "fixture_ids": [
+        "fx_gutter_top_rtl_and_footnote_cont"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-006 (FUN_10005b1e DOCPROPS+0x2d even-page mirror swap)",
+      "evidence_id": "ev_779266ec1b508b8bbea698d08fced443073f5bb9163ca9317f05cf3e38bcae7a",
+      "fixture_ids": [
+        "fx_mirror_even_page_margin_swap"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-SKIP-004 (Section 1 evenPage phys vs adj_page parity & mirror swap)",
+      "evidence_id": "ev_90d85d315cd79bf6f1af35f6cba5a479b3285336b2c6f2b6edfd7afd8d532548",
+      "fixture_ids": [
+        "fx_sec1_evenpage_mirror_and_chain"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-COL-003 (FCanMergeSectL allow_diff_cols=false on nextColumn)",
+      "evidence_id": "ev_64c393af79ad68eddb21fc0a72ab72fd7e72cf72e9934a26e21eea1e6ecdc4fd",
+      "fixture_ids": [
+        "fx_nextcol_diff_colcount_breaks_page"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-COL-004 (cur_col slot overflow on multi-column page)",
+      "evidence_id": "ev_2851ca2f716991fdab4d6d5507bb128b30b00b9fb249c191bb932de5ec24efb2",
+      "fixture_ids": [
+        "fx_nextcol_2col_slot_overflow"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-007 (FUN_10005b1e STATE+0x20 landscape two-up odd/even swap)",
+      "evidence_id": "ev_779266ec1b508b8bbea698d08fced443073f5bb9163ca9317f05cf3e38bcae7a",
+      "fixture_ids": [
+        "fx_two_pages_per_sheet_landscape"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-008 (FUN_10005c9d STATE+0x20 portrait two-up vertical swap)",
+      "evidence_id": "ev_8fac928bab7a57759711d3fd74f25db0f6f73f3ae702ccc884cfd7341b305855",
+      "fixture_ids": [
+        "fx_two_pages_per_sheet_portrait"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MERGE-004 (FCanMergeSectL SEP+0x38 fswdir textDirection merge/break)",
+      "evidence_id": "ev_64c393af79ad68eddb21fc0a72ab72fd7e72cf72e9934a26e21eea1e6ecdc4fd",
+      "fixture_ids": [
+        "fx_textdir_vertical_merge_and_break"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-XML-001 (Ignore nested sectPrChange & strict w:cols w:num)",
+      "evidence_id": "ev_64c393af79ad68eddb21fc0a72ab72fd7e72cf72e9934a26e21eea1e6ecdc4fd",
+      "fixture_ids": [
+        "fx_sectprchange_ignored_and_cols_nonum"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-005 (FUN_10005b1e SEP+0x1b0 <w:rtlGutter/> mirror odd/even swap & gpos=2)",
+      "evidence_id": "ev_779266ec1b508b8bbea698d08fced443073f5bb9163ca9317f05cf3e38bcae7a",
+      "fixture_ids": [
+        "fx_rtlgutter_mirror_even_swap"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-009 (<w:bidi/> without <w:rtlGutter/> preserves left gutter & gpos=0)",
+      "evidence_id": "ev_779266ec1b508b8bbea698d08fced443073f5bb9163ca9317f05cf3e38bcae7a",
+      "fixture_ids": [
+        "fx_rtlgutter_mirror_even_swap"
+      ]
+    },
+    {
+      "branch_or_error_id": "BR-MAR-010 (<w:rtlGutter/> + <w:gutterAtTop/> mixed-orient rotation & gpos=2 precedence)",
+      "evidence_id": "ev_077b45c200cc9eb005f374f02423acaace13e2aa5732033a9b523a09c0936181",
+      "fixture_ids": [
+        "fx_rtlgutter_gutter_top_mixed_orient"
+      ]
+    }
+  ],
+  "fixtures": [
+    {
+      "fixture_id": "fx_merge_continuous_same_geom",
+      "category": "happy",
+      "input_path": "inputs/fx_merge_continuous_same_geom.docx",
+      "input_sha256": "53608AD73E680591C9CCBC9AD3D3A7E014CDD4844CC221B0851343DD0471FCF9",
+      "expected_output_path": "outputs/fx_merge_continuous_same_geom.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 1,
+        "section_start_pages": [
+          1,
+          1
+        ],
+        "section_adj_pages": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_nomerge_continuous_orient_diff",
+      "category": "boundary",
+      "input_path": "inputs/fx_nomerge_continuous_orient_diff.docx",
+      "input_sha256": "87120794CAAFA0B054227D352C9C429D49CD3538CD865A78060966A2F91D03C7",
+      "expected_output_path": "outputs/fx_nomerge_continuous_orient_diff.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_nomerge_continuous_pagesize_diff",
+      "category": "boundary",
+      "input_path": "inputs/fx_nomerge_continuous_pagesize_diff.docx",
+      "input_sha256": "3E41AD1B453EAB560F17CA3122F534612157082969FF1A557ECCF18E59DC302C",
+      "expected_output_path": "outputs/fx_nomerge_continuous_pagesize_diff.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_colbreak_1col_becomes_pagebreak",
+      "category": "boundary",
+      "input_path": "inputs/fx_colbreak_1col_becomes_pagebreak.docx",
+      "input_sha256": "FD6AB9461B0C13466E03BB96FF609547E7F2A9BC02B0992F0F76ADD283FF45DC",
+      "expected_output_path": "outputs/fx_colbreak_1col_becomes_pagebreak.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_colbreak_2col_stays_page1",
+      "category": "happy",
+      "input_path": "inputs/fx_colbreak_2col_stays_page1.docx",
+      "input_sha256": "4E22C4C1443FCE9FF9FCDFFB9FD64EBB8DE6EDC671E0C317179642D8E003A23A",
+      "expected_output_path": "outputs/fx_colbreak_2col_stays_page1.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 1,
+        "section_start_pages": [
+          1,
+          1
+        ],
+        "section_adj_pages": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_skip_oddpage_from_page1",
+      "category": "option_combo",
+      "input_path": "inputs/fx_skip_oddpage_from_page1.docx",
+      "input_sha256": "079981BC2FCA571409BA0D30AD4FB22B92DC77025FD06151B2C2E869225EB732",
+      "expected_output_path": "outputs/fx_skip_oddpage_from_page1.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 3,
+        "section_start_pages": [
+          1,
+          3
+        ],
+        "section_adj_pages": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_skip_evenpage_chain",
+      "category": "stateful_chain",
+      "input_path": "inputs/fx_skip_evenpage_chain.docx",
+      "input_sha256": "3C179928E7BE0C8889A45273E01F16A24EC577F546886326E68E50E5C9F1DEBC",
+      "expected_output_path": "outputs/fx_skip_evenpage_chain.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 4,
+        "section_start_pages": [
+          1,
+          2,
+          4
+        ],
+        "section_adj_pages": [
+          1,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_valign_all_four_modes",
+      "category": "option_combo",
+      "input_path": "inputs/fx_valign_all_four_modes.docx",
+      "input_sha256": "C00581011FEB4E88D125DC5EE9F0C0AF31FD518DBFE422B03CD2EB5E822576FF",
+      "expected_output_path": "outputs/fx_valign_all_four_modes.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 4,
+        "section_start_pages": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "section_adj_pages": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_mirror_gutter_neg_margins_rotation",
+      "category": "boundary",
+      "input_path": "inputs/fx_mirror_gutter_neg_margins_rotation.docx",
+      "input_sha256": "447234CD30C765527573DC1B1105125F942703350557F472496ABBCA6448E66C",
+      "expected_output_path": "outputs/fx_mirror_gutter_neg_margins_rotation.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_gutter_top_rtl_and_footnote_cont",
+      "category": "unicode_trap",
+      "input_path": "inputs/fx_gutter_top_rtl_and_footnote_cont.docx",
+      "input_sha256": "8D71FCC211528E67BA87658CDAC7B8EEAEE544751F77EBB75BF12527842CE8E0",
+      "expected_output_path": "outputs/fx_gutter_top_rtl_and_footnote_cont.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 4,
+        "section_start_pages": [
+          1
+        ],
+        "section_adj_pages": [
+          1
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_mirror_even_page_margin_swap",
+      "category": "boundary",
+      "input_path": "inputs/fx_mirror_even_page_margin_swap.docx",
+      "input_sha256": "D077701BBA64ACE32C3707A7E3F5534EEC0974C6BBD6A4CD4601345B24669A86",
+      "expected_output_path": "outputs/fx_mirror_even_page_margin_swap.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_sec1_evenpage_mirror_and_chain",
+      "category": "stateful_chain",
+      "input_path": "inputs/fx_sec1_evenpage_mirror_and_chain.docx",
+      "input_sha256": "191654F567858D94344EF653DF8A97A8E623C2035C829E1E30010E2C139E67F2",
+      "expected_output_path": "outputs/fx_sec1_evenpage_mirror_and_chain.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 3,
+        "section_start_pages": [
+          1,
+          2,
+          3
+        ],
+        "section_adj_pages": [
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_nextcol_diff_colcount_breaks_page",
+      "category": "boundary",
+      "input_path": "inputs/fx_nextcol_diff_colcount_breaks_page.docx",
+      "input_sha256": "B5EF69B7B7D9D5A97F24FB124FD8559547835671A1AEE4D13E1C4F540B48B5E3",
+      "expected_output_path": "outputs/fx_nextcol_diff_colcount_breaks_page.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 4,
+        "section_start_pages": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "section_adj_pages": [
+          1,
+          2,
+          3,
+          4
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_nextcol_2col_slot_overflow",
+      "category": "stateful_chain",
+      "input_path": "inputs/fx_nextcol_2col_slot_overflow.docx",
+      "input_sha256": "BF60D1C6A108139D9D92167B49E9C5D7D2B6B4C257ECACBAF870B6CDC87763CE",
+      "expected_output_path": "outputs/fx_nextcol_2col_slot_overflow.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_two_pages_per_sheet_landscape",
+      "category": "option_combo",
+      "input_path": "inputs/fx_two_pages_per_sheet_landscape.docx",
+      "input_sha256": "A5C7856F92D91794E5DECEEB4073E7C141FEA6CF2DF8E5EB4D27D974E189A7B1",
+      "expected_output_path": "outputs/fx_two_pages_per_sheet_landscape.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_two_pages_per_sheet_portrait",
+      "category": "option_combo",
+      "input_path": "inputs/fx_two_pages_per_sheet_portrait.docx",
+      "input_sha256": "81D760686AFA8481F7972C1CC71519A485CCD7334EF3069758C87BA35E2B1249",
+      "expected_output_path": "outputs/fx_two_pages_per_sheet_portrait.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_textdir_vertical_merge_and_break",
+      "category": "unicode_trap",
+      "input_path": "inputs/fx_textdir_vertical_merge_and_break.docx",
+      "input_sha256": "5C0BC57628DA4530AEC6FAA51D6F4B46682F2AB1E9A3D918962A1F94B855D2E2",
+      "expected_output_path": "outputs/fx_textdir_vertical_merge_and_break.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 3,
+        "section_start_pages": [
+          1,
+          2,
+          2,
+          3
+        ],
+        "section_adj_pages": [
+          1,
+          2,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_sectprchange_ignored_and_cols_nonum",
+      "category": "boundary",
+      "input_path": "inputs/fx_sectprchange_ignored_and_cols_nonum.docx",
+      "input_sha256": "44ABE7FF81987F0D3D5E1740E5B6AA0CDF0D876221EFB332B543F3B558C6BEEA",
+      "expected_output_path": "outputs/fx_sectprchange_ignored_and_cols_nonum.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_rtlgutter_mirror_even_swap",
+      "category": "unicode_trap",
+      "input_path": "inputs/fx_rtlgutter_mirror_even_swap.docx",
+      "input_sha256": "434D48A34A9A5EAF22DBC1F5270FC53E8E04A102976C7F13EB9E2C64D2DFC62C",
+      "expected_output_path": "outputs/fx_rtlgutter_mirror_even_swap.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 3,
+        "section_start_pages": [
+          1,
+          2,
+          3
+        ],
+        "section_adj_pages": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "fixture_id": "fx_rtlgutter_gutter_top_mixed_orient",
+      "category": "option_combo",
+      "input_path": "inputs/fx_rtlgutter_gutter_top_mixed_orient.docx",
+      "input_sha256": "0033C6BE89202741AFB7FE43951DAE95E2CE0D1681478BE5E5972A91C00D4623",
+      "expected_output_path": "outputs/fx_rtlgutter_gutter_top_mixed_orient.json",
+      "expected_exit_code": 0,
+      "expected_error_code": null,
+      "oracle_engine": "WINWORD.EXE 16.0.20326.20318 + PAGELAYOUT.DLL",
+      "two_run_deterministic": true,
+      "observed_summary": {
+        "total_pages_stat": 2,
+        "section_start_pages": [
+          1,
+          2
+        ],
+        "section_adj_pages": [
+          1,
+          2
+        ]
+      }
+    }
+  ]
+}

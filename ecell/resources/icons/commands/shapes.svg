@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<circle cx="8.5" cy="8.8" r="5" fill="{{BLUE_TINT}}" stroke="{{BLUE}}" stroke-width="1.5"/><rect x="11" y="10.5" width="9.5" height="9.5" rx="1.5" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.5"/><polygon points="8.5,10 3.5,19.5 13.5,19.5" fill="{{GOLD_TINT}}" stroke="{{GOLD}}" stroke-width="1.5" stroke-linejoin="round"/>
+</svg>

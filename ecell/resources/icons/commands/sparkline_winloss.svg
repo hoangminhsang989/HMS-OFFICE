@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="3" y="5.5" width="18" height="13" rx="2" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.4"/><line x1="4.5" y1="12" x2="19.5" y2="12" stroke="{{MUTED}}" stroke-width="1"/><rect x="5.5" y="8" width="2.6" height="3.8" fill="{{ACCENT}}"/><rect x="9.3" y="12.2" width="2.6" height="3.8" fill="{{DANGER}}"/><rect x="13.1" y="8" width="2.6" height="3.8" fill="{{ACCENT}}"/><rect x="16.9" y="8" width="2.6" height="3.8" fill="{{ACCENT}}"/>
+</svg>

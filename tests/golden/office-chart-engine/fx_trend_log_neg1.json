@@ -1,0 +1,19 @@
+{
+  "category": "trendline",
+  "chart_kind": "scatter",
+  "expected_label_text": "y = -1ln(x) + 5\u000bR² = 1",
+  "fixture_id": "fx_trend_log_neg1",
+  "forced_intercept": null,
+  "order": null,
+  "trend_type": "logarithmic",
+  "x_values": [
+    1.0,
+    2.718281828459045,
+    7.38905609893065
+  ],
+  "y_values": [
+    5.0,
+    4.0,
+    3.0
+  ]
+}
