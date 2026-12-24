@@ -77,8 +77,10 @@ pub struct Deck {
     /// `presentation.xml`, for the format of text outside placeholders
     presentation: Option<Node>,
     colors: HashMap<String, String>,
-    major_font: String,
-    minor_font: String,
+    pub major_font: String,
+    pub minor_font: String,
+    /// What PowerPoint uses in place of these two for Vietnamese text, if anything
+    pub vietnamese_fonts: [String; 2],
     line_widths: Vec<String>,
     /// The fills of the theme for shapes and for backgrounds
     fills: [Vec<Node>; 2],
@@ -147,6 +149,14 @@ impl Deck {
             colors,
             major_font: font("a:majorFont"),
             minor_font: font("a:minorFont"),
+            vietnamese_fonts: ["a:majorFont", "a:minorFont"].map(|kind| {
+                let fonts = elements.at(&["a:fontScheme", kind]);
+                fonts
+                    .and_then(|f| f.nodes().find(|n| n.attr("script") == Some("Viet")))
+                    .and_then(|n| n.attr("typeface"))
+                    .unwrap_or("")
+                    .to_string()
+            }),
             line_widths,
             fills,
             pictures: HashMap::new(),
@@ -961,7 +971,7 @@ pub fn restore_text(
 }
 
 /// The text of a run, field or line break.
-fn run_text(run: &Node) -> Option<String> {
+pub fn run_text(run: &Node) -> Option<String> {
     match run.name.as_str() {
         "a:br" => Some("\n".into()),
         "a:r" | "a:fld" => Some(

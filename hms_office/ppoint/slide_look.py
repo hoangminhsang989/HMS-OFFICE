@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import json
 import math
 from functools import lru_cache
 from typing import Any, NamedTuple
 
+import hms_office_core
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush,
@@ -267,76 +269,175 @@ def bullet_sign(sign: str, family: str, font: QFont) -> tuple[str, QFont]:
     return sign, own
 
 
+class Run(NamedTuple):
+    """Text with one format."""
+
+    text: str
+    font: QFont
+    #: Size of the letters in points of the slide
+    size: float
+    #: Colour and decoration, where they are not those of the element
+    color: QColor | None = None
+    highlight: QColor | None = None
+    underline: str = ""
+    double_strike: bool = False
+    #: Points that the text is above the line
+    raised: float = 0.0
+
+
+class Paragraph(NamedTuple):
+    runs: list[Run]
+    left: float = 0.0
+    #: Where the first line starts, from ``left``
+    first: float = 0.0
+    right: float = 0.0
+    #: Width of the bullet, 0 for none
+    sign: float = 0.0
+    spacing: float = 1.0
+    before: float = 0.0
+    after: float = 0.0
+    align: str = ""
+    rtl: bool = False
+
+
+class Piece(NamedTuple):
+    #: From the start of the line
+    x: float
+    width: float
+    text: str
+    run: Run
+
+
 class TextLine(NamedTuple):
     top: float
     width: float
     height: float
     #: From the top to the line on which the letters stand
     base: float
-    text: str
+    pieces: list[Piece]
     #: Space on the side where the line starts
     indent: float
-    #: Number of the paragraph, on its first line
-    starts: int | None
+    #: Number of the paragraph
+    number: int
+    #: Whether this is the first line of the paragraph
+    opening: bool
 
 
-def wrap_paragraphs(
-    paragraphs: list[str],
-    font: QFont,
-    size: float,
-    width: float,
-    *,
-    wrap: bool = True,
-    left: float = 0.0,
-    first: float = 0.0,
-    signs: list[float] | None = None,
-    spacing: float = 1.0,
-    before: float = 0.0,
-    after: float = 0.0,
-) -> tuple[list[TextLine], float]:
-    """Break text with letters of ``size`` points into lines. ``signs`` has the width of the bullet of each paragraph, 0 for none.
+def _cut(data: bytes, start: int, end: int) -> str:
+    """Part of a text in UTF-16, in which Qt counts."""
+    return data[2 * start : 2 * end].decode("utf-16-le", "ignore")
 
-    The first line starts at ``left + first``. After a bullet, the text goes on at ``left``.
-    Lines are as high as in PowerPoint: 1.2 times the size, whatever the font is.
+
+def wrap_paragraphs(paragraphs: list[Paragraph], width: float, *, wrap: bool = True) -> tuple[list[TextLine], float]:
+    """Break paragraphs into lines, and return these and their height.
+
+    After a bullet, the text goes on at ``left``. Lines are as high as in PowerPoint: 1.2 times the
+    size of the largest letters, whatever the font is.
     """
     option = QTextOption()
     option.setWrapMode(
         QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere if wrap else QTextOption.WrapMode.NoWrap
     )
-    metrics = QFontMetricsF(font)
-    single = size * 1.2
-    base = single * metrics.ascent() / max(0.01, metrics.ascent() + metrics.descent())
-    below = single - base
-    pitch = single * spacing
-    base = base + pitch - single if spacing <= 1.0 else pitch * 0.75
     lines: list[TextLine] = []
-    y = 0.0
-    for number, text in enumerate(paragraphs):
+    y = bottom = 0.0
+    for number, para in enumerate(paragraphs):
         if number:
-            y += before
-        sign = signs[number] if signs else 0.0
-        start = max(0.0, left + first)
-        if sign:
-            start = max(left, start + sign)
-        layout = QTextLayout(text, font)
+            y += para.before
+        start = max(0.0, para.left + para.first)
+        if para.sign:
+            start = max(para.left, start + para.sign)
+        ranges: list[tuple[int, int, Run]] = []
+        formats: list[QTextLayout.FormatRange] = []
+        end = 0
+        for run in para.runs:
+            begin, end = end, end + len(run.text.encode("utf-16-le")) // 2
+            ranges.append((begin, end, run))
+            part = QTextLayout.FormatRange()
+            part.start, part.length = begin, end - begin
+            part.format.setFont(run.font)
+            formats.append(part)
+        text = "".join(run.text for run in para.runs)
+        data = text.encode("utf-16-le")
+        layout = QTextLayout(text, para.runs[0].font)
         layout.setTextOption(option)
+        if len(formats) > 1:
+            layout.setFormats(formats)
         layout.beginLayout()
         opening = True
         while (line := layout.createLine()).isValid():
-            indent = start if opening else max(0.0, left)
-            room = max(10.0, width - indent) if wrap else 1e6
+            indent = start if opening else max(0.0, para.left)
+            room = max(10.0, width - indent - para.right) if wrap else 1e6
             line.setLineWidth(room)
-            part = text[line.textStart() : line.textStart() + line.textLength()].rstrip()
+            begin, end = line.textStart(), line.textStart() + line.textLength()
+            shown = begin + len(_cut(data, begin, end).rstrip().encode("utf-16-le")) // 2
+            pieces: list[Piece] = []
+            here: list[Run] = []
+            for a, b, run in ranges:
+                if a < end and b > begin:
+                    here.append(run)
+                a, b = max(a, begin), min(b, shown)
+                if a < b:
+                    if len(ranges) == 1:
+                        pieces.append(Piece(0.0, min(room, line.naturalTextWidth()), _cut(data, a, b), run))
+                        continue
+                    x1, x2 = line.cursorToX(a)[0], line.cursorToX(b)[0]
+                    pieces.append(Piece(min(x1, x2), abs(x2 - x1), _cut(data, a, b), run))
+            offset = min((piece.x for piece in pieces), default=0.0)
+            pieces = [piece._replace(x=piece.x - offset) for piece in pieces]
+            large = max(here or para.runs[-1:], key=lambda run: run.size)
+            metrics = QFontMetricsF(large.font)
+            single = large.size * 1.2
+            base = single * metrics.ascent() / max(0.01, metrics.ascent() + metrics.descent())
+            below = single - base
+            pitch = single * para.spacing
+            base = base + pitch - single if para.spacing <= 1.0 else pitch * 0.75
             natural = min(room, line.naturalTextWidth())
-            lines.append(TextLine(y, natural, pitch, base, part, indent, number if opening else None))
+            lines.append(TextLine(y, natural, pitch, base, pieces, indent, number, opening))
+            # Wide spacing adds nothing below the last line
+            bottom = y + base + below
             y += pitch
             opening = False
         layout.endLayout()
-        if number < len(paragraphs) - 1:
-            y += after
-    # Wide spacing adds nothing below the last line
-    return lines, y - pitch + base + below
+        y += para.after
+    return lines, bottom
 
 
 def sign_width(sign: str, font: QFont) -> float:
     return QFontMetricsF(font).horizontalAdvance(sign) if sign else 0.0
+
+
+#: What does not matter for the format of the text
+_PLACE = {"x_pt": 0.0, "y_pt": 0.0, "w_pt": 0.0, "h_pt": 0.0, "rotation_deg": 0.0, "source_shape": ""}
+
+
+@lru_cache(maxsize=256)
+def _rich_text(element: str) -> dict[str, Any] | None:
+    try:
+        found = hms_office_core.ppt_rich_text_json(element)
+    except ValueError:
+        return None
+    return json.loads(found) if found else None
+
+
+def rich_text(el: dict[str, Any]) -> dict[str, Any] | None:
+    """The ``paragraphs`` with the formats that the file gets, or None if the text of ``el`` has only one."""
+    if not el.get("source_text"):
+        return None
+    return _rich_text(json.dumps({**el, **_PLACE}, ensure_ascii=False))
+
+
+def list_numbers(paragraphs: list[dict[str, Any]]) -> list[int]:
+    """The number in front of each paragraph, 0 for none. Every level counts on its own."""
+    numbers: list[int] = []
+    counts: dict[int, tuple[str, int, int]] = {}
+    for para in paragraphs:
+        number = 0
+        if any(run["text"].strip() for run in para["runs"]):
+            level, kind, start = para["level"], para["number"], para["number_start"]
+            counts = {k: v for k, v in counts.items() if k <= level}
+            old = counts.pop(level, None)
+            if kind:
+                number = old[2] + 1 if old and old[:2] == (kind, start) else start
+                counts[level] = (kind, start, number)
+        numbers.append(number)
+    return numbers

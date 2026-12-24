@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+import re
 import zipfile
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
 from hms_office.ppoint.app import PPointMainWindow
 from hms_office.ppoint.canvas import paint_slide
-from hms_office.ppoint.slide_look import bullet_sign, plain_sign, share_looks, slide_look
+from hms_office.ppoint.slide_look import bullet_sign, list_numbers, plain_sign, rich_text, share_looks, slide_look
 
 _NS = (
     'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
@@ -368,3 +369,119 @@ def test_turned_and_curved_text_is_painted_once():
     im = _paint(_text(text="HHHH", text_vertical="vert"))
     dark = [x for x in range(960) if any(_black(im.pixelColor(x, y)) for y in range(540))]
     assert dark[-1] - dark[0] < 40
+
+
+# ---- text with several formats
+
+
+_ARIAL = '<a:latin typeface="Arial"/>'
+
+
+def _item(text: str, level: int = 0, props: str = "", inner: str = "", run: str = "") -> str:
+    run = run or f'<a:r><a:rPr lang="en-US" sz="4000"{props}>{_ARIAL}</a:rPr><a:t>{text}</a:t></a:r>'
+    return f'<a:p><a:pPr lvl="{level}" marL="{(level + 1) * 40 * _PT}" indent="{-30 * _PT}">{inner}</a:pPr>{run}</a:p>'
+
+
+def _text_box(paragraphs: str, body: str = "") -> str:
+    return (
+        '<p:sp><p:nvSpPr><p:cNvPr id="40" name="T"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>'
+        f'<a:off x="{40 * _PT}" y="{40 * _PT}"/><a:ext cx="{600 * _PT}" cy="{400 * _PT}"/></a:xfrm><a:prstGeom prst="rect">'
+        f'<a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr lIns="0" tIns="0"{body}</a:bodyPr><a:lstStyle/>'
+        f"{paragraphs}</p:txBody></p:sp>"
+    )
+
+
+def _box_with(tmp_path: Path, paragraphs: str, body: str = ">") -> tuple[dict, dict]:
+    _, deck = _deck(tmp_path, slide=_text_box(paragraphs, body))
+    return deck, next(e for e in deck["slides"][0]["elements"] if e["name"] == "T")
+
+
+def _left(im: QImage, rows: tuple[int, int]) -> int:
+    return min(x for x in range(im.width()) if any(_black(im.pixelColor(x, y)) for y in range(rows[0], rows[1] + 1)))
+
+
+_DOT = '<a:buFont typeface="Arial"/><a:buChar char="•"/>'
+
+
+def test_every_level_has_its_own_size_and_indent(tmp_path):
+    deck, el = _box_with(
+        tmp_path, _item("HHHH", inner=_DOT) + _item("HHHH", 1, inner=_DOT).replace('sz="4000"', 'sz="2000"')
+    )
+    im = _paint(deck["slides"][0], deck)
+    text = [_runs(im, x, x + 60, _black) for x in (80, 120)]
+    large, small = text[0][0], text[1][-1]
+    assert 1.8 < (large[1] - large[0] + 1) / (small[1] - small[0] + 1) < 2.2
+    assert 50 <= _left(im, large) <= 56 and 90 <= _left(im, small) <= 95  # The bullets
+    assert small[1] - large[1] == pytest.approx(24 + (48 - 36.2) - (24 - 18.1), abs=2)
+    # One format for all, as in the file that is saved then
+    el["font_size_pt"] = 30.0
+    im = _paint(deck["slides"][0], deck)
+    heights = {b - a for a, b in _runs(im, 100, 200, _black)}
+    assert len(heights) == 1
+
+
+def test_new_line_gets_the_level_of_the_one_before(tmp_path):
+    deck, el = _box_with(tmp_path, _item("HHHH", inner=_DOT) + _item("HHHH", 1, inner=_DOT))
+    el["text"] += "\n• HHHH"
+    rich = rich_text(el)
+    assert rich["edited"] and [p["level"] for p in rich["paragraphs"]] == [0, 1, 1]
+    im = _paint(deck["slides"][0], deck)
+    lines = _runs(im, 121, 200, _black)
+    assert len(lines) == 3
+    assert _left(im, lines[1]) == _left(im, lines[2]) > _left(im, lines[0]) + 30
+
+
+def test_formats_within_a_line(tmp_path):
+    run = '<a:r><a:rPr lang="en-US" sz="{0}"{1}>{2}<a:latin typeface="Arial"/></a:rPr><a:t>HH</a:t></a:r>'
+    red = '<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>'
+    runs = run.format(2000, "", "") + run.format(6000, "", red) + run.format(2000, ' baseline="30000"', "")
+    deck, _ = _box_with(tmp_path, _item("", run=runs))
+    im = _paint(deck["slides"][0], deck)
+    is_red = lambda c: c.red() > 200 and c.green() < 80  # noqa: E731
+    (top, bottom) = _runs(im, 40, 400, is_red)[0]
+    normal, raised = sorted(_runs(im, 40, 400, _black), key=lambda r: -r[1])[:1], _runs(im, 160, 400, _black)
+    assert abs(normal[0][1] - bottom) <= 1 and bottom - top > 38
+    assert raised[0][1] <= bottom - 4
+
+
+def test_line_break_keeps_the_paragraph(tmp_path):
+    part = '<a:r><a:rPr lang="en-US" sz="4000"/><a:t>HHHH</a:t></a:r>'
+    deck, _ = _box_with(tmp_path, _item("", inner=_DOT, run=f'{part}<a:br><a:rPr sz="4000"/></a:br>{part}'))
+    im = _paint(deck["slides"][0], deck)
+    assert len(_runs(im, 80, 200, _black)) == 2
+    assert len(_runs(im, 40, 78, _black)) == 1  # Only one bullet
+
+
+def test_numbers_count_on_every_level():
+    def para(level: int, number: str = "arabicPeriod", text: str = "x", start: int = 1) -> dict:
+        return {"level": level, "number": number, "number_start": start, "runs": [{"text": text}]}
+
+    paras = [para(0), para(1), para(1), para(2), para(1), para(0), para(0, text=""), para(0), para(1)]
+    assert list_numbers(paras) == [1, 1, 2, 1, 3, 2, 0, 3, 1]
+    assert list_numbers([para(0), para(0, ""), para(0), para(0, start=5), para(0, start=5)]) == [1, 0, 1, 5, 6]
+
+
+def test_text_from_the_file_is_as_large_as_the_file_says(tmp_path):
+    paras = _item("HHHH") * 12
+    heights = []
+    for body in ("><a:normAutofit/>", '><a:normAutofit fontScale="50000"/>'):
+        deck, _ = _box_with(tmp_path, paras, body)
+        first = _runs(_paint(deck["slides"][0], deck), 40, 300, _black)[0]
+        heights.append(first[1] - first[0] + 1)
+    assert heights[0] == pytest.approx(29, abs=1) and heights[1] == pytest.approx(14.5, abs=1)
+
+
+def test_vietnamese_text_has_the_font_that_the_theme_has_for_it(tmp_path):
+    deck, el = _box_with(tmp_path, _item("iiiiiiii"))
+    slide = deck["slides"][0]
+    theme = '<a:latin typeface="+mn-lt"/>'
+    widths = []
+    for lang in ("en-US", "vi-VN"):
+        el["source_text"] = el["source_text"].replace("en-US", lang)
+        if theme not in el["source_text"]:
+            el["source_text"] = re.sub(r"<a:latin[^>]*/>", theme, el["source_text"])
+        looks = {k: {**v, "fonts": ["Arial", "Arial", "Courier New", "Courier New"]} for k, v in deck["looks"].items()}
+        im = _paint(slide, {**deck, "looks": looks})
+        dark = [x for x in range(960) if any(_black(im.pixelColor(x, y)) for y in range(40, 100))]
+        widths.append(dark[-1] - dark[0])
+    assert theme in el["source_text"] and widths[1] > 2 * widths[0]

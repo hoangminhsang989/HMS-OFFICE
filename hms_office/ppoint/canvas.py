@@ -6,6 +6,7 @@ import base64
 import math
 from math import cos, pi, sin
 import time
+from collections.abc import Sequence
 from typing import Any
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
@@ -40,13 +41,16 @@ from PySide6.QtWidgets import (
 
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.ppoint.slide_look import (
-    TextLine,
+    Paragraph,
+    Run,
     bullet_sign,
     custom_path,
     fill_brush,
+    list_numbers,
     own_paint,
     paint_backdrop,
     plain_sign,
+    rich_text,
     sign_width,
     slide_look,
     tinted_picture,
@@ -98,6 +102,11 @@ def _int_to_alpha(n: int) -> str:
 
 def _format_auto_num_prefix(seq_n: int, num_type: str) -> str:
     nt = str(num_type or "").strip()
+    if nt == "arabicPlain":
+        return str(seq_n)
+    if nt in ("alphaLcParenBoth", "alphaUcParenBoth", "romanLcParenBoth", "romanUcParenBoth"):
+        text = _int_to_alpha(seq_n) if nt.startswith("alpha") else _int_to_roman(seq_n)
+        return f"({text.lower() if 'Lc' in nt else text})"
     if nt == "arabicParenR":
         return f"{seq_n})"
     if nt == "arabicParenBoth":
@@ -487,6 +496,40 @@ def _slide_font(p: QPainter, family: str, size_pt: float) -> QFont:
     return font
 
 
+def _rich_run(p: QPainter, run: dict[str, Any], el: dict[str, Any], fonts: Sequence[str], share: float) -> Run:
+    """A run of the file, with letters of ``share`` times their size. ``fonts`` are those of the theme."""
+    size = (run["size"] or float(el.get("font_size_pt", 18.0) or 18.0)) * share
+    raised = run["raised"] / 100.0
+    family = run["font"]
+    if family.startswith("+"):
+        family, own = fonts[0 if family.startswith("+mj") else 1], fonts[2 if family.startswith("+mj") else 3]
+        if own and run["lang"].lower().startswith("vi"):
+            family = own
+    font = _slide_font(p, family or str(el.get("font_family") or "Calibri"), size * (0.68 if raised else 1.0))
+    font.setBold(run["bold"])
+    font.setItalic(run["italic"])
+    font.setUnderline(run["underline"] == "sng")
+    font.setStrikeOut(run["strike"] == "sngStrike")
+    if run["caps"]:
+        small = run["caps"] == "small"
+        font.setCapitalization(QFont.Capitalization.SmallCaps if small else QFont.Capitalization.AllUppercase)
+    if run["spacing"]:
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(-20.0, min(100.0, run["spacing"])))
+    color = QColor(run["color"]) if run["color"] else None
+    if color is not None:
+        color.setAlphaF(max(0.0, min(1.0, run["opacity"])))
+    return Run(
+        run["text"].replace("\t", "    ").replace("\n", "\u2028"),
+        font,
+        size,
+        color,
+        QColor(run["highlight"]) if run["highlight"] else None,
+        "" if run["underline"] == "sng" else run["underline"],
+        run["strike"] == "dblStrike",
+        raised * size,
+    )
+
+
 def paint_slide(
     p: QPainter,
     target_rect: QRectF,
@@ -534,7 +577,10 @@ def paint_slide(
     bg = QColor(str(slide.get("bg_color") or "#FFFFFF"))
     bg_pat = str(slide.get("bg_pattern") or "").strip()
     bg_end_s = str(slide.get("bg_gradient_end") or "").strip()
-    look = None if elements_only else slide_look(slide, looks)
+    look = slide_look(slide, looks)
+    theme_fonts = (look or {}).get("fonts") or [""] * 4
+    if elements_only:
+        look = None
     if elements_only or paint_backdrop(p, slide, look, slide_w, slide_h, media):
         pass
     elif not bg_picture.isNull():
@@ -3272,7 +3318,8 @@ def paint_slide(
                 t_glow_rad = float(el.get("text_glow_radius_pt", 0.0) or 0.0)
                 p_lvl = max(0, min(8, int(el.get("para_indent_level") or 0)))
                 p_mar_l = max(0.0, float(el.get("para_left_indent_pt", 0.0) or 0.0)) or p_lvl * 18.0
-                p_mar_r = max(0.0, float(el.get("para_right_indent_pt", 0.0) or 0.0))
+                rich = rich_text(el) if txt.strip() else None
+                p_mar_r = 0.0 if rich else max(0.0, float(el.get("para_right_indent_pt", 0.0) or 0.0))
                 p_first_ind = float(el.get("para_first_line_indent_pt", 0.0) or 0.0)
                 t_upright = bool(el.get("text_upright", False))
                 out_col = QColor(t_outline_hex if t_outline_hex.startswith("#") else f"#{t_outline_hex}") if t_outline_hex else QColor()
@@ -3337,6 +3384,8 @@ def paint_slide(
                 pad_r = (mr if mr > 0.05 else 8.0) + extra_inset + p_mar_r
                 pad_t = (mt if mt > 0.05 else 6.0) + extra_inset
                 pad_b = (mb if mb > 0.05 else 6.0) + extra_inset
+                if rich:
+                    pad_l, pad_t, pad_r, pad_b = (margin + extra_inset for margin in rich["margins"])
                 text_rect = rect.adjusted(pad_l, pad_t, -pad_r, -pad_b)
                 if kind == "cloudCallout":
                     text_rect = QRectF(x + w * 0.14, y + h * 0.12, max(12.0, w * 0.72), max(12.0, h * 0.56))
@@ -3358,7 +3407,7 @@ def paint_slide(
                 bu_sz_pct = max(0, min(400, int(el.get("bullet_size_pct") or 0)))
                 bu_sz_pt = max(0.0, min(400.0, float(el.get("bullet_size_pt") or 0.0)))
                 pt_unit = font.pointSizeF() / eff_font_pt
-                line_sp *= 1.0 - max(0.0, min(90.0, float(el.get("autofit_ln_spc_reduction_pct", 0.0) or 0.0))) / 100.0
+                line_share = 1.0 - max(0.0, min(90.0, float(el.get("autofit_ln_spc_reduction_pct", 0.0) or 0.0))) / 100.0
                 paragraphs = txt.replace("\t", "    ").split("\n")
                 bullets: list[str] = [""] * len(paragraphs)
                 is_list = bool(list_kind in ("bullet", "numbered") or bu_custom_char or bu_img_name)
@@ -3377,45 +3426,95 @@ def paint_slide(
                         else:
                             bullets[bi] = str(el.get("bullet_char") or "•")
 
-                def bullet_look(text_font: QFont) -> tuple[list[str], QFont, list[float]]:
+                def one_format(share: float) -> tuple[list[Paragraph], list[tuple[str, QFont, QColor]]]:
+                    """All paragraphs in the format of the element, with their bullets."""
+                    t_font = QFont(font)
+                    t_font.setPointSizeF(max(0.01, eff_font_pt * share * pt_unit))
                     size = bu_sz_pct / 100.0 if bu_sz_pct else 1.0
                     if bu_sz_pt > 0.5:
                         size = bu_sz_pt / eff_font_pt
-                    b_font = QFont(text_font)
-                    b_font.setPointSizeF(max(0.01, text_font.pointSizeF() * size))
+                    b_font = QFont(t_font)
+                    b_font.setPointSizeF(max(0.01, t_font.pointSizeF() * size))
                     shown = list(bullets)
-                    if bu_img_name:
-                        side = QFontMetricsF(b_font).ascent()
-                        return shown, b_font, [side if b else 0.0 for b in shown]
-                    if list_kind != "numbered":
+                    if list_kind != "numbered" and not bu_img_name:
                         sign, b_font = bullet_sign(next(filter(None, shown), ""), str(el.get("bullet_font") or ""), b_font)
                         shown = [sign if b else "" for b in shown]
-                    return shown, b_font, [sign_width(b, b_font) for b in shown]
+                    b_col = QColor(bu_col_s if bu_col_s.startswith("#") else f"#{bu_col_s}") if bu_col_s else tcol
+                    run = Run("", t_font, eff_font_pt * share, None, hl_col, u_style if is_custom_u else "", is_dbl_strike)
+                    side = QFontMetricsF(b_font).ascent()
+                    out = [
+                        Paragraph(
+                            [run._replace(text=ln)],
+                            p_mar_l,
+                            p_first_ind,
+                            sign=0.0 if not b else side if bu_img_name else sign_width(b, b_font),
+                            spacing=max(0.3, min(4.0, line_sp * line_share)),
+                            before=spc_bef,
+                            after=spc_aft,
+                            align=al_str,
+                            rtl=is_rtl,
+                        )
+                        for ln, b in zip(paragraphs, shown, strict=True)
+                    ]
+                    return out, [(b, b_font, b_col if b_col.isValid() else tcol) for b in shown]
 
-                def wrapped(text_font: QFont, width: float) -> tuple[list[TextLine], float]:
-                    return wrap_paragraphs(
-                        paragraphs,
-                        text_font,
-                        text_font.pointSizeF() / pt_unit,
-                        width,
-                        wrap=not t_no_wrap,
-                        left=p_mar_l,
-                        first=p_first_ind,
-                        signs=bullet_look(text_font)[2],
-                        spacing=max(0.3, min(4.0, line_sp)),
-                        before=spc_bef,
-                        after=spc_aft,
-                    )
+                def own_formats(share: float) -> tuple[list[Paragraph], list[tuple[str, QFont, QColor]]]:
+                    """Each paragraph and run in the format that it has in the file, with the bullets."""
+                    out: list[Paragraph] = []
+                    signs: list[tuple[str, QFont, QColor]] = []
+                    paras = rich["paragraphs"] if rich else []
+                    for para, number in zip(paras, list_numbers(paras), strict=True):
+                        runs = [_rich_run(p, r, el, theme_fonts, share) for r in para["runs"]]
+                        head = next((r for r in runs if r.text.strip()), runs[0])
+                        head_pt = para["runs"][runs.index(head)]["size"] * share
+                        b_font = _slide_font(p, head.font.family(), head_pt * para["bullet_size"])
+                        if para["bullet_size_pt"]:
+                            b_font = _slide_font(p, head.font.family(), para["bullet_size_pt"] * share)
+                        b_font.setBold(head.font.bold())
+                        b_font.setItalic(head.font.italic())
+                        sign = ""
+                        if number:
+                            sign = _format_auto_num_prefix(number, para["number"])
+                            if para["bullet_font"] and not para["bullet_font"].startswith("+"):
+                                b_font.setFamily(para["bullet_font"])
+                        elif para["bullet"] and head.text.strip():
+                            sign, b_font = bullet_sign(para["bullet"], para["bullet_font"], b_font)
+                        line_pt = max(0.1, head_pt * 1.2)
+                        out.append(
+                            Paragraph(
+                                runs,
+                                para["left"],
+                                para["first"],
+                                para["right"],
+                                sign_width(sign, b_font),
+                                max(0.1, min(10.0, para["line_pt"] / line_pt if para["line_pt"] else para["line"] * line_share)),
+                                para["before_pt"] or para["before"] * line_pt,
+                                para["after_pt"] or para["after"] * line_pt,
+                                para["align"] or "left",
+                                para["rtl"],
+                            )
+                        )
+                        signs.append((sign, b_font, QColor(para["bullet_color"]) if para["bullet_color"] else head.color or tcol))
+                    return out, signs
 
-                if t_autofit == "shrink":
-                    cur_pt = eff_font_pt
+                hl_col = QColor(t_highlight if t_highlight.startswith("#") else f"#{t_highlight}") if t_highlight else QColor()
+                compose = own_formats if rich else one_format
+                full_pt = base_font_pt if rich else eff_font_pt
+                share = 1.0
+                if rich and 10.0 <= af_scale_pct < 99.9:
+                    share = af_scale_pct / 100.0
+                # Text as in the file has the size that PowerPoint found for it
+                if t_autofit == "shrink" and (rich is None or rich["edited"]):
+                    cur_pt = full_pt
+                    whole = share
                     fit_w = text_rect.height() if t_vert in ("vert", "vert270") else text_rect.width()
                     fit_h = text_rect.width() if t_vert in ("vert", "vert270") else text_rect.height()
                     while cur_pt > 7.5:
-                        font.setPointSizeF(cur_pt * pt_unit)
-                        if wrapped(font, max(12.0, fit_w))[1] <= max(12.0, fit_h):
+                        share = whole * cur_pt / full_pt
+                        if wrap_paragraphs(compose(share)[0], max(12.0, fit_w), wrap=not t_no_wrap)[1] <= max(12.0, fit_h):
                             break
                         cur_pt = max(7.5, cur_pt - 1.0)
+                    font.setPointSizeF(max(0.01, eff_font_pt * cur_pt / full_pt * pt_unit))
                     p.setFont(font)
                 if t_warp and t_warp != "textNoShape":
                     p.save()
@@ -3505,14 +3604,12 @@ def paint_slide(
                     p.restore()
                 else:
                     draw_rect = text_rect
-                    if t_baseline_pct != 0:
+                    if t_baseline_pct != 0 and not rich:
                         shift_y = -(t_baseline_pct / 100.0) * base_font_pt * 0.72
                         draw_rect = text_rect.translated(0.0, shift_y)
-                    hl_col = QColor(t_highlight if t_highlight.startswith("#") else f"#{t_highlight}") if t_highlight else QColor()
                     # Each line on its own, for all that Qt cannot draw in one go
-                    visual_lines, tot_h_r = wrapped(font, draw_rect.width())
-                    bu_signs, bu_font, bu_widths = bullet_look(font)
-                    bu_col = QColor(bu_col_s if bu_col_s.startswith("#") else f"#{bu_col_s}") if bu_col_s else tcol
+                    laid_out, bullet_signs = compose(share)
+                    visual_lines, tot_h_r = wrap_paragraphs(laid_out, draw_rect.width(), wrap=not t_no_wrap)
                     if va_str == "middle":
                         y0_r = draw_rect.top() + (draw_rect.height() - tot_h_r) * 0.5
                     elif va_str == "bottom":
@@ -3530,81 +3627,94 @@ def paint_slide(
                             p.translate(draw_rect.center())
                             p.rotate(t_body_rot)
                             p.translate(-draw_rect.center())
-                        for ly_off, lw_r, lh_r, asc_r, seg_txt, ind_off, para_no in visual_lines:
-                            if al == Qt.AlignmentFlag.AlignHCenter:
-                                lx_r = draw_rect.left() + ind_off + (draw_rect.width() - ind_off - lw_r) * 0.5
-                            elif al == Qt.AlignmentFlag.AlignRight:
-                                lx_r = draw_rect.right() - lw_r - (ind_off if is_rtl else 0.0)
+                        for line in visual_lines:
+                            para = laid_out[line.number]
+                            lw_r, ind_off = line.width, line.indent
+                            if para.align == "center" or (bool(el.get("text_anchor_ctr", False)) and para.align in ("", "left")):
+                                lx_r = draw_rect.left() + ind_off + (draw_rect.width() - ind_off - para.right - lw_r) * 0.5
+                            elif para.align == "right" or para.rtl:
+                                lx_r = draw_rect.right() - para.right - lw_r - (ind_off if para.rtl else 0.0)
                             else:
                                 lx_r = draw_rect.left() + ind_off
-                            ly_r = y0_r + ly_off
-                            if hl_col.isValid() and lw_r > 0.5:
-                                p.setPen(Qt.PenStyle.NoPen)
-                                p.setBrush(hl_col)
-                                p.drawRoundedRect(QRectF(lx_r - 3.0, ly_r + 1.0, lw_r + 6.0, lh_r - 1.5), 2.0, 2.0)
-                            base_y = ly_r + asc_r
-                            if para_no is not None and bu_widths[para_no]:
-                                bu_w = bu_widths[para_no]
-                                bu_gap = max(bu_w, ind_off - max(0.0, p_mar_l + p_first_ind))
-                                bu_x = lx_r + lw_r + bu_gap - bu_w if is_rtl else lx_r - bu_gap
-                                if bu_pixmap is not None:
-                                    p.drawPixmap(QRectF(bu_x, base_y - bu_w, bu_w, bu_w), bu_pixmap, QRectF(bu_pixmap.rect()))
-                                elif bu_img_name:
-                                    p.fillRect(QRectF(bu_x, base_y - bu_w, bu_w, bu_w), QColor("#185ABD"))
+                            ly_r = y0_r + line.top
+                            base_y = ly_r + line.base
+                            for piece in line.pieces:
+                                hl = piece.run.highlight
+                                if hl is not None and hl.isValid() and piece.width > 0.5:
+                                    p.setPen(Qt.PenStyle.NoPen)
+                                    p.setBrush(hl)
+                                    pad = 0.0 if len(line.pieces) > 1 else 3.0
+                                    p.drawRoundedRect(
+                                        QRectF(lx_r + piece.x - pad, ly_r + 1.0, piece.width + 2 * pad, line.height - 1.5), 2.0, 2.0
+                                    )
+                            if line.opening and para.sign:
+                                bu_w = para.sign
+                                bu_sign, bu_font, bu_col = bullet_signs[line.number]
+                                bu_gap = max(bu_w, ind_off - max(0.0, para.left + para.first))
+                                bu_x = lx_r + lw_r + bu_gap - bu_w if para.rtl else lx_r - bu_gap
+                                if bu_img_name and not rich:
+                                    if bu_pixmap is not None:
+                                        p.drawPixmap(QRectF(bu_x, base_y - bu_w, bu_w, bu_w), bu_pixmap, QRectF(bu_pixmap.rect()))
+                                    else:
+                                        p.fillRect(QRectF(bu_x, base_y - bu_w, bu_w, bu_w), QColor("#185ABD"))
                                 else:
-                                    p.setPen(bu_col if bu_col.isValid() else tcol)
+                                    p.setPen(bu_col)
                                     p.setFont(bu_font)
-                                    p.drawText(QPointF(bu_x, base_y), bu_signs[para_no])
-                                    p.setFont(font)
-                            if seg_txt and (has_t_glow or has_t_outline):
-                                tpath = QPainterPath()
-                                tpath.addText(QPointF(lx_r, base_y), font, seg_txt)
-                                if has_t_glow:
-                                    g_rad = max(1.5, min(18.0, t_glow_rad))
-                                    for mult, alpha in ((1.15, 32), (0.72, 58), (0.38, 92)):
-                                        gc = QColor(glow_col)
-                                        gc.setAlpha(alpha)
+                                    p.drawText(QPointF(bu_x, base_y), bu_sign)
+                            for piece in line.pieces:
+                                run = piece.run
+                                r_col = run.color or tcol
+                                r_x, r_y = lx_r + piece.x, base_y - run.raised
+                                p.setFont(run.font)
+                                if has_t_glow or has_t_outline:
+                                    tpath = QPainterPath()
+                                    tpath.addText(QPointF(r_x, r_y), run.font, piece.text)
+                                    if has_t_glow:
+                                        g_rad = max(1.5, min(18.0, t_glow_rad))
+                                        for mult, alpha in ((1.15, 32), (0.72, 58), (0.38, 92)):
+                                            gc = QColor(glow_col)
+                                            gc.setAlpha(alpha)
+                                            p.strokePath(
+                                                tpath,
+                                                QPen(gc, max(1.2, g_rad * mult), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin),
+                                            )
+                                    if t_shadow:
+                                        sp = QPainterPath(tpath)
+                                        sp.translate(1.6, 1.8)
+                                        p.fillPath(sp, QColor(0, 0, 0, 115))
+                                    if has_t_outline:
+                                        ow = max(0.8, min(10.0, (t_outline_pt if t_outline_pt > 0.05 else 1.2) * 1.45))
                                         p.strokePath(
                                             tpath,
-                                            QPen(gc, max(1.2, g_rad * mult), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin),
+                                            QPen(out_col, ow, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin),
                                         )
-                                if t_shadow:
-                                    sp = QPainterPath(tpath)
-                                    sp.translate(1.6, 1.8)
-                                    p.fillPath(sp, QColor(0, 0, 0, 115))
-                                if has_t_outline:
-                                    ow = max(0.8, min(10.0, (t_outline_pt if t_outline_pt > 0.05 else 1.2) * 1.45))
-                                    p.strokePath(
-                                        tpath,
-                                        QPen(out_col, ow, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin),
-                                    )
-                                p.fillPath(tpath, tcol)
-                            else:
-                                if t_shadow and seg_txt:
-                                    p.setPen(QColor(0, 0, 0, 115))
-                                    p.drawText(QPointF(lx_r + 1.6, base_y + 1.8), seg_txt)
-                                if seg_txt:
-                                    p.setPen(tcol)
-                                    p.drawText(QPointF(lx_r, base_y), seg_txt)
-                            if lw_r > 0.5 and seg_txt:
-                                if is_dbl_strike:
-                                    mid_y = ly_r + asc_r * 0.62
-                                    p.setPen(QPen(tcol, max(0.9, eff_font_pt * 0.055)))
-                                    p.drawLine(QPointF(lx_r, mid_y - 1.6), QPointF(lx_r + lw_r, mid_y - 1.6))
-                                    p.drawLine(QPointF(lx_r, mid_y + 1.6), QPointF(lx_r + lw_r, mid_y + 1.6))
-                                if is_custom_u:
-                                    uy = base_y + max(1.8, eff_font_pt * 0.10)
-                                    lw_u = max(1.0, eff_font_pt * 0.06)
-                                    if u_style == "dbl":
-                                        p.setPen(QPen(tcol, lw_u))
-                                        p.drawLine(QPointF(lx_r, uy), QPointF(lx_r + lw_r, uy))
-                                        p.drawLine(QPointF(lx_r, uy + 2.4), QPointF(lx_r + lw_r, uy + 2.4))
-                                    elif u_style in ("wavy", "wavyHeavy", "wavyDbl"):
-                                        p.setPen(QPen(tcol, lw_u * (1.5 if "Heavy" in u_style else 1.0)))
+                                    p.fillPath(tpath, r_col)
+                                else:
+                                    if t_shadow:
+                                        p.setPen(QColor(0, 0, 0, 115))
+                                        p.drawText(QPointF(r_x + 1.6, r_y + 1.8), piece.text)
+                                    p.setPen(r_col)
+                                    p.drawText(QPointF(r_x, r_y), piece.text)
+                                r_end = r_x + piece.width
+                                if run.double_strike:
+                                    mid_y = r_y - line.base * 0.38
+                                    p.setPen(QPen(r_col, max(0.9, run.size * 0.055)))
+                                    p.drawLine(QPointF(r_x, mid_y - 1.6), QPointF(r_end, mid_y - 1.6))
+                                    p.drawLine(QPointF(r_x, mid_y + 1.6), QPointF(r_end, mid_y + 1.6))
+                                if run.underline:
+                                    uy = r_y + max(1.8, run.size * 0.10)
+                                    lw_u = max(1.0, run.size * 0.06)
+                                    if run.underline == "dbl":
+                                        p.setPen(QPen(r_col, lw_u))
+                                        p.drawLine(QPointF(r_x, uy), QPointF(r_end, uy))
+                                        p.drawLine(QPointF(r_x, uy + 2.4), QPointF(r_end, uy + 2.4))
+                                    elif run.underline in ("wavy", "wavyHeavy", "wavyDbl"):
+                                        p.setPen(QPen(r_col, lw_u * (1.5 if "Heavy" in run.underline else 1.0)))
+                                        p.setBrush(Qt.BrushStyle.NoBrush)
                                         wp = QPainterPath()
-                                        steps = max(4, int(lw_r / 3.0))
+                                        steps = max(4, int(piece.width / 3.0))
                                         for si in range(steps + 1):
-                                            wx = lx_r + (lw_r * si / steps)
+                                            wx = r_x + (piece.width * si / steps)
                                             wy = uy + 1.6 * sin(si * pi)
                                             if si == 0:
                                                 wp.moveTo(wx, wy)
@@ -3612,9 +3722,9 @@ def paint_slide(
                                                 wp.lineTo(wx, wy)
                                         p.drawPath(wp)
                                     else:
-                                        ps_u = Qt.PenStyle.DotLine if "dot" in u_style else Qt.PenStyle.DashLine
-                                        p.setPen(QPen(tcol, lw_u * (1.5 if "Heavy" in u_style else 1.0), ps_u))
-                                        p.drawLine(QPointF(lx_r, uy), QPointF(lx_r + lw_r, uy))
+                                        ps_u = Qt.PenStyle.DotLine if "dot" in run.underline else Qt.PenStyle.DashLine
+                                        p.setPen(QPen(r_col, lw_u * (1.5 if "Heavy" in run.underline else 1.0), ps_u))
+                                        p.drawLine(QPointF(r_x, uy), QPointF(r_end, uy))
                     finally:
                         p.restore()
 

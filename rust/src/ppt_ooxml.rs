@@ -1027,6 +1027,24 @@ impl PptElement {
         };
         format!("{}:{}", hash_json(&el), hash_json(&self.text))
     }
+
+    /// Remember that `source_text` is the text of the element as it is now.
+    pub(crate) fn keep_text(&mut self) {
+        if !self.source_text.is_empty() {
+            self.source_text_key = self.text_key();
+        }
+    }
+
+    /// Whether `source_text` still counts, and the new text to put into it if there is one.
+    pub(crate) fn kept_text(&self) -> Option<Option<&str>> {
+        if self.source_text.is_empty() {
+            return None;
+        }
+        let key = self.text_key();
+        let format_of = |k: &str| k.split(':').next().map(str::to_string);
+        (format_of(&key) == format_of(&self.source_text_key))
+            .then(|| (key != self.source_text_key).then_some(self.text.as_str()))
+    }
 }
 
 impl Default for PptElement {
@@ -7292,9 +7310,7 @@ pub(crate) fn parse_slide_xml(
                             if !cur_ph_type.is_empty() {
                                 cur_el.placeholder = cur_ph_type.clone();
                             }
-                            if !cur_el.source_text.is_empty() {
-                                cur_el.source_text_key = cur_el.text_key();
-                            }
+                            cur_el.keep_text();
                             slide.elements.push(std::mem::take(&mut cur_el));
                             el_spids.push(std::mem::take(&mut cur_spid));
                         }
@@ -11144,14 +11160,7 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                     ));
                     continue;
                 }
-                let key = el.text_key();
-                let format_of = |k: &str| k.split(':').next().map(str::to_string);
-                let kept_text = if el.source_text.is_empty()
-                    || format_of(&key) != format_of(&el.source_text_key)
-                {
-                    None
-                } else {
-                    let edited = (key != el.source_text_key).then_some(el.text.as_str());
+                let kept_text = el.kept_text().and_then(|edited| {
                     ppt_inherit::restore_text(&el.source_text, edited, &mut |url| {
                         let rid = format!("rId{next_rid}");
                         next_rid += 1;
@@ -11161,7 +11170,7 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                         ));
                         rid
                     })
-                };
+                });
                 let tx_body = kept_text.unwrap_or_else(|| {
                     format!("<p:txBody>{body_pr_xml}<a:lstStyle/>{paras_xml}</p:txBody>")
                 });

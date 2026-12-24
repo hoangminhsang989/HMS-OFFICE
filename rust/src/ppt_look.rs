@@ -16,6 +16,8 @@ pub struct PptLook {
     pub layout_type: String,
     /// The look that is painted first, that is, the master of a layout
     pub under: String,
+    /// The fonts of the theme for titles and for other text, and those for Vietnamese
+    pub fonts: [String; 4],
     pub backdrop: Option<PptBackdrop>,
     #[serde(serialize_with = "without_blanks")]
     pub elements: Vec<PptElement>,
@@ -131,6 +133,12 @@ pub fn add(
     let look = PptLook {
         layout_type,
         under,
+        fonts: [
+            deck.major_font.clone(),
+            deck.minor_font.clone(),
+            deck.vietnamese_fonts[0].clone(),
+            deck.vietnamese_fonts[1].clone(),
+        ],
         backdrop: fill.and_then(|f| backdrop(&f, &deck.pictures)),
         elements: elements(deck, Part::Layout),
     };

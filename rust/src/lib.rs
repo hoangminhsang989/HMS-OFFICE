@@ -10,6 +10,7 @@ mod ppt_look;
 mod ppt_object;
 pub mod ppt_ooxml;
 mod ppt_outline;
+mod ppt_rich;
 pub mod pub_pack;
 pub mod word_ooxml;
 pub mod word_page_layout;
@@ -141,6 +142,16 @@ fn ppt_to_pptx_bytes(deck_json: &str, is_template: bool) -> PyResult<Vec<u8>> {
     let deck: ppt_ooxml::PptDeckModel =
         serde_json::from_str(deck_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
     ppt_ooxml::write_pptx_bytes(&deck, is_template).map_err(PyValueError::new_err)
+}
+
+/// The format of each paragraph of an element, or `None` if all of its text has the same one.
+#[pyfunction]
+fn ppt_rich_text_json(element_json: &str) -> PyResult<Option<String>> {
+    let error = |e: serde_json::Error| PyValueError::new_err(e.to_string());
+    let el: ppt_ooxml::PptElement = serde_json::from_str(element_json).map_err(error)?;
+    ppt_rich::rich_text(&el)
+        .map(|text| serde_json::to_string(&text).map_err(error))
+        .transpose()
 }
 
 #[pyfunction]
@@ -302,6 +313,7 @@ fn hms_office_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ppt_read_pptx_bytes_json, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_write_pptx_json, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_to_pptx_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(ppt_rich_text_json, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_read_legacy_ppt_json, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_read_msg_json, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_parse_ics_json, m)?)?;
