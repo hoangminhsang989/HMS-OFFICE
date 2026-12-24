@@ -62,7 +62,7 @@ from PySide6.QtWidgets import (
 
 import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
-from hms_office.common.base_window import OfficeAppMainWindow
+from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
@@ -1686,6 +1686,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         il.addLayout(mb_row)
         il.addStretch(1)
 
+        scroll_side_panel(insp, split)
         split.setSizes([182, 770, 252])
         self.content_layout.addWidget(split, 1)
         self._apply_publi_styles()

@@ -23,9 +23,12 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QRadioButton,
+    QScrollArea,
     QSlider,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
+    QStyle,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -56,6 +59,17 @@ from hms_office.common.ribbon import OfficeRibbon, RibbonCommandDef, RibbonTabDe
 from hms_office.common.backstage import BackstageTemplateDef, OfficeBackstageView
 from hms_office.common.runtime_paths import SuiteRuntimePaths, resolve_runtime_paths
 from hms_office.common.theme import OfficeThemePalette, build_global_qss, build_palette, ui_font
+
+
+def scroll_side_panel(panel: QWidget, splitter: QSplitter) -> QScrollArea:
+    """Let a tall side panel scroll, so that the window fits on a small screen."""
+    area = QScrollArea(splitter)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setWidgetResizable(True)
+    area.setWidget(panel)
+    area.setFixedWidth(panel.minimumWidth() + area.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent))
+    return area
 
 
 class OfficeAppMainWindow(QMainWindow):
@@ -515,8 +529,8 @@ class OfficeAppMainWindow(QMainWindow):
     def on_new_template(self, template_id: str) -> None:  # pragma: no cover
         pass
 
-    def on_load_file(self, path: Path) -> None:  # pragma: no cover
-        pass
+    def on_load_file(self, path: Path) -> bool | None:  # pragma: no cover
+        """Show the file. ``False`` says it was not opened, so that the window keeps its document."""
 
     def on_save_file(self, path: Path) -> None:  # pragma: no cover
         pass
@@ -545,6 +559,8 @@ class OfficeAppMainWindow(QMainWindow):
             self._lan_client.send_doc_update(payload)
 
     def _handle_new_template(self, template_id: str) -> None:
+        if not self.confirm_close_if_dirty():
+            return
         self._teardown_lan()
         self._current_path = None
         self._read_only = False
@@ -569,7 +585,7 @@ class OfficeAppMainWindow(QMainWindow):
         if path_str:
             self.open_document_path(path_str)
 
-    def open_document_path(self, path_str: str) -> None:
+    def open_document_path(self, path_str: str | Path) -> None:
         p = Path(path_str)
         if not p.is_file():
             QMessageBox.warning(
@@ -578,10 +594,13 @@ class OfficeAppMainWindow(QMainWindow):
                 tr(f"Không tìm thấy tệp:\n{p}", f"File not found:\n{p}", f"파일을 찾을 수 없습니다:\n{p}", lang=self._lang),
             )
             return
+        if not self.confirm_close_if_dirty():
+            return
         self._teardown_lan()
         self._read_only = False
         self.lan_banner.setVisible(False)
-        self.on_load_file(p)
+        if self.on_load_file(p) is False:
+            return
         self._current_path = p
         record_suite_recent_file(self._spec.key, p)
         self.set_dirty(False)

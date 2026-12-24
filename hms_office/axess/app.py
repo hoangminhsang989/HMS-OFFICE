@@ -2465,9 +2465,16 @@ class AxessMainWindow(OfficeAppMainWindow):
             except Exception as exc:
                 QMessageBox.warning(self, "HMS-EDATA", str(exc))
 
+    def on_new_template(self, template_id: str) -> None:
+        _ = template_id
+        self._show_database(AxessDatabase(":memory:"))
+
     def on_load_file(self, path: Path) -> None:
+        self._show_database(AxessDatabase(path))
+
+    def _show_database(self, db: AxessDatabase) -> None:
         self.db.close()
-        self.db = AxessDatabase(path)
+        self.db = db
         tables = self.db.list_tables()
         self._cur_table = tables[0] if tables else ""
         self._refresh_objects()

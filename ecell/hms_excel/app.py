@@ -344,7 +344,10 @@ class ExcelMainWindow(QMainWindow):
         qapp = QApplication.instance()
         if qapp is not None and not app_ico.isNull():
             qapp.setWindowIcon(app_ico)
-        self.resize(1200, 760)
+        screen = QApplication.primaryScreen()
+        free = screen.availableGeometry() if screen is not None else QRect(0, 0, 1280, 800)
+        self.resize(min(1200, free.width()), min(760, free.height()))
+        self.move(free.x() + (free.width() - self.width()) // 2, free.y() + (free.height() - self.height()) // 2)
         self._sync_window_frame_margins()
         self.setStatusBar(self.status_bar)
         self._alt_tap_armed: bool = False

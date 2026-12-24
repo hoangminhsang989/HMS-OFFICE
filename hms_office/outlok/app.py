@@ -2345,15 +2345,8 @@ class OutlokMainWindow(OfficeAppMainWindow):
             )
             if p:
                 self.on_load_file(Path(p))
-        elif cmd_id == "ol.export_eml" and self._cur_msg_id is not None:
-            p, _ = QFileDialog.getSaveFileName(
-                self,
-                tr("Lưu thư .eml", "Save Email (.eml)", "이메일 저장 (.eml)", lang=self._lang),
-                "email.eml",
-                "Email (*.eml)",
-            )
-            if p:
-                self.store.export_eml_file(self._cur_msg_id, Path(p))
+        elif cmd_id == "ol.export_eml":
+            self.save_document_as()
         elif cmd_id == "ol.add_rule":
             self._add_rule_dialog()
         elif cmd_id == "ol.account":
@@ -2362,13 +2355,9 @@ class OutlokMainWindow(OfficeAppMainWindow):
     def on_load_file(self, path: Path) -> None:
         ext = path.suffix.lower()
         if ext == ".eml":
-            self.store.import_eml_file(path)
-            self.mode_stack.setCurrentIndex(0)
-            self._refresh_mail()
+            self._show_message(self.store.import_eml_file(path))
         elif ext == ".msg":
-            self.store.import_msg_file(path)
-            self.mode_stack.setCurrentIndex(0)
-            self._refresh_mail()
+            self._show_message(self.store.import_msg_file(path))
         elif ext == ".mbox":
             self.store.import_mbox_file(path)
             self.mode_stack.setCurrentIndex(0)
@@ -2381,6 +2370,31 @@ class OutlokMainWindow(OfficeAppMainWindow):
             self.store.import_vcf_file(path)
             self.mode_stack.setCurrentIndex(2)
             self._refresh_contacts()
+
+    def _show_message(self, msg_id: int) -> None:
+        self._on_command("ol.nav_mail")
+        self.jump_to_message_id(msg_id)
+
+    def save_document(self) -> bool:
+        """Mail is kept in the mailbox all the time; saving means a file of the message being read."""
+        return self.save_document_as()
+
+    def save_document_as(self) -> bool:
+        if self._cur_msg_id is None:
+            self.status_left.setText(tr("Hãy chọn một thư để lưu", "Select a message to save", "저장할 메일을 선택하세요", lang=self._lang))
+            return False
+        chosen, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("Lưu thư .eml", "Save Email (.eml)", "이메일 저장 (.eml)", lang=self._lang),
+            "email.eml",
+            "Email (*.eml)",
+        )
+        if not chosen:
+            return False
+        self.store.export_eml_file(self._cur_msg_id, Path(chosen))
+        self.status_left.setText(tr(f"Đã lưu {Path(chosen).name}", f"Saved {Path(chosen).name}", f"{Path(chosen).name} 저장됨", lang=self._lang))
+        self.close_backstage()
+        return True
 
     def on_export_pdf(self, path: Path) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)

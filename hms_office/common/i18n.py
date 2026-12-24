@@ -218,9 +218,9 @@ _CATALOG: dict[str, tuple[str, str, str]] = {
     "lan.deny": ("Từ chối", "Deny", "거부"),
     "close.unsaved_title": ("Lưu thay đổi?", "Save changes?", "변경 내용을 저장하시겠습니까?"),
     "close.unsaved_body": (
-        "Bạn có muốn lưu các thay đổi cho \"{doc}\" trước khi đóng không?",
-        "Do you want to save your changes to \"{doc}\" before closing?",
-        "닫기 전에 \"{doc}\"의 변경 내용을 저장하시겠습니까?",
+        "Bạn có muốn lưu các thay đổi cho \"{doc}\" không?",
+        "Do you want to save your changes to \"{doc}\"?",
+        "\"{doc}\"의 변경 내용을 저장하시겠습니까?",
     ),
     "close.save": ("Lưu", "Save", "저장"),
     "close.dont_save": ("Không lưu", "Don't Save", "저장 안 함"),

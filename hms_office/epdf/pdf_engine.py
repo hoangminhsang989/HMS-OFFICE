@@ -39,6 +39,7 @@ class PdfDocumentEngine:
     def __init__(self) -> None:
         self._doc: fitz.Document = fitz.open()
         self.path: Path | None = None
+        self._password = ""
         self.modified: bool = False
         self._fontfile: str | None = _pick_unicode_fontfile()
 
@@ -196,13 +197,23 @@ class PdfDocumentEngine:
         self.close()
         self._doc = doc
         self.path = p
+        self._password = password
         self.modified = False
         return True, False
+
+    @staticmethod
+    def password_fits(path: str | Path, password: str = "") -> bool:
+        """Whether the file can be read with this password; the open document stays as it is."""
+        with fitz.open(str(path)) as doc:
+            return not doc.needs_pass or bool(password and doc.authenticate(password))
 
     def authenticate(self, password: str) -> bool:
         if not self._doc.needs_pass:
             return True
-        return bool(self._doc.authenticate(password))
+        fits = bool(self._doc.authenticate(password))
+        if fits:
+            self._password = password
+        return fits
 
     def save(self, dest: str | Path | None = None, *, deflate: bool = True, garbage: int = 3) -> Path:
         target = Path(dest) if dest is not None else self.path
@@ -216,11 +227,18 @@ class PdfDocumentEngine:
             self._doc.close()
             os.replace(tmp, target)
             self._doc = fitz.open(str(target))
+            if self._doc.needs_pass:
+                self._doc.authenticate(self._password)
         else:
             self._doc.save(str(target), deflate=deflate, garbage=garbage)
             self.path = target
         self.modified = False
         return target
+
+    def save_copy(self, dest: Path) -> None:
+        """Write the document to another file and go on working in the one that is open."""
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self._doc.save(str(dest), deflate=True, garbage=3)
 
     def get_page_size_mm(self, page_idx: int) -> tuple[float, float]:
         if not (0 <= page_idx < self.page_count):

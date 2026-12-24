@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 
 import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
-from hms_office.common.base_window import OfficeAppMainWindow
+from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.ribbon_helpers import mount_group_top_combos
@@ -959,6 +959,7 @@ class PPointMainWindow(OfficeAppMainWindow):
         il.addWidget(self.slide_comments_list)
         il.addStretch(1)
 
+        scroll_side_panel(insp, self.splitter)
         self.splitter.setSizes([220, 746, 272])
         self.content_layout.addWidget(self.splitter, 1)
 

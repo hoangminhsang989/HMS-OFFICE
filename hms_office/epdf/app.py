@@ -17,6 +17,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QShortcut,
+    QTransform,
     QWheelEvent,
 )
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
@@ -236,6 +237,30 @@ class _PdfPageCanvas(QWidget):
             p.setPen(QPen(QColor("#185ABD"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawPath(path)
         p.end()
+
+
+def print_pdf(printer: QPrinter, engine: PdfDocumentEngine) -> None:
+    """Print each page as large as the paper allows, turned when the page lies the other way."""
+    first = printer.fromPage() or 1
+    last = min(printer.toPage() or engine.page_count, engine.page_count)
+    pages = list(range(first - 1, last))
+    if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
+        pages.reverse()
+    painter = QPainter()
+    if not pages or not painter.begin(printer):
+        return
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    for i, page in enumerate(pages):
+        if i:
+            printer.newPage()
+        picture = engine.render_page_qimage(page, 4.0)
+        area = QRectF(painter.viewport())
+        if (picture.width() > picture.height()) != (area.width() > area.height()):
+            picture = picture.transformed(QTransform().rotate(90))
+        scale = min(area.width() / max(1, picture.width()), area.height() / max(1, picture.height()))
+        w, h = picture.width() * scale, picture.height() * scale
+        painter.drawImage(QRectF((area.width() - w) / 2, (area.height() - h) / 2, w, h), picture)
+    painter.end()
 
 
 class EPdfMainWindow(OfficeAppMainWindow):
@@ -602,15 +627,31 @@ class EPdfMainWindow(OfficeAppMainWindow):
             self._update_tool_badge()
             self._update_status_metrics()
 
-    def on_new_document(self, template_id: str = "blank") -> None:
+    def on_new_template(self, template_id: str) -> None:
         _ = template_id
         self.new_document()
 
-    def on_open_file(self, path: Path) -> None:
-        self.open_path(path)
+    def on_load_file(self, path: Path) -> bool:
+        return self.open_path(path)
 
     def on_save_file(self, path: Path) -> None:
         self.engine.save(path)
+
+    def on_export_pdf(self, path: Path) -> None:
+        if self.engine.path is not None and path.resolve() == self.engine.path.resolve():
+            self.save_document(path)
+            return
+        self.engine.save_copy(path)
+
+    def on_print_document(self) -> None:
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        self.apply_backstage_print_settings(printer)
+        printer.setDocName(self._current_path.name if self._current_path else "HMS-EPDF")
+        dlg = QPrintDialog(printer, self)
+        dlg.setOption(QPrintDialog.PrintDialogOption.PrintPageRange, True)
+        dlg.setMinMax(1, max(1, self.engine.page_count))
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            print_pdf(printer, self.engine)
 
     def on_zoom_changed(self, pct: int) -> None:
         self.set_zoom(max(35, min(350, int(pct))) / 100.0)
@@ -642,17 +683,28 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def open_path(self, path: str | Path, password: str = "") -> bool:
         p = Path(path)
-        ok, need_pw = self.engine.open(p, password=password)
-        if not ok and need_pw:
-            pw, accepted = QInputDialog.getText(
+        try:
+            readable = self.engine.password_fits(p, password)
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                "HMS-EPDF",
+                tr(f"Không mở được tệp:\n{p}\n\n{exc}", f"Cannot open the file:\n{p}\n\n{exc}", f"파일을 열 수 없습니다:\n{p}\n\n{exc}", lang=self._lang),
+            )
+            return False
+        if not readable:
+            password, accepted = QInputDialog.getText(
                 self,
                 tr("PDF được bảo vệ mật khẩu", "Password Protected PDF", "암호로 보호된 PDF", lang=self._lang),
                 tr("Nhập mật khẩu mở tệp:", "Enter PDF password:", "PDF 암호 입력:", lang=self._lang),
                 QLineEdit.EchoMode.Password,
             )
-            if not accepted or not self.engine.authenticate(pw):
+            if not accepted:
+                return False
+            if not self.engine.password_fits(p, password):
                 self.status_left.setText(tr("Mật khẩu không đúng", "Invalid password", "암호가 올바르지 않습니다", lang=self._lang))
                 return False
+        self.engine.open(p, password=password)
         self.current_page = 0
         self._search_hits.clear()
         self._search_hit_index = -1
@@ -680,9 +732,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         return saved
 
     def _open_dialog(self) -> None:
-        chosen, _ = QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF Files (*.pdf)")
-        if chosen:
-            self.open_path(chosen)
+        self.prompt_open_file()
 
     def _save_as_dialog(self) -> None:
         chosen, _ = QFileDialog.getSaveFileName(self, "Save PDF As", "Document.pdf", "PDF Files (*.pdf)")
@@ -1850,7 +1900,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def _on_ribbon_cmd(self, cmd_id: str) -> None:
         dispatch = {
-            "epdf.new": self.new_document,
+            "epdf.new": lambda: self._handle_new_template("blank"),
             "epdf.open": self._open_dialog,
             "epdf.save": lambda: self.save_document(),
             "epdf.save_as": self._save_as_dialog,
