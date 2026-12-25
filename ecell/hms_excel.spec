@@ -23,8 +23,8 @@ def _make_version_info() -> VSVersionInfo:
     """Build native Windows RT_VERSION (VS_VERSION_INFO) matching Office 16 & HMS-ESUITE binaries."""
     return VSVersionInfo(
         ffi=FixedFileInfo(
-            filevers=(0, 1, 1, 0),
-            prodvers=(0, 1, 1, 0),
+            filevers=(0, 1, 2, 0),
+            prodvers=(0, 1, 2, 0),
             mask=0x3F,
             flags=0x0,
             OS=0x40004,
@@ -40,12 +40,12 @@ def _make_version_info() -> VSVersionInfo:
                         [
                             StringStruct("CompanyName", "HMS Engineering"),
                             StringStruct("FileDescription", "HMS-ECELL Spreadsheet Engine"),
-                            StringStruct("FileVersion", "0.1.1.0"),
+                            StringStruct("FileVersion", "0.1.2.0"),
                             StringStruct("InternalName", "hms-ecell"),
                             StringStruct("LegalCopyright", "Copyright (C) 2026 HMS Engineering"),
                             StringStruct("OriginalFilename", "hms-ecell.exe"),
                             StringStruct("ProductName", "HMS-ESUITE"),
-                            StringStruct("ProductVersion", "0.1.1.0"),
+                            StringStruct("ProductVersion", "0.1.2.0"),
                         ],
                     )
                 ]

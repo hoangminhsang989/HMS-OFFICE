@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer script for complete HMS-ESUITE desktop productivity suite (including HMS-ECELL)
 #define MyAppName "HMS-ESUITE"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #define MyAppPublisher "HMS Engineering"
 #define MyAppExeName "hms-esuite.exe"
 
@@ -9,11 +9,11 @@ AppId={{B9C3E182-7A14-4F9E-92C0-61E8F430C7D2}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=0.1.1.0
+VersionInfoVersion=0.1.2.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=HMS-ESUITE Office & PDF Productivity Suite Setup
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=0.1.1.0
+VersionInfoProductVersion=0.1.2.0
 VersionInfoCopyright=Copyright (C) 2026 HMS Engineering
 DefaultDirName={autopf}\HMS-ESUITE
 DefaultGroupName=HMS-ESUITE
@@ -33,6 +33,10 @@ Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
+#ifdef Signed
+SignTool=hms
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "vietnamese"; MessagesFile: "languages\Vietnamese.isl"
@@ -43,6 +47,14 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 vietnamese.GroupOsIntegration=Tích hợp hệ thống & Mạng LAN:
 english.GroupOsIntegration=OS & Ecosystem Integration:
 korean.GroupOsIntegration=OS 및 네트워크 통합:
+
+vietnamese.GroupSignature=Chữ ký số:
+english.GroupSignature=Digital signature:
+korean.GroupSignature=디지털 서명:
+
+vietnamese.TaskTrustCert=Tin chữ ký HMS trên máy này (cài chứng thư gốc "HMS Root - Hoang Minh Sang"; chỉ chọn trên máy của bạn hoặc của xưởng)
+english.TaskTrustCert=Trust HMS signatures on this PC (installs the root certificate "HMS Root - Hoang Minh Sang")
+korean.TaskTrustCert=이 PC에서 HMS 서명 신뢰 (루트 인증서 "HMS Root - Hoang Minh Sang" 설치)
 
 vietnamese.GroupStorageMode=Chế độ lưu trữ:
 english.GroupStorageMode=Storage Mode:
@@ -111,6 +123,10 @@ Name: "associatefiles"; Description: "{cm:TaskAssociateFiles}"; GroupDescription
 Name: "registercom"; Description: "{cm:TaskRegisterCom}"; GroupDescription: "{cm:GroupOsIntegration}"
 Name: "lanfirewall"; Description: "{cm:TaskLanFirewall}"; GroupDescription: "{cm:GroupOsIntegration}"
 Name: "portablemarker"; Description: "{cm:TaskPortableMarker}"; GroupDescription: "{cm:GroupStorageMode}"; Flags: unchecked
+#ifdef Signed
+; Strangers download this installer: trusting a new root certificate is their own decision, so it is off at first.
+Name: "trustcert"; Description: "{cm:TaskTrustCert}"; GroupDescription: "{cm:GroupSignature}"; Check: IsAdminInstallMode; Flags: unchecked
+#endif
 
 [Files]
 Source: "..\dist\hms-esuite-win64\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -137,6 +153,10 @@ Name: "{autodesktop}\HMS-ENOTE"; Filename: "{app}\hms-enote.exe"; Tasks: desktop
 Name: "{autodesktop}\HMS-EPDF"; Filename: "{app}\hms-epdf.exe"; Tasks: desktopapps
 
 [Run]
+#ifdef Signed
+; This certificate can only vouch for software. It stays after an uninstall because other HMS programs use it too.
+Filename: "{sys}\certutil.exe"; Parameters: "-f -addstore Root ""{app}\_internal\resources\hms-root.cer"""; Tasks: trustcert; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
+#endif
 Filename: "{app}\hms-esuite.exe"; Parameters: "--register-files"; Tasks: associatefiles; Check: not IsAdminInstallMode; Flags: runhidden waituntilterminated
 Filename: "{app}\hms-esuite.exe"; Parameters: "--register-files --all-users"; Tasks: associatefiles; Check: IsAdminInstallMode; Flags: runhidden waituntilterminated
 Filename: "{app}\ecell\hms-ecell.exe"; Parameters: "--register-files"; Tasks: associatefiles; Check: not IsAdminInstallMode; Flags: runhidden waituntilterminated

@@ -8,11 +8,13 @@ from dataclasses import asdict, dataclass, field
 import datetime as _dt
 import hashlib
 import hmac
+import html
 import ipaddress
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import ssl
 import sys
@@ -42,6 +44,56 @@ from hms_office.common.theme import ui_font
 
 LAN_DISCOVERY_PORT = 45872
 LOCK_HEARTBEAT_TTL = 12.0
+# 2: the host decides whose turn it is to write. Version 1 overwrote the document with whatever came last,
+# so the two must not edit together.
+LAN_PROTOCOL = 2
+PING_SECONDS = 4.0
+SILENCE_SECONDS = 15.0  # nothing heard for so long: the other PC or the network is gone
+MAX_REQUEST_BYTES = 16 * 1024  # of someone who was not let in
+MAX_MESSAGE_BYTES = 512 * 1024 * 1024  # a whole document with its pictures
+REFUSED_SECONDS = 10.0  # a refused PC is not asked about again for so long
+
+
+class _MessageReader:
+    """JSON messages, one per line. asyncio's own readline() gives up after 64 KB, about two pages of text."""
+
+    def __init__(self, reader: asyncio.StreamReader) -> None:
+        self._reader = reader
+        self._rest = bytearray()
+
+    async def read(self, limit: int, silence: float = SILENCE_SECONDS) -> dict[str, Any] | None:
+        """The next message, or None when the connection ended. Raises on rubbish and on silence."""
+        seen = 0
+        while (end := self._rest.find(b"\n", seen)) < 0:
+            seen = len(self._rest)
+            if seen > limit:
+                raise ValueError("message too long")
+            chunk = await asyncio.wait_for(self._reader.read(65536), silence)
+            if not chunk:
+                return None
+            self._rest += chunk
+        if end > limit:
+            raise ValueError("message too long")
+        line = bytes(self._rest[:end])
+        del self._rest[: end + 1]
+        msg = json.loads(line.decode("utf-8", "surrogatepass"))
+        if not isinstance(msg, dict):
+            raise ValueError("not a message")
+        return msg
+
+
+def _encode_msg(msg: dict[str, Any]) -> bytes:
+    return (json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8", "surrogatepass")
+
+
+def _write_msg(writer: asyncio.StreamWriter, msg: dict[str, Any]) -> None:
+    writer.write(_encode_msg(msg))
+
+
+def _shown_name(raw: Any) -> str:
+    """A name sent by another PC, as plain text for a label that understands HTML."""
+    clean = "".join(ch for ch in str(raw or "") if ch.isprintable())
+    return html.escape(clean[:40]) or "?"
 
 
 def _win32_clear_hidden(path: Path) -> None:
@@ -134,6 +186,7 @@ class LanHostLock:
     pid: int
     heartbeat: float
     created_at: float
+    protocol: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -152,6 +205,7 @@ class LanHostLock:
             pid=int(raw.get("pid", 0)),
             heartbeat=float(raw.get("heartbeat", 0.0)),
             created_at=float(raw.get("created_at", 0.0)),
+            protocol=int(raw.get("protocol", 1)),
         )
 
 
@@ -172,7 +226,7 @@ def read_sidecar_lock(doc_path: str | Path) -> LanHostLock | None:
     try:
         raw = json.loads(lp.read_text(encoding="utf-8"))
         return LanHostLock.from_dict(raw) if isinstance(raw, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         return None
 
 
@@ -307,6 +361,8 @@ class LanDocumentHub(QObject):
     remote_doc_updated = Signal(dict)
     remote_save_requested = Signal(dict)
     peer_count_changed = Signal(int)
+    host_replaced = Signal()  # another PC took the document over while this one was cut off
+    _known_guest_returned = Signal(str)
 
     def __init__(self, app_key: str, doc_path: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -322,10 +378,13 @@ class LanDocumentHub(QObject):
         self._clients: dict[str, tuple[asyncio.StreamWriter, dict[str, Any]]] = {}
         self._pending: dict[str, tuple[asyncio.StreamWriter, dict[str, Any]]] = {}
         self._approved_tokens: dict[str, str] = {}
+        self._refused: dict[str, float] = {}
+        self.greeting: Callable[[], dict[str, Any]] = dict  # what a new guest is told besides the document
         self._snapshot_fn: Callable[[], dict[str, Any]] | None = None
         self._hb_timer = QTimer(self)
         self._hb_timer.setInterval(4000)
         self._hb_timer.timeout.connect(self._write_heartbeat)
+        self._known_guest_returned.connect(lambda req_id: self.respond_access_request(req_id, "approve"))
 
     def start(self, snapshot_fn: Callable[[], dict[str, Any]]) -> LanHostLock:
         self._snapshot_fn = snapshot_fn
@@ -343,16 +402,28 @@ class LanDocumentHub(QObject):
                 cpath.write_bytes(self.cert_pem)
                 kpath.write_bytes(self.key_pem)
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                ctx.load_cert_chain(certfile=str(cpath), keyfile=str(kpath))
+                try:
+                    ctx.load_cert_chain(certfile=str(cpath), keyfile=str(kpath))
+                finally:
+                    shutil.rmtree(cert_tmp, ignore_errors=True)
 
                 async def _serve() -> None:
                     srv = await asyncio.start_server(self._handle_client, "0.0.0.0", 0, ssl=ctx)
                     self.port = int(srv.sockets[0].getsockname()[1])
                     ready.set()
+                    next_ping = 0.0
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.15)
+                        if time.monotonic() >= next_ping:
+                            next_ping = time.monotonic() + PING_SECONDS
+                            for writer, _info in [*self._clients.values(), *self._pending.values()]:
+                                with suppress(Exception):
+                                    _write_msg(writer, {"type": "ping"})
                     srv.close()
-                    await srv.wait_closed()
+                    for writer, _info in [*self._clients.values(), *self._pending.values()]:
+                        writer.close()
+                    with suppress(TimeoutError):
+                        await asyncio.wait_for(srv.wait_closed(), 1.0)
 
                 loop.run_until_complete(_serve())
             except BaseException as exc:  # pragma: no cover
@@ -381,8 +452,14 @@ class LanDocumentHub(QObject):
             pid=os.getpid(),
             heartbeat=now,
             created_at=now,
+            protocol=LAN_PROTOCOL,
         )
-        if not claim_sidecar_lock(self.doc_path, lock, take_over_stale=True):
+        try:
+            claimed = claim_sidecar_lock(self.doc_path, lock, take_over_stale=True)
+        except OSError:  # a folder where this user may only read
+            self.stop()
+            raise
+        if not claimed:
             self.stop()
             raise RuntimeError("Không thể chiếm khóa LAN vì máy khác đang giữ quyền Host.")
         self._hb_timer.start()
@@ -394,91 +471,132 @@ class LanDocumentHub(QObject):
             cur.heartbeat = time.time()
             with suppress(OSError):
                 write_atomic_json(sidecar_lock_path(self.doc_path), cur.to_dict())
+        elif cur is not None:
+            self._hb_timer.stop()
+            self.host_replaced.emit()
 
-    async def _send_msg(self, writer: asyncio.StreamWriter, msg: dict[str, Any]) -> None:
-        data = (json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8")
-        writer.write(data)
-        await writer.drain()
-
-    def _broadcast(self, msg: dict[str, Any], *, exclude_id: str | None = None) -> None:
+    def _broadcast(self, msg: dict[str, Any], *, exclude_id: str | None = None, only_id: str | None = None) -> None:
         if self._loop is None:
             return
 
-        async def _go() -> None:
-            for cid, (w, _meta) in list(self._clients.items()):
-                if exclude_id and cid == exclude_id:
+        def _go() -> None:
+            for cid, (writer, _info) in list(self._clients.items()):
+                if cid == exclude_id or (only_id is not None and cid != only_id):
                     continue
                 with suppress(Exception):
-                    await self._send_msg(w, msg)
+                    if writer.transport.get_write_buffer_size() > MAX_MESSAGE_BYTES:
+                        writer.transport.abort()  # this guest does not listen any more
+                        continue
+                    _write_msg(writer, msg)
 
-        asyncio.run_coroutine_threadsafe(_go(), self._loop)
+        with suppress(RuntimeError):  # the loop has ended
+            self._loop.call_soon_threadsafe(_go)
 
-    def broadcast_doc_update(self, payload: dict[str, Any]) -> None:
-        self._broadcast({"type": "doc_update", "payload": payload, "sender": "host"})
+    def broadcast_doc_update(self, payload: dict[str, Any], *, exclude_id: str | None = None) -> None:
+        self._broadcast({"type": "doc_update", "payload": payload, "sender": "host"}, exclude_id=exclude_id)
 
-    def notify_save_committed(self, ok: bool, message: str = "") -> None:
-        self._broadcast({"type": "save_committed" if ok else "save_failed", "message": message})
+    def send_doc_update(self, cid: str, payload: dict[str, Any]) -> None:
+        self._broadcast({"type": "doc_update", "payload": payload, "sender": "host"}, only_id=cid)
+
+    def notify_save_committed(self, ok: bool, message: str = "", *, only_id: str | None = None) -> None:
+        self._broadcast({"type": "save_committed" if ok else "save_failed", "message": message}, only_id=only_id)
+
+    def guest_name(self, cid: str) -> str:
+        entry = self._clients.get(cid)
+        info = entry[1] if entry is not None else {}
+        return str(info.get("user") or info.get("machine") or "?")[:40]
+
+    def guest_count(self) -> int:
+        return len(self._clients)
+
+    def is_waiting(self, req_id: str) -> bool:
+        return req_id in self._pending
+
+    def has_guest(self, cid: str) -> bool:
+        return cid in self._clients
 
     def respond_access_request(self, req_id: str, decision: str) -> None:
         entry = self._pending.pop(req_id, None)
         if entry is None or self._loop is None:
             return
         writer, info = entry
-        peer_ip = str(info.get("peer_ip", ""))
-        machine = str(info.get("machine", "")).lower()
+        messages: list[dict[str, Any]] = []
+        now = time.monotonic()
+        if decision == "approve":
+            # The document is read here, in the thread of the window, and never in that of the network
+            snap = self._snapshot_fn() if self._snapshot_fn else {}
+            token = secrets.token_hex(16)
+            self._approved_tokens[token] = f"{info.get('peer_ip', '')}|{str(info.get('machine', '')).lower()}"
+            messages.append({"type": "snapshot", "payload": snap})
+            messages.append({"type": "access_decision", "decision": "approve", "reconnect_token": token, **self.greeting()})
+        else:
+            if decision == "deny":
+                self._refused[str(info.get("peer_ip", ""))] = now
+            messages.append({"type": "access_decision", "decision": decision})
 
-        async def _reply() -> None:
-            if decision == "approve":
-                snap = self._snapshot_fn() if self._snapshot_fn else {}
-                token = secrets.token_hex(16)
-                self._approved_tokens[token] = f"{peer_ip}|{machine}"
-                await self._send_msg(writer, {"type": "snapshot", "payload": snap})
-                await self._send_msg(writer, {"type": "access_decision", "decision": "approve", "reconnect_token": token})
-                self._clients[req_id] = (writer, info)
-                self.peer_count_changed.emit(len(self._clients))
-            else:
-                await self._send_msg(writer, {"type": "access_decision", "decision": decision})
+        data = b"".join(_encode_msg(msg) for msg in messages)
 
-        asyncio.run_coroutine_threadsafe(_reply(), self._loop)
+        def _reply() -> None:
+            with suppress(Exception):
+                writer.write(data)
+                if decision == "approve":
+                    # In the same step, so that no change made from now on passes this guest by
+                    self._clients[req_id] = (writer, info)
+                    self.peer_count_changed.emit(len(self._clients))
+
+        with suppress(RuntimeError):
+            self._loop.call_soon_threadsafe(_reply)
+
+    def _refusal(self, peer_ip: str, protocol: Any) -> str | None:
+        """The answer to a request that the user should not be bothered with."""
+        if protocol != LAN_PROTOCOL:
+            return "readonly"
+        if time.monotonic() - self._refused.get(peer_ip, -REFUSED_SECONDS) < REFUSED_SECONDS:
+            return "deny"
+        same = sum(1 for _w, info in self._pending.values() if info.get("peer_ip") == peer_ip)
+        return "readonly" if same or len(self._pending) >= 5 else None
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer_info = writer.get_extra_info("peername")
         peer_ip = str(peer_info[0]) if isinstance(peer_info, tuple) and peer_info else ""
         cid = uuid.uuid4().hex[:12]
+        messages = _MessageReader(reader)
+        asked = False
         try:
             while not self._stop_event.is_set():
-                line = await reader.readline()
-                if not line:
+                msg = await messages.read(MAX_MESSAGE_BYTES if cid in self._clients else MAX_REQUEST_BYTES)
+                if msg is None:
                     break
-                msg = json.loads(line.decode("utf-8"))
                 mtype = str(msg.get("type", ""))
-                if mtype == "access_request":
+                if mtype == "access_request" and not asked:
+                    asked = True  # one question per connection
                     machine = str(msg.get("machine", ""))
                     user = str(msg.get("user", ""))
                     tok = str(msg.get("reconnect_token", ""))
                     bind = f"{peer_ip}|{machine.lower()}"
-                    if tok and tok in self._approved_tokens and hmac.compare_digest(self._approved_tokens[tok], bind):
-                        snap = self._snapshot_fn() if self._snapshot_fn else {}
-                        await self._send_msg(writer, {"type": "snapshot", "payload": snap})
-                        await self._send_msg(writer, {"type": "access_decision", "decision": "approve", "reconnect_token": tok})
-                        self._clients[cid] = (writer, {"machine": machine, "user": user, "peer_ip": peer_ip})
-                        self.peer_count_changed.emit(len(self._clients))
+                    info = {"req_id": cid, "machine": machine, "user": user, "peer_ip": peer_ip}
+                    known = bool(tok) and tok in self._approved_tokens and self._approved_tokens[tok] == bind
+                    refusal = self._refusal(peer_ip, msg.get("protocol"))
+                    if refusal is not None:
+                        _write_msg(writer, {"type": "access_decision", "decision": refusal})
+                        continue
+                    self._pending[cid] = (writer, info)
+                    if known:
+                        self._known_guest_returned.emit(cid)
                     else:
-                        req_info = {"req_id": cid, "machine": machine, "user": user, "peer_ip": peer_ip}
-                        self._pending[cid] = (writer, req_info)
-                        self.access_requested.emit(req_info)
+                        self.access_requested.emit(info)
                 elif mtype == "doc_update" and cid in self._clients:
-                    payload = msg.get("payload") or {}
-                    self.remote_doc_updated.emit({"cid": cid, "payload": payload})
-                    self._broadcast({"type": "doc_update", "payload": payload, "sender": cid}, exclude_id=cid)
+                    self.remote_doc_updated.emit({"cid": cid, "payload": msg.get("payload") or {}})
                 elif mtype == "save_request" and cid in self._clients:
                     self.remote_save_requested.emit({"cid": cid, "payload": msg.get("payload") or {}})
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # TimeoutError, too: the guest is gone
             pass
         finally:
-            self._clients.pop(cid, None)
-            self._pending.pop(cid, None)
-            self.peer_count_changed.emit(len(self._clients))
+            if self._pending.pop(cid, None) is not None:
+                self._refused[peer_ip] = time.monotonic()  # asking and hanging up again and again is no way in
+            if self._clients.pop(cid, None) is not None:
+                with suppress(RuntimeError):
+                    self.peer_count_changed.emit(len(self._clients))
             with suppress(Exception):
                 writer.close()
 
@@ -508,6 +626,7 @@ class LanDocumentClient(QObject):
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self.reconnect_token = ""
+        self.greeting: dict[str, Any] = {}  # rev, dirty, turn: what the host said when it let us in
 
     def connect_and_request(self) -> None:
         def _runner() -> None:
@@ -516,8 +635,17 @@ class LanDocumentClient(QObject):
             self._loop = loop
             try:
                 loop.run_until_complete(self._run())
+            except Exception:  # noqa: BLE001 - whatever it was, the connection is gone and the user must know
+                pass
             finally:
+                writer, self._writer = self._writer, None
+                if not self._stop_event.is_set():
+                    with suppress(RuntimeError):  # the window is gone
+                        self.host_closed.emit()
                 with suppress(Exception):
+                    if writer is not None:
+                        writer.close()
+                        loop.run_until_complete(asyncio.sleep(0.05))
                     loop.close()
 
         self._thread = threading.Thread(target=_runner, daemon=True)
@@ -544,7 +672,6 @@ class LanDocumentClient(QObject):
             except (OSError, TimeoutError):
                 reader = writer = None
         if reader is None or writer is None:
-            self.host_closed.emit()
             return
 
         self._writer = writer
@@ -553,24 +680,28 @@ class LanDocumentClient(QObject):
             "machine": socket.gethostname(),
             "user": os.environ.get("USERNAME", "Guest"),
             "reconnect_token": self.reconnect_token,
+            "protocol": LAN_PROTOCOL,
         }
-        writer.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
-        await writer.drain()
-
+        _write_msg(writer, req)
+        messages = _MessageReader(reader)
         while not self._stop_event.is_set():
-            line = await reader.readline()
-            if not line:
+            msg = await messages.read(MAX_MESSAGE_BYTES)
+            if msg is None:
                 break
-            msg = json.loads(line.decode("utf-8"))
             mtype = str(msg.get("type", ""))
-            if mtype == "snapshot":
+            if mtype == "ping":
+                _write_msg(writer, {"type": "pong"})
+            elif mtype == "snapshot":
                 self.snapshot_received.emit(msg.get("payload") or {})
             elif mtype == "access_decision":
                 dec = str(msg.get("decision", "deny"))
                 tok = str(msg.get("reconnect_token", ""))
                 if tok:
                     self.reconnect_token = tok
+                self.greeting = msg
                 self.decision_received.emit(dec, tok)
+                if dec != "approve":  # the host does not talk to this PC any more, which is no lost connection
+                    self._stop_event.set()
             elif mtype == "doc_update":
                 self.doc_update_received.emit(msg.get("payload") or {})
             elif mtype == "save_committed":
@@ -578,20 +709,14 @@ class LanDocumentClient(QObject):
             elif mtype == "save_failed":
                 self.save_status_received.emit(False, str(msg.get("message", "")))
             elif mtype == "host_closing":
-                self.host_closed.emit()
                 break
 
     def _send(self, msg: dict[str, Any]) -> None:
-        if self._loop is None or self._writer is None:
+        loop, writer = self._loop, self._writer
+        if loop is None or writer is None:
             return
-
-        async def _w() -> None:
-            assert self._writer is not None
-            self._writer.write((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
-            await self._writer.drain()
-
-        with suppress(Exception):
-            asyncio.run_coroutine_threadsafe(_w(), self._loop)
+        with suppress(RuntimeError):  # the loop has ended; host_closed tells the window
+            loop.call_soon_threadsafe(_write_msg, writer, msg)
 
     def send_doc_update(self, payload: dict[str, Any]) -> None:
         self._send({"type": "doc_update", "payload": payload})
@@ -601,9 +726,10 @@ class LanDocumentClient(QObject):
 
     def close(self) -> None:
         self._stop_event.set()
-        if self._loop and self._writer:
-            with suppress(Exception):
-                self._loop.call_soon_threadsafe(self._writer.close)
+        loop, writer = self._loop, self._writer
+        if loop and writer:
+            with suppress(RuntimeError):
+                loop.call_soon_threadsafe(writer.close)
         if self._thread is not None:
             self._thread.join(timeout=2.0)
 
@@ -618,7 +744,7 @@ class SharedLanOpenDialog(QDialog):
         self.resize(460, 210)
         vl = QVBoxLayout(self)
         vl.setSpacing(12)
-        lbl = QLabel(t("lan.open_body", doc=doc_name, host=lock.host_machine, user=lock.host_user))
+        lbl = QLabel(t("lan.open_body", doc=html.escape(doc_name), host=_shown_name(lock.host_machine), user=_shown_name(lock.host_user)))
         lbl.setWordWrap(True)
         lbl.setFont(ui_font(10))
         vl.addWidget(lbl)
@@ -631,6 +757,7 @@ class SharedLanOpenDialog(QDialog):
         ro_btn.clicked.connect(lambda: self._pick("readonly"))
         cancel_btn = QPushButton(t("lan.cancel"))
         cancel_btn.clicked.connect(lambda: self._pick("cancel"))
+        co_btn.setVisible(lock.protocol == LAN_PROTOCOL)  # an older version there would overwrite what is typed here
         btns.addWidget(co_btn)
         btns.addWidget(ro_btn)
         btns.addWidget(cancel_btn)
@@ -653,10 +780,10 @@ class HostApprovalDialog(QDialog):
         lbl = QLabel(
             t(
                 "lan.host_req_body",
-                machine=req.get("machine", ""),
-                user=req.get("user", ""),
-                ip=req.get("peer_ip", ""),
-                doc=doc_name,
+                machine=_shown_name(req.get("machine")),
+                user=_shown_name(req.get("user")),
+                ip=_shown_name(req.get("peer_ip")),
+                doc=html.escape(doc_name),
             )
         )
         lbl.setWordWrap(True)
@@ -673,6 +800,20 @@ class HostApprovalDialog(QDialog):
         row.addWidget(ro)
         row.addWidget(no)
         vl.addLayout(row)
+        # The question appears while the user is typing: no key may answer it by accident, and no click meant for
+        # what was there before. Tab still reaches the buttons.
+        self._buttons = (yes, ro, no)
+        for btn in self._buttons:
+            btn.setAutoDefault(False)
+            btn.setEnabled(False)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFocus()
+        QTimer.singleShot(800, self, self._accept_answers)
+
+    def _accept_answers(self) -> None:
+        for btn in self._buttons:
+            btn.setEnabled(True)
+        self.setFocus()
 
     def _pick(self, d: str) -> None:
         self.decision = d

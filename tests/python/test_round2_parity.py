@@ -94,11 +94,11 @@ def test_edoc_eprint_email_enote_round2_parity() -> None:
 
     # HMS-EDOC: zoom updates rulers & cursor page tracker works
     w = WerdMainWindow()
-    w.editor.setPlainText("\n".join(f"Line {i}" for i in range(40)))
+    w.editor.setPlainText("\n".join(f"Line {i}" for i in range(80)))
     cur = w.editor.textCursor()
     cur.movePosition(cur.MoveOperation.End)
     w.editor.setTextCursor(cur)
-    w._refresh_stats()
+    assert w.count_pages() == 2
     assert "2/2" in w.status_metrics.text()
     w.on_zoom_changed(125)
     assert w.paper_frame.width() > 900

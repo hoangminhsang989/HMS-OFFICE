@@ -4,16 +4,22 @@ use std::path::Path;
 
 pub mod mail_msg;
 pub mod note_pack;
+mod ppt_frame;
 mod ppt_inherit;
 mod ppt_keep;
+mod ppt_legacy;
 mod ppt_look;
 mod ppt_object;
 pub mod ppt_ooxml;
 mod ppt_outline;
 mod ppt_rich;
 pub mod pub_pack;
+mod safe_write;
+mod word_doc;
+mod word_keep;
 pub mod word_ooxml;
 pub mod word_page_layout;
+mod word_rtf;
 mod word_styles;
 mod xml_util;
 
@@ -48,6 +54,39 @@ fn word_write_docx_json(doc_json: &str, path: &str, is_template: bool) -> PyResu
     word_ooxml::write_docx_file(&doc, Path::new(path), is_template).map_err(PyValueError::new_err)
 }
 
+/// Write the document into the file it was read from, `original`; what did not change stays as it was.
+/// `base_json` is the model as it was after reading. A file that cannot be kept like that is an error that
+/// starts with "cannot keep", or with `anew` it is written new, without what the model does not know.
+#[pyfunction]
+#[pyo3(signature = (doc_json, base_json, original, path, is_template, anew = false))]
+fn word_write_docx_keeping(
+    doc_json: &str,
+    base_json: &str,
+    original: &[u8],
+    path: &str,
+    is_template: bool,
+    anew: bool,
+) -> PyResult<()> {
+    let parse = |json: &str| {
+        serde_json::from_str::<word_ooxml::WordDocumentModel>(json)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
+    };
+    let doc = parse(doc_json)?;
+    let macros = path.to_lowercase().ends_with('m');
+    let bytes = word_keep::merge(&doc, &parse(base_json)?, original, is_template)
+        .or_else(|e| {
+            if anew {
+                word_ooxml::write_docx_bytes(&doc, is_template)
+            } else {
+                Err(format!("cannot keep: {e}"))
+            }
+        })
+        .and_then(|bytes| word_keep::set_macros(&bytes, macros, is_template))
+        .map_err(PyValueError::new_err)?;
+    safe_write::write_file(Path::new(path), &bytes)
+        .map_err(|e| PyValueError::new_err(format!("Write failed: {e}")))
+}
+
 #[pyfunction]
 fn word_to_docx_bytes(doc_json: &str, is_template: bool) -> PyResult<Vec<u8>> {
     let doc: word_ooxml::WordDocumentModel =
@@ -62,12 +101,20 @@ fn word_read_rtf_json(path: &str) -> PyResult<String> {
     serde_json::to_string(&doc).map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
+/// Read an RTF file, which may contain bytes of any code page.
+#[pyfunction]
+fn word_read_rtf_bytes_json(data: &[u8]) -> PyResult<String> {
+    let doc = word_rtf::read(data).map_err(PyValueError::new_err)?;
+    serde_json::to_string(&doc).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 #[pyfunction]
 fn word_write_rtf_json(doc_json: &str, path: &str) -> PyResult<()> {
     let doc: word_ooxml::WordDocumentModel =
         serde_json::from_str(doc_json).map_err(|e| PyValueError::new_err(e.to_string()))?;
     let rtf = word_ooxml::doc_to_rtf(&doc);
-    std::fs::write(path, rtf).map_err(|e| PyValueError::new_err(e.to_string()))
+    safe_write::write_file(std::path::Path::new(path), rtf.as_bytes())
+        .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 #[pyfunction]
@@ -154,6 +201,20 @@ fn ppt_rich_text_json(element_json: &str) -> PyResult<Option<String>> {
         .transpose()
 }
 
+/// A table after rows and columns were added or deleted. `rows` and `cols` have the old place of
+/// each one, or `None` for a new one.
+#[pyfunction]
+fn ppt_edit_table_json(
+    element_json: &str,
+    rows: Vec<Option<usize>>,
+    cols: Vec<Option<usize>>,
+    text: Vec<Vec<String>>,
+) -> PyResult<String> {
+    let error = |e: serde_json::Error| PyValueError::new_err(e.to_string());
+    let el: ppt_ooxml::PptElement = serde_json::from_str(element_json).map_err(error)?;
+    serde_json::to_string(&ppt_frame::edit_table(el, &rows, &cols, text)).map_err(error)
+}
+
 #[pyfunction]
 fn ppt_read_legacy_ppt_json(path: &str) -> PyResult<String> {
     let deck = ppt_ooxml::extract_legacy_ppt(Path::new(path)).map_err(PyValueError::new_err)?;
@@ -164,6 +225,11 @@ fn ppt_read_legacy_ppt_json(path: &str) -> PyResult<String> {
 fn outlok_read_msg_json(path: &str) -> PyResult<String> {
     let msg = mail_msg::read_msg_file(Path::new(path)).map_err(PyValueError::new_err)?;
     serde_json::to_string(&msg).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+fn outlok_read_msg_attachments(path: &str) -> PyResult<Vec<(String, Vec<u8>)>> {
+    mail_msg::read_msg_attachments(Path::new(path)).map_err(PyValueError::new_err)
 }
 
 #[pyfunction]
@@ -300,7 +366,9 @@ fn hms_office_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(word_read_docx_bytes_json, m)?)?;
     m.add_function(wrap_pyfunction!(word_write_docx_json, m)?)?;
     m.add_function(wrap_pyfunction!(word_to_docx_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(word_write_docx_keeping, m)?)?;
     m.add_function(wrap_pyfunction!(word_read_rtf_json, m)?)?;
+    m.add_function(wrap_pyfunction!(word_read_rtf_bytes_json, m)?)?;
     m.add_function(wrap_pyfunction!(word_write_rtf_json, m)?)?;
     m.add_function(wrap_pyfunction!(word_read_legacy_doc_json, m)?)?;
     m.add_function(wrap_pyfunction!(word_evaluate_docx_page_layout_json, m)?)?;
@@ -314,8 +382,10 @@ fn hms_office_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ppt_write_pptx_json, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_to_pptx_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_rich_text_json, m)?)?;
+    m.add_function(wrap_pyfunction!(ppt_edit_table_json, m)?)?;
     m.add_function(wrap_pyfunction!(ppt_read_legacy_ppt_json, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_read_msg_json, m)?)?;
+    m.add_function(wrap_pyfunction!(outlok_read_msg_attachments, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_parse_ics_json, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_build_ics, m)?)?;
     m.add_function(wrap_pyfunction!(outlok_parse_vcf_json, m)?)?;

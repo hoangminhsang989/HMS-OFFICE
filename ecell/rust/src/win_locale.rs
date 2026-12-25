@@ -788,8 +788,41 @@ fn is_office16_emoji_presentation(cp: u32) -> bool {
 #[cfg(windows)]
 static GDI_MEASURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(windows)]
+/// Runs `measure` once per `key`: making a DC and fonts for every cell on every repaint is slow.
+fn measure_cached<K, Q>(
+    cache: &'static std::thread::LocalKey<std::cell::RefCell<std::collections::HashMap<K, u32>>>,
+    key: &Q,
+    measure: impl FnOnce() -> Option<u32>,
+) -> Option<u32>
+where
+    K: std::borrow::Borrow<Q> + std::hash::Hash + Eq,
+    Q: std::hash::Hash + Eq + ToOwned<Owned = K> + ?Sized,
+{
+    if let Some(px) = cache.with(|c| c.borrow().get(key).copied()) {
+        return Some(px);
+    }
+    let px = measure()?;
+    cache.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= 20_000 {
+            map.clear();
+        }
+        map.insert(key.to_owned(), px);
+    });
+    Some(px)
+}
+
+thread_local! {
+    static TEXT_PX: std::cell::RefCell<std::collections::HashMap<String, u32>> = Default::default();
+    static UNIT_PX: std::cell::RefCell<std::collections::HashMap<u16, u32>> = Default::default();
+}
+
 pub(crate) fn measure_calibri_bmp_px(unit: u16) -> Option<u32> {
+    measure_cached(&UNIT_PX, &unit, || measure_calibri_bmp_px_uncached(unit))
+}
+
+#[cfg(windows)]
+fn measure_calibri_bmp_px_uncached(unit: u16) -> Option<u32> {
     let _guard = GDI_MEASURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: Serialized by `GDI_MEASURE_LOCK`; uses a private memory DC (`CreateCompatibleDC(0)`)
     // deleted before return, paired with `CreateFontW`/`DeleteObject` and a 1-unit stack slice.
@@ -819,11 +852,15 @@ pub(crate) fn measure_calibri_bmp_px(unit: u16) -> Option<u32> {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn measure_calibri_bmp_px(_unit: u16) -> Option<u32> {
+fn measure_calibri_bmp_px_uncached(_unit: u16) -> Option<u32> {
     None
 }
 
 pub(crate) fn measure_calibri11_text_px(text: &str) -> Option<u32> {
+    measure_cached(&TEXT_PX, text, || measure_calibri11_text_px_uncached(text))
+}
+
+fn measure_calibri11_text_px_uncached(text: &str) -> Option<u32> {
     if text.is_empty() {
         return Some(0);
     }

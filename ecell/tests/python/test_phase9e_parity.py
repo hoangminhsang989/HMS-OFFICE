@@ -239,7 +239,7 @@ def test_rich_clipboard_deferred_cut_marquee_and_paste_special(qapp, qt_warnings
     assert b.get_cell_style(0, 3)["fill"]["pattern"] == "none"
     assert b.get_cell_display(1, 3) == "10"
     assert b.get_cell_comment(1, 3) == "NoteA1"
-    assert b.get_cell_raw(2, 4) == "=SUM(D1:D2)"  # Cut preserves formula literally when moved
+    assert b.get_cell_raw(2, 4) == "=SUM(D2:D3)"  # The cells it adds moved with it, as in Excel
     assert b.get_cell_style(1, 4)["font"]["bold"] is True
 
     # Single Undo reverts destination AND restores D1:E1 cleanly

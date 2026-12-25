@@ -282,6 +282,164 @@ fn guard_rect_on_axis(
     Ok(())
 }
 
+/// Moves, stretches or shrinks `rect` as Excel does for rows/columns inserted or deleted inside it.
+/// Returns `None` when all of it is deleted.
+fn stretch_rect(
+    rect: (CellCoord, CellCoord),
+    axis: ShiftAxis,
+    start: u32,
+    delta: i32,
+    del_start: Option<u32>,
+) -> Result<Option<(CellCoord, CellCoord)>, GridError> {
+    let (ta, ba) = (axis.coord_idx(rect.0), axis.coord_idx(rect.1));
+    let ds = del_start.unwrap_or(start);
+    if ta >= ds && ba < start {
+        return Ok(None);
+    }
+    let ntl = if ta >= start {
+        axis.shift_val(ta, delta)?
+    } else {
+        ta.min(ds)
+    };
+    let nbr = if ba >= start {
+        if delta > 0 && ba == axis.max_extent() - 1 {
+            ba
+        } else {
+            axis.shift_val(ba, delta)?
+        }
+    } else if ba >= ds {
+        ds - 1
+    } else {
+        ba
+    };
+    Ok(Some((
+        axis.with_coord_idx(rect.0, ntl),
+        axis.with_coord_idx(rect.1, nbr),
+    )))
+}
+
+/// New offset of a filter/sort column of a range that starts at `first`; `None` if it is deleted.
+fn stretch_col_offset(
+    off: u16,
+    first: u16,
+    axis: ShiftAxis,
+    start: u32,
+    delta: i32,
+    del_start: Option<u32>,
+) -> Result<Option<u16>, GridError> {
+    if axis == ShiftAxis::Row {
+        return Ok(Some(off));
+    }
+    let move_col = |c: u16| -> Result<Option<u32>, GridError> {
+        let c = c as u32;
+        if c >= start {
+            axis.shift_val(c, delta).map(Some)
+        } else if del_start.is_some_and(|ds| c >= ds) {
+            Ok(None)
+        } else {
+            Ok(Some(c))
+        }
+    };
+    let new_first = move_col(first)?.or(del_start).unwrap_or(first as u32);
+    Ok(move_col(first + off)?.map(|c| (c - new_first) as u16))
+}
+
+fn stretch_sort(
+    spec: &SortSpec,
+    axis: ShiftAxis,
+    start: u32,
+    delta: i32,
+    del_start: Option<u32>,
+) -> Result<Option<SortSpec>, GridError> {
+    let Some(range) = stretch_rect(spec.range, axis, start, delta, del_start)? else {
+        return Ok(None);
+    };
+    let mut next = spec.clone();
+    next.range = range;
+    next.keys.clear();
+    for key in &spec.keys {
+        let first = spec.range.0.col;
+        if let Some(off) = stretch_col_offset(key.col_offset, first, axis, start, delta, del_start)?
+        {
+            let mut key = key.clone();
+            key.col_offset = off;
+            next.keys.push(key);
+        }
+    }
+    Ok((!next.keys.is_empty()).then_some(next))
+}
+
+/// Filter after the shift; `None` when its header row (or all of it) is deleted, as in Excel.
+fn stretch_filter(
+    af: &AutoFilterState,
+    axis: ShiftAxis,
+    start: u32,
+    delta: i32,
+    del_start: Option<u32>,
+) -> Result<Option<AutoFilterState>, GridError> {
+    let head = af.range.0.row;
+    if axis == ShiftAxis::Row && del_start.is_some_and(|ds| head >= ds && head < start) {
+        return Ok(None);
+    }
+    let Some(range) = stretch_rect(af.range, axis, start, delta, del_start)? else {
+        return Ok(None);
+    };
+    let mut next = af.clone();
+    next.range = range;
+    next.columns.clear();
+    for (&off, rule) in &af.columns {
+        let first = af.range.0.col;
+        if let Some(noff) = stretch_col_offset(off, first, axis, start, delta, del_start)? {
+            next.columns.insert(noff, rule.clone());
+        }
+    }
+    next.sort_state = match &af.sort_state {
+        Some(ss) => stretch_sort(ss, axis, start, delta, del_start)?,
+        None => None,
+    };
+    Ok(Some(next))
+}
+
+/// Table after the shift. Rows can be added or removed among its data rows; its header, its last
+/// data row and its columns cannot. `None` when all of it is deleted.
+fn stretch_table(
+    tbl: &ExcelTable,
+    axis: ShiftAxis,
+    start: u32,
+    delta: i32,
+    del_start: Option<u32>,
+) -> Result<Option<ExcelTable>, GridError> {
+    let (ta, ba) = (axis.coord_idx(tbl.range.0), axis.coord_idx(tbl.range.1));
+    let ds = del_start.unwrap_or(start);
+    let Some(range) = stretch_rect(tbl.range, axis, start, delta, del_start)? else {
+        return Ok(None);
+    };
+    let inside = if delta > 0 {
+        ta < start && ba >= start
+    } else {
+        ba >= ds && ta < start
+    };
+    if inside {
+        let head = tbl.header_row_count as u32;
+        let foot = tbl.totals_row_count as u32;
+        let refused = axis == ShiftAxis::Col
+            || (delta < 0 && (ds < ta + head || start > ba + 1 - foot))
+            || range.1.row + 1 - range.0.row <= head + foot;
+        if refused {
+            return Err(GridError::InvalidDataTool(format!(
+                "cannot shift {} across an Excel Table",
+                axis.noun()
+            )));
+        }
+    }
+    let mut next = tbl.clone();
+    next.range = range;
+    if let Some(af) = &tbl.auto_filter {
+        next.auto_filter = stretch_filter(af, axis, start, delta, del_start)?;
+    }
+    Ok(Some(next))
+}
+
 fn shift_rect_if_ge(
     rect: &mut (CellCoord, CellCoord),
     axis: ShiftAxis,
@@ -576,9 +734,11 @@ impl ShiftAxisState {
         {
             let ws = wb.sheet_mut(canonical)?;
             if forward {
-                for &(coord, _, ref next_rec) in &self.record_changes {
-                    ws.set_record(coord, next_rec.clone());
-                }
+                ws.set_records(
+                    self.record_changes
+                        .iter()
+                        .map(|(coord, _, next_rec)| (*coord, next_rec.clone())),
+                );
                 for &(coord, _, next_ovr) in &self.override_changes {
                     ws.set_default_style_override(coord, next_ovr);
                 }
@@ -682,9 +842,11 @@ impl ShiftAxisState {
                     ws.set_split_panes(sr, sc)?;
                 }
             } else {
-                for &(coord, ref old_rec, _) in &self.record_changes {
-                    ws.set_record(coord, old_rec.clone());
-                }
+                ws.set_records(
+                    self.record_changes
+                        .iter()
+                        .map(|(coord, old_rec, _)| (*coord, old_rec.clone())),
+                );
                 for &(coord, old_ovr, _) in &self.override_changes {
                     ws.set_default_style_override(coord, old_ovr);
                 }
@@ -885,6 +1047,24 @@ impl ShiftAxisState {
         // Recompute dirty formula cells BEFORE re-evaluating AutoFilter predicates!
         wb.eval_if_auto();
         let changed_filter = wb.recompute_sheet_filter_hidden_rows(canonical)?;
+        // Excel does not filter again here: new blank rows stay visible and undo gives back exactly
+        // the rows that were visible before.
+        let now = wb.sheet(canonical)?.filter_hidden_rows().clone();
+        let mut hidden = now.clone();
+        if !forward {
+            if let Some(prev) = &self.prev_filter_hidden {
+                hidden = prev.clone();
+            }
+        } else if self.axis == ShiftAxis::Row && self.delta > 0 {
+            let new_rows = self.start..self.start.saturating_add(self.delta as u32);
+            hidden.retain(|r| !new_rows.contains(r));
+        }
+        if hidden != now {
+            let changed: Vec<u32> = now.symmetric_difference(&hidden).copied().collect();
+            wb.sheet_mut(canonical)?.set_filter_hidden_rows(hidden);
+            wb.mark_row_visibility_dirty(canonical, &changed);
+            wb.eval_if_auto();
+        }
         if forward {
             self.next_filter_hidden = Some(wb.sheet(canonical)?.filter_hidden_rows().clone());
         }
@@ -947,6 +1127,11 @@ impl ShiftAxisState {
         let mut next_freeze_opt: Option<(u32, u16)> = None;
         let mut next_split_opt: Option<(u32, u16)> = None;
 
+        let mut next_merges: Vec<(CellCoord, CellCoord)> = Vec::new();
+        let mut next_tables: Vec<Option<ExcelTable>> = Vec::new();
+        let mut next_af: Option<AutoFilterState> = None;
+        let mut next_sort: Option<SortSpec> = None;
+
         // 1. Validate everything read-only BEFORE mutating ANY state.
         {
             let ws = wb.sheet(&canonical)?;
@@ -955,74 +1140,21 @@ impl ShiftAxisState {
             prev_spill_origins = ws.spill_origins().clone();
             prev_spill_targets = ws.spill_targets().clone();
 
-            for &(m_tl, m_br) in ws.merged_ranges() {
-                guard_rect_on_axis(
-                    (m_tl, m_br),
-                    axis,
-                    start,
-                    delta,
-                    del_start,
-                    "merged cells",
-                    false,
-                )?;
-            }
-            for tbl in ws.tables() {
-                guard_rect_on_axis(
-                    tbl.range,
-                    axis,
-                    start,
-                    delta,
-                    del_start,
-                    "an Excel Table",
-                    false,
-                )?;
-                if let Some(af) = &tbl.auto_filter {
-                    guard_rect_on_axis(
-                        af.range,
-                        axis,
-                        start,
-                        delta,
-                        del_start,
-                        "a Table AutoFilter",
-                        false,
-                    )?;
-                    if let Some(ss) = &af.sort_state {
-                        guard_rect_on_axis(
-                            ss.range,
-                            axis,
-                            start,
-                            delta,
-                            del_start,
-                            "a Table SortState",
-                            false,
-                        )?;
+            for &m in ws.merged_ranges() {
+                if let Some(m) = stretch_rect(m, axis, start, delta, del_start)? {
+                    if m.0 != m.1 {
+                        next_merges.push(m);
                     }
                 }
             }
+            for tbl in ws.tables() {
+                next_tables.push(stretch_table(tbl, axis, start, delta, del_start)?);
+            }
             if let Some(af) = ws.auto_filter() {
-                guard_rect_on_axis(
-                    af.range,
-                    axis,
-                    start,
-                    delta,
-                    del_start,
-                    "an AutoFilter range",
-                    true,
-                )?;
-                if let Some(ss) = &af.sort_state {
-                    guard_rect_on_axis(
-                        ss.range,
-                        axis,
-                        start,
-                        delta,
-                        del_start,
-                        "an AutoFilter SortState",
-                        true,
-                    )?;
-                }
+                next_af = stretch_filter(af, axis, start, delta, del_start)?;
             }
             if let Some(ss) = ws.sort_state() {
-                guard_rect_on_axis(ss.range, axis, start, delta, del_start, "a SortState", true)?;
+                next_sort = stretch_sort(ss, axis, start, delta, del_start)?;
             }
             for pt in wb.pivot_tables() {
                 if pt.sheet.eq_ignore_ascii_case(&canonical) {
@@ -1411,14 +1543,17 @@ impl ShiftAxisState {
             self.next_spill_targets = Some(next_spill_targets);
 
             // Clear deleted zone & moving source positions
+            ws.set_records(
+                del_zone_coords
+                    .iter()
+                    .copied()
+                    .chain(src_records.iter().map(|&(c, _)| c))
+                    .map(|c| (c, None)),
+            );
             for &c in &del_zone_coords {
-                ws.set_record(c, None);
                 ws.set_default_style_override(c, false);
                 ws.set_comment(c, None);
                 ws.set_hyperlink(c, None);
-            }
-            for &(c, _) in &src_records {
-                ws.set_record(c, None);
             }
             for &c in &src_overrides {
                 ws.set_default_style_override(c, false);
@@ -1717,12 +1852,6 @@ impl ShiftAxisState {
 
             // Merges
             let prev_merges = ws.merged_ranges().to_vec();
-            let mut next_merges = Vec::with_capacity(prev_merges.len());
-            for &(m_tl, m_br) in &prev_merges {
-                let mut pair = (m_tl, m_br);
-                let _ = shift_rect_if_ge(&mut pair, axis, start, delta, false)?;
-                next_merges.push(pair);
-            }
             if next_merges != prev_merges {
                 ws.set_merged_ranges(next_merges.clone());
                 self.prev_merges = Some(prev_merges);
@@ -1731,25 +1860,18 @@ impl ShiftAxisState {
 
             // AutoFilter
             let prev_af = ws.auto_filter().cloned();
-            if let Some(mut next_af) = prev_af.clone() {
-                if shift_rect_if_ge(&mut next_af.range, axis, start, delta, true)? {
-                    if let Some(ref mut ss) = next_af.sort_state {
-                        let _ = shift_rect_if_ge(&mut ss.range, axis, start, delta, true)?;
-                    }
-                    ws.set_auto_filter(Some(next_af.clone()));
-                    self.prev_sheet_af = Some(prev_af);
-                    self.next_sheet_af = Some(Some(next_af));
-                }
+            if next_af != prev_af {
+                ws.set_auto_filter(next_af.clone());
+                self.prev_sheet_af = Some(prev_af);
+                self.next_sheet_af = Some(next_af);
             }
 
             // Sheet SortState
             let prev_ss = ws.sort_state().cloned();
-            if let Some(mut next_ss) = prev_ss.clone() {
-                if shift_rect_if_ge(&mut next_ss.range, axis, start, delta, true)? {
-                    ws.set_sort_state(Some(next_ss.clone()));
-                    self.prev_sheet_sort = Some(prev_ss);
-                    self.next_sheet_sort = Some(Some(next_ss));
-                }
+            if next_sort != prev_ss {
+                ws.set_sort_state(next_sort.clone());
+                self.prev_sheet_sort = Some(prev_ss);
+                self.next_sheet_sort = Some(next_sort);
             }
 
             if let Some(next_dr) = next_drawings_opt {
@@ -1837,17 +1959,18 @@ impl ShiftAxisState {
             // Excel Tables
             let prev_tbls = ws.tables().to_vec();
             let mut next_tbls = prev_tbls.clone();
-            let mut tbl_changed = false;
-            for (ti, tbl) in next_tbls.iter_mut().enumerate() {
-                if is_target_sheet && shift_rect_if_ge(&mut tbl.range, axis, start, delta, false)? {
-                    tbl_changed = true;
-                    if let Some(ref mut af) = tbl.auto_filter {
-                        let _ = shift_rect_if_ge(&mut af.range, axis, start, delta, false)?;
-                        if let Some(ref mut ss) = af.sort_state {
-                            let _ = shift_rect_if_ge(&mut ss.range, axis, start, delta, false)?;
-                        }
+            if is_target_sheet {
+                for (tbl, next) in prev_tbls.iter().zip(&next_tables) {
+                    if next.is_none() {
+                        tbl_dirty_names.push(tbl.name.clone());
                     }
                 }
+                next_tbls = std::mem::take(&mut next_tables)
+                    .into_iter()
+                    .flatten()
+                    .collect();
+            }
+            for tbl in next_tbls.iter_mut() {
                 let mut col_changed = false;
                 for col in &mut tbl.columns {
                     if let Some(ref cf) = col.calculated_column_formula {
@@ -1869,14 +1992,13 @@ impl ShiftAxisState {
                         }
                     }
                 }
-                if col_changed || (is_target_sheet && *tbl != prev_tbls[ti]) {
-                    tbl_changed = true;
-                    if !tbl_dirty_names.contains(&tbl.name) {
-                        tbl_dirty_names.push(tbl.name.clone());
-                    }
+                if (col_changed || (is_target_sheet && !prev_tbls.contains(tbl)))
+                    && !tbl_dirty_names.contains(&tbl.name)
+                {
+                    tbl_dirty_names.push(tbl.name.clone());
                 }
             }
-            if tbl_changed && next_tbls != prev_tbls {
+            if next_tbls != prev_tbls {
                 ws.set_tables(next_tbls.clone());
                 table_changes.push((sname.clone(), prev_tbls, next_tbls));
             }
@@ -2609,20 +2731,27 @@ mod structural_shift_tests {
                 has_header: false,
                 case_sensitive: false,
             }));
-        assert!(matches!(
-            hist.execute(
-                Box::new(ShiftRowsBelowCommand::new("Sheet1", 3, 1)),
-                &mut wb
-            ),
-            Err(GridError::InvalidDataTool(_))
-        ));
-        assert!(matches!(
-            hist.execute(
-                Box::new(ShiftColsRightCommand::new("Sheet1", 1, 1)),
-                &mut wb
-            ),
-            Err(GridError::InvalidDataTool(_))
-        ));
+        // Excel lets rows and columns in: the sorted range and its key follow.
+        let sorted = |wb: &Workbook| {
+            let ss = wb.sheet("Sheet1").unwrap().sort_state().unwrap().clone();
+            (ss.range.0, ss.range.1, ss.keys[0].col_offset)
+        };
+        let at = |r, c| CellCoord::new(r, c).unwrap();
+        hist.execute(
+            Box::new(ShiftRowsBelowCommand::new("Sheet1", 3, 1)),
+            &mut wb,
+        )
+        .unwrap();
+        assert_eq!(sorted(&wb), (at(2, 0), at(6, 1), 0));
+        hist.execute(
+            Box::new(ShiftColsRightCommand::new("Sheet1", 1, 1)),
+            &mut wb,
+        )
+        .unwrap();
+        assert_eq!(sorted(&wb), (at(2, 0), at(6, 2), 0));
+        hist.undo(&mut wb).unwrap();
+        hist.undo(&mut wb).unwrap();
+        assert_eq!(sorted(&wb), (at(2, 0), at(5, 1), 0));
         wb.sheet_mut("Sheet1").unwrap().set_sort_state(None);
 
         // CF & DV whose sqref stays above start_row STILL shift formulas referencing rows >= start_row!

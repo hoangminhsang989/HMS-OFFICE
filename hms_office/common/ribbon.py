@@ -83,6 +83,7 @@ class OfficeRibbon(QWidget):
         self._tab_buttons: list[QToolButton] = []
         self._tab_panels: list[QWidget] = []
         self._qat_buttons: list[tuple[QToolButton, RibbonCommandDef]] = []
+        self.command_gate: Callable[[str], bool] = lambda _cmd_id: True  # says no while the document is read-only
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -201,6 +202,7 @@ class OfficeRibbon(QWidget):
         qb.setFixedSize(26, 26)
         qb.setIconSize(QSize(15, 15))
         qb.setToolTip(qcmd.tooltip or qcmd.label)
+        qb.setProperty("cmd_id", qcmd.cmd_id)
         qb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         qb.clicked.connect(lambda _c=False, cid=qcmd.cmd_id: self.command_triggered.emit(cid))
         return qb
@@ -295,6 +297,8 @@ class OfficeRibbon(QWidget):
         if info is None:
             return None
         cmd_id, tab_idx, checkable = info
+        if not self.command_gate(cmd_id):
+            return None
         if 0 <= tab_idx < len(self._tab_buttons):
             self.select_tab(tab_idx)
         btn = self._buttons.get(cmd_id)
@@ -443,6 +447,7 @@ class OfficeRibbon(QWidget):
         btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn.setToolTip(cmd.tooltip or cmd.label.replace("\n", " "))
         btn.setProperty("icon_key", cmd.icon_key)
+        btn.setProperty("cmd_id", cmd.cmd_id)
         btn.setProperty("is_large", cmd.large)
         if cmd.large:
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
@@ -493,6 +498,9 @@ class OfficeRibbon(QWidget):
         self._collapsed = bool(collapsed)
         self.body_stack.setVisible(not self._collapsed)
         self.collapse_btn.setText("⌄" if self._collapsed else "⌃")
+
+    def qat_buttons(self) -> list[tuple[QToolButton, RibbonCommandDef]]:
+        return self._qat_buttons
 
     def button(self, cmd_id: str) -> QToolButton | None:
         return self._buttons.get(cmd_id)

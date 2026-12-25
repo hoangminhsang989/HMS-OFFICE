@@ -2,36 +2,193 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 import csv
 import json
 from pathlib import Path
 import re
+import shutil
 import sqlite3
+import tempfile
 from typing import Any
+from urllib.parse import quote
 
-_SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+from hms_office.axess.ddl import with_foreign_key, without_foreign_key
+from hms_office.axess.values import (
+    common_decimal_mark,
+    decimal_mark,
+    number_kind,
+    parse_number,
+    read_csv_rows,
+    typed_value,
+)
+from hms_office.common.i18n import tr
+from hms_office.common.safe_files import UserFileError, atomic_path, write_text_file
+
+_META_TABLES = ("_hms_queries", "_hms_forms", "_hms_reports")
 
 
 def safe_ident(name: str) -> str:
-    clean = name.strip()
-    if not _SAFE_IDENT.fullmatch(clean):
-        raise ValueError(f"Tên định danh không hợp lệ: {name!r}")
-    return f'"{clean}"'
+    """Quote a table or column name for SQL. Accents, spaces and dashes are fine."""
+    if not name.strip() or "\0" in name:
+        raise UserFileError(tr(f"Tên không hợp lệ: {name!r}", f"Not a valid name: {name!r}", f"올바른 이름이 아닙니다: {name!r}"))
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _beside(path: Path, suffix: str) -> Path:
+    return path.with_name(path.name + suffix)
+
+
+def _open_elsewhere(path: Path) -> PermissionError:
+    return PermissionError(13, "the database is in use by another program", str(path))
+
+
+def file_stamp(path: Path) -> tuple[tuple[int, int] | None, ...]:
+    """Changes when another program writes to the database, also when it only wrote to the log next to it."""
+    marks = []
+    for p in (path, _beside(path, "-wal")):
+        try:
+            st = p.stat()
+            marks.append((st.st_mtime_ns, st.st_size) if st.st_size else None)
+        except OSError:
+            marks.append(None)
+    return tuple(marks)
+
+
+def _read_file(path: Path, into: sqlite3.Connection) -> None:
+    """Copy a database file into ``into`` without changing it or leaving anything next to it."""
+    with path.open("rb") as fh:
+        head = fh.read(20)
+    if head[4:19] in (b"Standard ACE DB", b"Standard Jet DB"):
+        raise UserFileError(
+            tr(
+                "Đây là tệp Microsoft Access. HMS-EDATA không đọc được loại này: hãy mở bằng Access, xuất từng bảng ra Excel rồi dùng 'Nhập Excel/CSV'.",
+                "This is a Microsoft Access file, which HMS-EDATA cannot read. Open it in Access, export the tables to Excel and use 'Import Excel/CSV'.",
+                "Microsoft Access 파일은 읽을 수 없습니다. Access에서 테이블을 Excel로 내보낸 뒤 'Excel/CSV 가져오기'를 사용하세요.",
+            )
+        )
+
+    def copy(name: str, uri: bool) -> None:
+        with closing(sqlite3.connect(name, uri=uri, timeout=5)) as src:
+            # Reading first gives a clear "locked" error; backup() alone would wait for ever
+            src.execute("BEGIN")
+            src.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            src.backup(into)
+
+    logged = _beside(path, "-wal").exists()
+    posix = quote(path.absolute().as_posix(), safe="/:")
+    uri = f"file://{'' if posix.startswith('/') else '/'}{posix}?mode=ro"
+    if head[18:19] == b"\x02" and not logged:
+        uri += "&immutable=1"  # a log mode file: otherwise SQLite creates two files next to it
+    try:
+        if not logged or _beside(path, "-shm").exists():
+            try:
+                return copy(uri, True)
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_READONLY:
+                    raise
+        # Its last program did not end properly. Reading repairs the file, so that is done to a copy
+        with tempfile.TemporaryDirectory(prefix="hms-edata-", ignore_cleanup_errors=True) as tmp:
+            for suffix in ("", "-wal", "-journal"):
+                if _beside(path, suffix).exists():
+                    shutil.copyfile(_beside(path, suffix), Path(tmp) / f"db{suffix}")
+            copy(str(Path(tmp) / "db"), False)
+    except sqlite3.OperationalError as exc:
+        if exc.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise _open_elsewhere(path) from exc
+        raise
+
+
+def _finish_log(path: Path) -> None:
+    """Bring a log left next to ``path`` into it: SQLite would apply it to the new file otherwise."""
+    logs = [p for p in (_beside(path, "-wal"), _beside(path, "-journal")) if p.exists()]
+    if not logs:
+        return
+    if path.exists():
+        try:
+            with closing(sqlite3.connect(str(path), timeout=5)) as con:
+                con.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except sqlite3.OperationalError as exc:
+            raise _open_elsewhere(path) from exc
+        if any(p.exists() and p.stat().st_size for p in logs):
+            raise _open_elsewhere(path)
+    for p in logs:
+        p.unlink(missing_ok=True)
+
+
+def _cell(value: Any) -> Any:
+    """A value as Excel and CSV can hold it."""
+    if isinstance(value, bytes):
+        return f"[{len(value)} byte]"
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", value) if isinstance(value, str) else value
+
+
+def _sheet_name(name: str) -> str:
+    return re.sub(r"[\\/*?:\[\]]", "_", name)[:31] or "Sheet1"
 
 
 class AxessDatabase:
-    """Relational database engine backing HMS-AXESS (.hdb / .sqlite)."""
+    """Relational database engine backing HMS-AXESS (.hdb / .sqlite).
 
-    def __init__(self, db_path: Path | str = ":memory:") -> None:
-        self.db_path = Path(db_path) if str(db_path) != ":memory:" else None
+    ``load_from`` gives a private working copy (kept by SQLite in memory, or in a temporary file when it is large).
+    The user's file is only written by ``save_to_path``. Every method here commits, but only to that copy.
+    """
+
+    def __init__(self, db_path: Path | str = ":memory:", *, load_from: Path | None = None, seed: bool = True) -> None:
+        self.db_path = Path(db_path) if load_from is None and str(db_path) != ":memory:" else None
         if self.db_path is not None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(db_path))
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self._ensure_meta()
+        self._may_attach = False
+        self.conn = sqlite3.connect("" if load_from is not None else str(db_path))
+        try:
+            if load_from is not None:
+                _read_file(load_from, self.conn)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+            self.conn.set_authorizer(self._authorize)
+            self._ensure_meta(seed=seed and load_from is None)
+        except BaseException:
+            self.conn.close()
+            raise
 
-    def _ensure_meta(self) -> None:
+    def _authorize(self, action: int, arg1: str | None, *_: Any) -> int:
+        """SQL inside a database or a script must not write other files (ATTACH, VACUUM INTO)."""
+        if action == sqlite3.SQLITE_ATTACH and arg1 != "" and not self._may_attach:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def change_mark(self) -> tuple[int, int]:
+        """Different after anything was changed, whichever way."""
+        return self.conn.total_changes, int(self.conn.execute("PRAGMA schema_version").fetchone()[0])
+
+    @contextmanager
+    def _all_or_nothing(self) -> Iterator[None]:
+        """Undo everything on an error, also what a script committed itself."""
+        self.conn.commit()
+        with closing(sqlite3.connect("")) as before:
+            self.conn.backup(before)
+            try:
+                yield
+            except BaseException:
+                self.conn.rollback()
+                before.backup(self.conn)
+                raise
+            finally:
+                self.conn.execute("PRAGMA foreign_keys = ON")
+
+    @contextmanager
+    def _transaction(self) -> Iterator[None]:
+        self.conn.commit()
+        self.conn.execute("BEGIN")
+        try:
+            yield
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+
+    def _ensure_meta(self, *, seed: bool) -> None:
         self.conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS _hms_queries (
@@ -51,7 +208,7 @@ class AxessDatabase:
             """
         )
         self.conn.commit()
-        if not self.list_tables():
+        if seed and not self.list_tables():
             self.seed_sample_schema()
 
     def seed_sample_schema(self) -> None:
@@ -101,8 +258,37 @@ class AxessDatabase:
             qt = safe_ident(t)
             for r in self.conn.execute(f"PRAGMA foreign_key_list({qt})").fetchall():
                 d = dict(r)
-                rels.append({"from_table": t, "from_col": d["from"], "to_table": d["table"], "to_col": d["to"]})
+                rels.append({"from_table": t, "from_col": d["from"], "to_table": d["table"], "to_col": self._parent_col(d)})
         return rels
+
+    def _parent_col(self, fk: dict[str, Any]) -> str:
+        """``REFERENCES Cha`` without a column means the primary key of Cha."""
+        if fk["to"]:
+            return str(fk["to"])
+        return next((str(c["name"]) for c in self.table_columns(str(fk["table"])) if c["pk"] == fk["seq"] + 1), "id")
+
+    def tables_referring_to(self, table: str) -> list[str]:
+        return sorted(
+            {
+                r["from_table"]
+                for r in self.list_relationships()
+                if r["to_table"].casefold() == table.casefold() and r["from_table"].casefold() != table.casefold()
+            }
+        )
+
+    def count_linked_rows(self, table: str, rowid: int) -> int:
+        """How many rows of other tables are deleted together with this row."""
+        total = 0
+        for t in self.list_tables():
+            for fk in map(dict, self.conn.execute(f"PRAGMA foreign_key_list({safe_ident(t)})").fetchall()):
+                if fk["table"].casefold() != table.casefold() or fk["on_delete"] != "CASCADE":
+                    continue
+                total += self.conn.execute(
+                    f"SELECT count(*) FROM {safe_ident(t)} WHERE {safe_ident(fk['from'])} = "
+                    f"(SELECT {safe_ident(self._parent_col(fk))} FROM {safe_ident(table)} WHERE {self._row_key(table)} = ?)",
+                    (rowid,),
+                ).fetchone()[0]
+        return total
 
     def create_table(self, table: str, columns: list[tuple[str, str]]) -> None:
         qt = safe_ident(table)
@@ -124,111 +310,72 @@ class AxessDatabase:
         if parent_col.strip() not in parent_cols:
             raise ValueError(f"Cột {parent_col!r} không tồn tại trong bảng {parent_table!r}")
 
-        # Preserve existing column definitions & existing foreign keys
-        existing_fks = [dict(r) for r in self.conn.execute(f"PRAGMA foreign_key_list({q_child})").fetchall()]
-        if any(r["from"] == child_col.strip() and r["table"] == parent_table.strip() and r["to"] == parent_col.strip() for r in existing_fks):
+        if any(
+            r["from_col"] == child_col and r["to_table"] == parent_table and r["to_col"] == parent_col
+            for r in self.list_relationships()
+            if r["from_table"] == child_table
+        ):
             return
-        col_defs: list[str] = []
-        pk_cols = [c for c in cols if c["pk"]]
-        for c in cols:
-            parts = [safe_ident(str(c["name"])), str(c["type"] or "TEXT")]
-            if c["pk"] and len(pk_cols) == 1:
-                parts.append("PRIMARY KEY")
-                if "INT" in str(c["type"] or "").upper():
-                    parts.append("AUTOINCREMENT")
-            if c["notnull"] and not c["pk"]:
-                parts.append("NOT NULL")
-            if c["dflt_value"] is not None:
-                parts.append(f"DEFAULT {c['dflt_value']}")
-            col_defs.append(" ".join(parts))
-        if len(pk_cols) > 1:
-            pk_list = ", ".join(safe_ident(str(c["name"])) for c in sorted(pk_cols, key=lambda x: x["pk"]))
-            col_defs.append(f"PRIMARY KEY ({pk_list})")
-        for fk in existing_fks:
-            col_defs.append(
-                f"FOREIGN KEY ({safe_ident(str(fk['from']))}) REFERENCES {safe_ident(str(fk['table']))}({safe_ident(str(fk['to']))}) ON DELETE CASCADE"
-            )
-        col_defs.append(f"FOREIGN KEY ({q_ccol}) REFERENCES {q_parent}({q_pcol}) ON DELETE CASCADE")
-
-        tmp_name = f"__hms_fk_rebuild_{child_table.strip()}"
-        q_tmp = safe_ident(tmp_name)
-        cols_csv = ", ".join(safe_ident(n) for n in col_names)
-        self.conn.commit()
-        self.conn.execute("PRAGMA foreign_keys = OFF")
-        try:
-            self.conn.execute("BEGIN")
-            self.conn.execute(f"DROP TABLE IF EXISTS {q_tmp}")
-            self.conn.execute(f"CREATE TABLE {q_tmp} ({', '.join(col_defs)})")
-            self.conn.execute(f"INSERT INTO {q_tmp} ({cols_csv}) SELECT {cols_csv} FROM {q_child}")
-            self.conn.execute(f"DROP TABLE {q_child}")
-            self.conn.execute(f"ALTER TABLE {q_tmp} RENAME TO {q_child}")
-            bad = self.conn.execute(f"PRAGMA foreign_key_check({q_child})").fetchall()
-            if bad:
-                raise ValueError("Dữ liệu hiện có vi phạm ràng buộc khóa ngoại (có giá trị không khớp bảng cha).")
-            self.conn.commit()
-        except Exception:
-            self.conn.rollback()
-            raise
-        finally:
-            self.conn.execute("PRAGMA foreign_keys = ON")
+        clause = f"FOREIGN KEY ({q_ccol}) REFERENCES {q_parent}({q_pcol}) ON DELETE CASCADE"
+        self._rewrite_table_sql(child_table, with_foreign_key(self._table_sql(child_table), clause))
 
     def drop_foreign_key(self, child_table: str, child_col: str, parent_table: str, parent_col: str) -> bool:
-        """Remove an existing foreign key constraint by rebuilding the SQLite table safely."""
-        q_child = safe_ident(child_table)
-        cols = self.table_columns(child_table)
-        if not cols:
+        """Remove an existing foreign key; the other rules of the table stay as they are."""
+
+        def rels() -> list[tuple[str, str, str]]:
+            return [(r["from_col"], r["to_table"], r["to_col"]) for r in self.list_relationships() if r["from_table"] == child_table]
+
+        gone = (child_col, parent_table, parent_col)
+        before = rels()
+        if gone not in before:
             return False
-        existing_fks = [dict(r) for r in self.conn.execute(f"PRAGMA foreign_key_list({q_child})").fetchall()]
-        kept_fks = [
-            fk for fk in existing_fks
-            if not (
-                str(fk["from"]) == child_col.strip()
-                and str(fk["table"]) == parent_table.strip()
-                and str(fk["to"]) == parent_col.strip()
-            )
-        ]
-        if len(kept_fks) == len(existing_fks):
-            return False
-        col_names = [str(c["name"]) for c in cols]
-        col_defs: list[str] = []
-        pk_cols = [c for c in cols if c["pk"]]
-        for c in cols:
-            parts = [safe_ident(str(c["name"])), str(c["type"] or "TEXT")]
-            if c["pk"] and len(pk_cols) == 1:
-                parts.append("PRIMARY KEY")
-                if "INT" in str(c["type"] or "").upper():
-                    parts.append("AUTOINCREMENT")
-            if c["notnull"] and not c["pk"]:
-                parts.append("NOT NULL")
-            if c["dflt_value"] is not None:
-                parts.append(f"DEFAULT {c['dflt_value']}")
-            col_defs.append(" ".join(parts))
-        if len(pk_cols) > 1:
-            pk_list = ", ".join(safe_ident(str(c["name"])) for c in sorted(pk_cols, key=lambda x: x["pk"]))
-            col_defs.append(f"PRIMARY KEY ({pk_list})")
-        for fk in kept_fks:
-            col_defs.append(
-                f"FOREIGN KEY ({safe_ident(str(fk['from']))}) REFERENCES {safe_ident(str(fk['table']))}({safe_ident(str(fk['to']))}) ON DELETE CASCADE"
-            )
-        tmp_name = f"__hms_fk_drop_{child_table.strip()}"
-        q_tmp = safe_ident(tmp_name)
-        cols_csv = ", ".join(safe_ident(n) for n in col_names)
-        self.conn.commit()
-        self.conn.execute("PRAGMA foreign_keys = OFF")
-        try:
-            self.conn.execute("BEGIN")
-            self.conn.execute(f"DROP TABLE IF EXISTS {q_tmp}")
-            self.conn.execute(f"CREATE TABLE {q_tmp} ({', '.join(col_defs)})")
-            self.conn.execute(f"INSERT INTO {q_tmp} ({cols_csv}) SELECT {cols_csv} FROM {q_child}")
-            self.conn.execute(f"DROP TABLE {q_child}")
-            self.conn.execute(f"ALTER TABLE {q_tmp} RENAME TO {q_child}")
-            self.conn.commit()
-        except Exception:
-            self.conn.rollback()
-            raise
-        finally:
-            self.conn.execute("PRAGMA foreign_keys = ON")
+        before.remove(gone)
+        self._rewrite_table_sql(
+            child_table,
+            without_foreign_key(self._table_sql(child_table), child_col, parent_table),
+            lambda: sorted(rels()) == sorted(before),
+        )
         return True
+
+    def _table_sql(self, table: str) -> str:
+        row = self.conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if row is None:
+            raise UserFileError(tr(f"Không có bảng '{table}'", f"There is no table '{table}'", f"'{table}' 테이블이 없습니다"))
+        return str(row[0])
+
+    def _rewrite_table_sql(self, table: str, sql: str, is_right: Any = None) -> None:
+        """Replace the CREATE TABLE text only, as SQLite recommends for rules that do not change stored rows.
+
+        Rows, indexes, triggers, views, checks and calculated columns are not touched.
+        """
+        with self._transaction():
+            try:
+                version = int(self.conn.execute("PRAGMA schema_version").fetchone()[0])
+                self.conn.execute("PRAGMA writable_schema = ON")
+                self.conn.execute("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = ?", (sql, table))
+                self.conn.execute(f"PRAGMA schema_version = {version + 1}")
+            finally:
+                self.conn.execute("PRAGMA writable_schema = RESET").fetchall()
+            try:
+                bad = self.conn.execute(f"PRAGMA foreign_key_check({safe_ident(table)})").fetchall()
+            except sqlite3.OperationalError as exc:
+                raise UserFileError(
+                    tr(
+                        "Cột tham chiếu ở bảng cha phải là khóa chính hoặc có chỉ mục Duy nhất.",
+                        "The referenced column must be the primary key or have a UNIQUE index.",
+                        "참조되는 열은 기본 키이거나 고유 인덱스가 있어야 합니다.",
+                    )
+                ) from exc
+            if bad:
+                raise UserFileError(
+                    tr(
+                        "Dữ liệu hiện có vi phạm ràng buộc khóa ngoại (có giá trị không khớp bảng cha).",
+                        "The existing rows break this relationship (some values are missing in the parent table).",
+                        "기존 데이터가 이 관계에 맞지 않습니다(상위 테이블에 없는 값이 있음).",
+                    )
+                )
+            if is_right is not None and not is_right():
+                raise UserFileError(tr("Không sửa được cấu trúc bảng này.", "The structure of this table cannot be changed.", "이 테이블 구조는 변경할 수 없습니다."))
 
     def add_column(
         self,
@@ -275,7 +422,7 @@ class AxessDatabase:
         for r in self.conn.execute(f"PRAGMA foreign_key_list({qt})").fetchall():
             fc = str(r["from"] or "")
             tt = str(r["table"] or "")
-            tc = str(r["to"] or "id")
+            tc = self._parent_col(dict(r))
             if fc and tt:
                 out[fc] = (tt, tc)
         return out
@@ -333,15 +480,10 @@ class AxessDatabase:
                 raw_v = str(where_val)
                 if wop == "LIKE" and "%" not in raw_v:
                     raw_v = f"%{raw_v}%"
-                is_num = False
-                if wop in ("=", "!=", ">", ">=", "<", "<="):
-                    try:
-                        float(raw_v)
-                        is_num = bool(raw_v.strip())
-                    except ValueError:
-                        is_num = False
-                if is_num:
-                    sql += f" WHERE {qw} {wop} {raw_v.strip()}"
+                ctype = next(str(c["type"]) for c in self.table_columns(table) if c["name"] == wcol)
+                number = parse_number(raw_v) if wop != "LIKE" and number_kind(ctype) else None
+                if number is not None:
+                    sql += f" WHERE {qw} {wop} {number}"
                 else:
                     esc = raw_v.replace("'", "''")
                     sql += f" WHERE {qw} {wop} '{esc}'"
@@ -399,7 +541,8 @@ class AxessDatabase:
 
     def select_table_with_rowid(
         self, table: str, filter_text: str = "", sort_col: str = "", sort_desc: bool = False
-    ) -> tuple[list[str], list[int], list[list[Any]]]:
+    ) -> tuple[list[str], list[int | None], list[list[Any]]]:
+        """All rows with their keys. The key is ``None`` in tables without one; such rows can only be read."""
         qt = safe_ident(table)
         order_clause = ""
         if sort_col:
@@ -407,56 +550,83 @@ class AxessDatabase:
             if sort_col in valid_cols:
                 direction = "DESC" if sort_desc else "ASC"
                 order_clause = f" ORDER BY {safe_ident(sort_col)} {direction}"
-        cur = self.conn.execute(f"SELECT rowid AS __hms_rowid__, * FROM {qt}{order_clause}")
+        cur = self.conn.execute(f"SELECT {self._row_key(table) or 'NULL'} AS __hms_rowid__, * FROM {qt}{order_clause}")
         all_cols = [d[0] for d in (cur.description or ())]
         cols = all_cols[1:]
         raw_rows = cur.fetchall()
         needle = filter_text.strip().lower()
-        rowids: list[int] = []
+        number = parse_number(needle) if needle else None
+        rowids: list[int | None] = []
         rows: list[list[Any]] = []
         for r in raw_rows:
             vals = list(r)[1:]
-            if needle and not any(needle in str("" if v is None else v).lower() for v in vals):
+            if needle and not any(needle in str("" if v is None else v).lower() or (number is not None and v == number) for v in vals):
                 continue
-            rowids.append(int(r[0]))
+            rowids.append(r[0])
             rows.append(vals)
         return cols, rowids, rows
 
-    def _coerce_value(self, table: str, col_name: str, value: Any) -> Any:
-        col_map = {str(c["name"]): str(c["type"]).upper() for c in self.table_columns(table)}
-        ctype = col_map.get(col_name, "")
-        if isinstance(value, str):
-            raw = value.strip()
-            if any(k in ctype for k in ("INT", "REAL", "NUM", "FLOAT", "DOUBLE")):
-                cleaned = raw.replace(",", "")
-                if cleaned:
-                    try:
-                        return int(cleaned) if "INT" in ctype else float(cleaned)
-                    except ValueError:
-                        return value
-        return value
+    def _row_key(self, table: str) -> str | None:
+        """The name under which SQLite gives the row number, or ``None`` if the table has none."""
+        taken = {str(c["name"]).lower() for c in self.table_columns(table)}
+        key = next((k for k in ("rowid", "_rowid_", "oid") if k not in taken), None)
+        try:
+            self.conn.execute(f"SELECT {key} FROM {safe_ident(table)} LIMIT 0")
+        except sqlite3.OperationalError:
+            return None
+        return key
+
+    def _where_row(self, table: str) -> str:
+        key = self._row_key(table)
+        if key is None:
+            raise UserFileError(tr("Bảng này chỉ xem được.", "This table can only be viewed.", "이 테이블은 보기만 가능합니다."))
+        return f"WHERE {key} = ?"
+
+    def _coerce_value(self, table: str, col_name: str, value: Any, *, replaces: Any = None) -> Any:
+        if not isinstance(value, str):
+            return value
+        if not value.strip() and col_name in self.table_foreign_keys(table):
+            return None
+        ctype = next((str(c["type"]) for c in self.table_columns(table) if c["name"] == col_name), "")
+        # The user edits 1.125 as the grid shows it: there the dot is a decimal in every language
+        shown_with_dot = isinstance(replaces, float) and decimal_mark(str(replaces)) is None
+        return typed_value(value, ctype, col_name, "." if shown_with_dot else None)
+
+    def fetch_row(self, table: str, rowid: int) -> dict[str, Any]:
+        row = self.conn.execute(f"SELECT * FROM {safe_ident(table)} {self._where_row(table)}", (rowid,)).fetchone()
+        return dict(row) if row is not None else {}
 
     def update_cell(self, table: str, rowid: int, col_name: str, value: Any) -> None:
-        qt = safe_ident(table)
-        qc = safe_ident(col_name)
-        coerced = self._coerce_value(table, col_name, value)
-        self.conn.execute(f"UPDATE {qt} SET {qc} = ? WHERE rowid = ?", (coerced, int(rowid)))
-        self.conn.commit()
+        self.update_row(table, rowid, {col_name: value})
 
     def update_row(self, table: str, rowid: int, values: dict[str, Any]) -> None:
         if not values:
             return
-        qt = safe_ident(table)
+        old = self.fetch_row(table, rowid)
         assignments = ", ".join(f"{safe_ident(k)} = ?" for k in values)
-        params = [self._coerce_value(table, k, v) for k, v in values.items()]
+        params = [self._coerce_value(table, k, v, replaces=old.get(k)) for k, v in values.items()]
         params.append(int(rowid))
-        self.conn.execute(f"UPDATE {qt} SET {assignments} WHERE rowid = ?", params)
-        self.conn.commit()
+        with self.conn:
+            self.conn.execute(f"UPDATE {safe_ident(table)} SET {assignments} {self._where_row(table)}", params)
+
+    def insert_row(self, table: str, values: dict[str, str]) -> int:
+        """Add a row from typed text. Empty fields get the default of the column."""
+        given: dict[str, Any] = {}
+        for c in self.table_columns(table):
+            name = str(c["name"])
+            text = values.get(name, "")
+            if text.strip() or (c["notnull"] and c["dflt_value"] is None and not c["pk"]):
+                given[name] = self._coerce_value(table, name, text)
+        names = ", ".join(safe_ident(k) for k in given)
+        what = f"({names}) VALUES ({', '.join('?' for _ in given)})" if given else "DEFAULT VALUES"
+        with self.conn:
+            cur = self.conn.execute(f"INSERT INTO {safe_ident(table)} {what}", list(given.values()))
+        return int(cur.lastrowid or 0)
 
     def delete_row(self, table: str, rowid: int) -> None:
         qt = safe_ident(table)
-        self.conn.execute(f"DELETE FROM {qt} WHERE rowid = ?", (int(rowid),))
-        self.conn.commit()
+        with self.conn:
+            self.conn.execute(f"DELETE FROM {qt} {self._where_row(table)}", (int(rowid),))
 
     def duplicate_row(self, table: str, rowid: int) -> int:
         """Clone an existing row (omitting auto-increment integer PK) and return new rowid."""
@@ -467,7 +637,7 @@ class AxessDatabase:
             raise ValueError("Bảng chỉ có cột khóa chính tự tăng, không thể nhân bản trực tiếp.")
         cols_sql = ", ".join(safe_ident(c) for c in copy_cols)
         cur = self.conn.execute(
-            f"INSERT INTO {qt} ({cols_sql}) SELECT {cols_sql} FROM {qt} WHERE rowid = ?",
+            f"INSERT INTO {qt} ({cols_sql}) SELECT {cols_sql} FROM {qt} {self._where_row(table)}",
             (int(rowid),),
         )
         self.conn.commit()
@@ -477,16 +647,34 @@ class AxessDatabase:
         """Export full SQLite schema and data statements to a UTF-8 ``.sql`` script."""
         dest.parent.mkdir(parents=True, exist_ok=True)
         lines = list(self.conn.iterdump())
-        dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        write_text_file(dest, "\n".join(lines) + "\n")
         return len(lines)
 
     def import_sql_script(self, path: Path) -> int:
-        """Execute a UTF-8 ``.sql`` script file into the active database and return statement count."""
+        """Execute a UTF-8 ``.sql`` script file into the active database and return statement count.
+
+        After an error the database is as it was before.
+        """
         sql_text = path.read_text(encoding="utf-8-sig")
-        self.conn.commit()
         stmts = [s.strip() for s in sql_text.split(";") if s.strip()]
-        self.conn.executescript(sql_text)
-        self.conn.commit()
+        # A dump of HMS-EDATA creates the tables for queries, forms and reports that every database here has
+        own = "|".join(_META_TABLES)
+        sql_text = re.sub(rf'^CREATE TABLE "?({own})"?(?=\s*\()', r"CREATE TABLE IF NOT EXISTS \1", sql_text, flags=re.M)
+        sql_text = re.sub(rf'^INSERT INTO "?({own})"?(?=[\s(])', r"INSERT OR REPLACE INTO \1", sql_text, flags=re.M)
+        try:
+            with self._all_or_nothing():
+                self.conn.executescript(sql_text)
+                self.conn.commit()
+        except sqlite3.Error as exc:
+            if not re.search(r"FOREIGN KEY|no such table: main\.", str(exc)):
+                raise
+            # Dumps list tables by name, so child rows can come before their parents: check at the end instead
+            with self._all_or_nothing():
+                self.conn.execute("PRAGMA foreign_keys = OFF")
+                self.conn.executescript(sql_text)
+                self.conn.commit()
+                if self.conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                    raise
         return len(stmts)
 
     def find_replace_in_table(self, table: str, col_name: str, needle: str, repl: str) -> int:
@@ -555,17 +743,24 @@ class AxessDatabase:
         cols, rows = self.execute_sql(f"SELECT * FROM {safe_ident(table)}")
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = table[:31] or "Sheet1"
-        ws.append(cols)
+        ws.title = _sheet_name(table)
+        ws.append([_cell(c) for c in cols])
         for r in rows:
-            ws.append(list(r))
+            ws.append([_cell(v) for v in r])
         dest.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(dest)
+        with atomic_path(dest) as tmp:
+            wb.save(tmp)
         wb.close()
         return len(rows)
 
-    def table_column_totals(self, table: str, filter_text: str = "") -> list[str]:
-        cols, _rowids, rows = self.select_table_with_rowid(table, filter_text)
+    def table_column_totals(
+        self, table: str, filter_text: str = "", *, shown: tuple[list[str], list[list[Any]]] | None = None
+    ) -> list[str]:
+        """Totals of the rows that pass the filter, or of the rows in ``shown``."""
+        if shown is None:
+            cols, _rowids, rows = self.select_table_with_rowid(table, filter_text)
+        else:
+            cols, rows = shown
         if not cols:
             return []
         col_meta = {str(c["name"]): c for c in self.table_columns(table)}
@@ -592,11 +787,21 @@ class AxessDatabase:
             totals.append("")
         return totals
 
+    def read_sql(self, sql_text: str) -> tuple[list[str], list[list[Any]]]:
+        """Run the SQL stored in a report, which must not change anything."""
+        self.conn.commit()
+        self.conn.execute("PRAGMA query_only = ON")
+        try:
+            return self.execute_sql(sql_text)
+        finally:
+            self.conn.execute("PRAGMA query_only = OFF")
+
     def execute_sql(self, sql_text: str) -> tuple[list[str], list[list[Any]]]:
         cur = self.conn.execute(sql_text)
         if cur.description is not None:
             cols = [d[0] for d in cur.description]
             rows = [list(r) for r in cur.fetchall()]
+            self.conn.commit()  # INSERT ... RETURNING also gives rows
             return cols, rows
         self.conn.commit()
         return ["rowcount"], [[cur.rowcount]]
@@ -819,9 +1024,9 @@ class AxessDatabase:
         m = re.match(r"^\s*CREATE\s+VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+AS\s+(.+)$", body, flags=re.I | re.S)
         if m:
             body = m.group(1).strip()
-        self.conn.execute(f"DROP VIEW IF EXISTS {qv}")
-        self.conn.execute(f"CREATE VIEW {qv} AS {body}")
-        self.conn.commit()
+        with self._transaction():  # wrong SQL must not cost the view that was there
+            self.conn.execute(f"DROP VIEW IF EXISTS {qv}")
+            self.conn.execute(f"CREATE VIEW {qv} AS {body}")
         return name.strip()
 
     def drop_view(self, name: str) -> bool:
@@ -917,11 +1122,11 @@ class AxessDatabase:
 
     def export_rows_to_csv(self, cols: list[str], rows: list[list[Any]], dest: Path) -> int:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with dest.open("w", encoding="utf-8-sig", newline="") as fh:
+        with atomic_path(dest) as tmp, tmp.open("w", encoding="utf-8-sig", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(cols)
             for r in rows:
-                w.writerow(["" if v is None else v for v in r])
+                w.writerow(["" if v is None else _cell(v) for v in r])
         return len(rows)
 
     def export_rows_to_xlsx(self, cols: list[str], rows: list[list[Any]], dest: Path, sheet_name: str = "QueryResult") -> int:
@@ -929,129 +1134,127 @@ class AxessDatabase:
 
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.title = (sheet_name or "QueryResult")[:31]
-        ws.append(cols)
+        ws.title = _sheet_name(sheet_name)
+        ws.append([_cell(c) for c in cols])
         for r in rows:
-            ws.append(list(r))
+            ws.append([_cell(v) for v in r])
         dest.parent.mkdir(parents=True, exist_ok=True)
-        wb.save(dest)
+        with atomic_path(dest) as tmp:
+            wb.save(tmp)
         wb.close()
         return len(rows)
 
     @staticmethod
-    def _infer_column_types(num_cols: int, rows: list[list[Any]]) -> list[str]:
-        """Infer SQLite column types (INTEGER / REAL / TEXT) while preserving leading-zero strings."""
-        import math
+    def _infer_column_types(num_cols: int, rows: list[list[Any]]) -> list[tuple[str, str | None]]:
+        """SQLite type (INTEGER / REAL / TEXT) and decimal mark of every column. What may be a code stays TEXT."""
 
-        types: list[str] = []
+        def kind(value: Any, mark: str | None) -> str:
+            if isinstance(value, str):
+                s = value.strip()
+                # Phone numbers and codes: '0909111222', '84 909 111 222'
+                number = None if re.match(r"0\d|.*\s", s) else parse_number(s, mark)
+                if isinstance(number, int):
+                    return "INTEGER" if abs(number) < 2**63 else "TEXT"
+                return "TEXT" if number is None else "REAL"
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or abs(value) == float("inf") or value != value:
+                return "TEXT"
+            return "INTEGER" if value == int(value) and abs(value) < 2**63 else "REAL"
+
+        out: list[tuple[str, str | None]] = []
         for ci in range(num_cols):
-            saw_any = False
-            all_int = True
-            all_real = True
-            for r in rows:
-                v = r[ci] if ci < len(r) else None
-                if v is None:
-                    continue
-                if isinstance(v, bool):
-                    all_int = all_real = False
-                    saw_any = True
-                    break
-                if isinstance(v, int):
-                    saw_any = True
-                    continue
-                if isinstance(v, float):
-                    saw_any = True
-                    if not math.isfinite(v):
-                        all_int = all_real = False
-                        break
-                    if not v.is_integer():
-                        all_int = False
-                    continue
-                s = str(v).strip()
-                if not s:
-                    continue
-                saw_any = True
-                # Preserve identifiers/phone numbers with leading zero (e.g. '0909111222') as TEXT
-                if len(s) > 1 and s[0] == "0" and s[1].isdigit():
-                    all_int = all_real = False
-                    break
-                s_num = s.replace(",", "")
-                try:
-                    int(s_num)
-                except ValueError:
-                    all_int = False
-                    try:
-                        fv = float(s_num)
-                        if not math.isfinite(fv):
-                            all_real = False
-                            break
-                    except ValueError:
-                        all_real = False
-                        break
-            if not saw_any:
-                types.append("TEXT")
-            elif all_int:
-                types.append("INTEGER")
-            elif all_real:
-                types.append("REAL")
-            else:
-                types.append("TEXT")
-        return types
+            values = [r[ci] for r in rows if ci < len(r) and r[ci] is not None and str(r[ci]).strip()]
+            mark = common_decimal_mark(values)
+            kinds = {kind(v, mark) for v in values}
+            out.append(("TEXT" if not kinds or "TEXT" in kinds else "REAL" if "REAL" in kinds else "INTEGER", mark))
+        return out
 
-    def import_xlsx_or_csv(self, path: Path, table_name: str) -> int:
-        headers: list[str] = []
-        rows: list[list[Any]] = []
+    @staticmethod
+    def _import_names(heads: list[Any]) -> list[str]:
+        """The headings as column names: unchanged, but each one only once."""
+        seen = {"_rowid_id"}
+        names: list[str] = []
+        for i, head in enumerate(heads):
+            base = " ".join(str("" if head is None else head).replace("\0", "").split()) or f"Col{i + 1}"
+            name = base
+            k = 1
+            while name.casefold() in seen:
+                name = f"{base}_{k}"
+                k += 1
+            seen.add(name.casefold())
+            names.append(name)
+        return names
+
+    def import_xlsx_or_csv(self, path: Path, table_name: str, *, append: bool = False) -> int:
+        """Import into a new table, in place of an existing one, or (``append``) to the end of it."""
         if path.suffix.lower() == ".csv":
-            with path.open("r", encoding="utf-8-sig", newline="") as fh:
-                r = list(csv.reader(fh))
-                if r:
-                    headers = [re.sub(r"[^A-Za-z0-9_]", "_", h) or f"Col{i+1}" for i, h in enumerate(r[0])]
-                    rows = r[1:]
+            all_r: list[list[Any]] = list(read_csv_rows(path))
         else:
             import openpyxl
 
             wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-            ws = wb.active
-            all_r = list(ws.iter_rows(values_only=True))
+            all_r = [list(x) for x in wb.active.iter_rows(values_only=True)]
             wb.close()
-            if all_r:
-                headers = [re.sub(r"[^A-Za-z0-9_]", "_", str(h or f"Col{i+1}")) for i, h in enumerate(all_r[0])]
-                rows = [list(x) for x in all_r[1:]]
-        if not headers:
+        if not all_r:
             return 0
-        # Ensure unique safe column names
-        seen: set[str] = set()
-        clean_hdrs: list[str] = []
-        for idx, h in enumerate(headers):
-            base = h if _SAFE_IDENT.fullmatch(h) else f"C_{idx}_{h}"
-            cand = base
-            k = 1
-            while cand in seen:
-                cand = f"{base}_{k}"
-                k += 1
-            seen.add(cand)
-            clean_hdrs.append(cand)
-        col_types = self._infer_column_types(len(clean_hdrs), rows)
-        qt = safe_ident(table_name)
-        col_defs = ", ".join(f"{safe_ident(c)} {t}" for c, t in zip(clean_hdrs, col_types))
-        self.conn.execute(f"DROP TABLE IF EXISTS {qt}")
-        self.conn.execute(f"CREATE TABLE {qt} (_rowid_id INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})")
-        ph = ", ".join("?" for _ in clean_hdrs)
-        col_names = ", ".join(safe_ident(c) for c in clean_hdrs)
-        for r in rows:
-            vals: list[Any] = []
-            for i, ctype in enumerate(col_types):
-                raw = r[i] if i < len(r) else None
-                if raw is None or (isinstance(raw, str) and not raw.strip()):
-                    vals.append(None if ctype in ("INTEGER", "REAL") else "")
-                elif ctype == "INTEGER":
-                    vals.append(int(raw) if isinstance(raw, (int, float)) else int(str(raw).strip().replace(",", "")))
-                elif ctype == "REAL":
-                    vals.append(float(raw) if isinstance(raw, (int, float)) else float(str(raw).strip().replace(",", "")))
-                else:
-                    vals.append(str(raw))
-            self.conn.execute(f"INSERT INTO {qt} ({col_names}) VALUES ({ph})", vals)
-        self.conn.commit()
+        width = max(len(r) for r in all_r)
+        heads = [*all_r[0], *[None] * (width - len(all_r[0]))]
+        while heads and heads[-1] is None and all(len(r) < len(heads) or r[len(heads) - 1] in (None, "") for r in all_r):
+            heads.pop()
+        return self._import_rows(table_name, heads, all_r[1:], append=append)
+
+    def _import_rows(self, table: str, heads: list[Any], rows: list[list[Any]], *, append: bool) -> int:
+        """Write all rows or, after any error, none."""
+        if not heads:
+            return 0
+        kinds = self._infer_column_types(len(heads), rows)
+        qt = safe_ident(table)
+        existing = next((t for t in self.list_tables() if t.casefold() == table.casefold()), None)
+        if append and existing:
+            columns = {str(c["name"]).casefold(): c for c in self.table_columns(existing)}
+            wanted = [" ".join(str(h or "").split()) for h in heads]
+            unknown = [h or "?" for h in wanted if h.casefold() not in columns]
+            if unknown:
+                raise UserFileError(
+                    tr(
+                        f"Bảng '{existing}' không có cột: {', '.join(unknown)}. Tiêu đề trong tệp phải trùng tên cột.",
+                        f"Table '{existing}' has no column: {', '.join(unknown)}. The headings in the file must be the column names.",
+                        f"'{existing}' 테이블에 없는 열: {', '.join(unknown)}. 파일의 머리글은 열 이름과 같아야 합니다.",
+                    )
+                )
+            targets = [columns[h.casefold()] for h in wanted]
+            names = [str(c["name"]) for c in targets]
+        else:
+            names = self._import_names(heads)
+
+        def convert(i: int, raw: Any) -> Any:
+            ctype, mark = kinds[i]
+            if append and existing:
+                if raw is None or isinstance(raw, (int, float)):
+                    return raw
+                return typed_value(str(raw), str(targets[i]["type"]), names[i], mark)
+            if raw is None or not str(raw).strip():
+                return "" if ctype == "TEXT" else None
+            if ctype == "TEXT":
+                return str(raw)
+            number = parse_number(raw, mark) if isinstance(raw, str) else raw
+            return int(number) if ctype == "INTEGER" else float(number)
+
+        values = [[convert(i, r[i] if i < len(r) else None) for i in range(len(names))] for r in rows]
+        if existing and not append and (children := self.tables_referring_to(existing)):
+            raise UserFileError(
+                tr(
+                    f"Không thay được bảng '{existing}' vì bảng {', '.join(children)} đang liên kết tới nó.",
+                    f"Table '{existing}' cannot be replaced because {', '.join(children)} is linked to it.",
+                    f"{', '.join(children)} 테이블이 연결되어 있어 '{existing}' 테이블을 바꿀 수 없습니다.",
+                )
+            )
+        cols_sql = ", ".join(safe_ident(c) for c in names)
+        with self._transaction():
+            if not (append and existing):
+                col_defs = ", ".join(f"{safe_ident(c)} {t}" for c, (t, _) in zip(names, kinds))
+                self.conn.execute(f"DROP TABLE IF EXISTS {qt}")
+                self.conn.execute(f"CREATE TABLE {qt} (_rowid_id INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})")
+            self.conn.executemany(f"INSERT INTO {qt} ({cols_sql}) VALUES ({', '.join('?' for _ in names)})", values)
         return len(rows)
 
     def export_table_json(self, table: str, dest: Path) -> int:
@@ -1059,10 +1262,10 @@ class AxessDatabase:
         cols, rows = self.execute_sql(f"SELECT * FROM {safe_ident(table)}")
         records = [{cols[ci]: (r[ci] if ci < len(r) else None) for ci in range(len(cols))} for r in rows]
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        write_text_file(dest, json.dumps(records, ensure_ascii=False, indent=2, default=_cell) + "\n")
         return len(records)
 
-    def import_json_table(self, path: Path, table_name: str) -> int:
+    def import_json_table(self, path: Path, table_name: str, *, append: bool = False) -> int:
         """Import a JSON array of objects into a typed SQLite table."""
         raw_obj = json.loads(path.read_text(encoding="utf-8-sig"))
         if isinstance(raw_obj, dict):
@@ -1082,18 +1285,6 @@ class AxessDatabase:
                 if ks not in key_seen:
                     key_seen.add(ks)
                     raw_keys.append(ks)
-        headers = [re.sub(r"[^A-Za-z0-9_]", "_", k) or f"Col{i+1}" for i, k in enumerate(raw_keys)]
-        seen: set[str] = set()
-        clean_hdrs: list[str] = []
-        for idx, h in enumerate(headers):
-            base = h if _SAFE_IDENT.fullmatch(h) else f"C_{idx}_{h}"
-            cand = base
-            k_i = 1
-            while cand in seen:
-                cand = f"{base}_{k_i}"
-                k_i += 1
-            seen.add(cand)
-            clean_hdrs.append(cand)
         rows: list[list[Any]] = []
         for rec in dict_rows:
             row_vals: list[Any] = []
@@ -1104,28 +1295,7 @@ class AxessDatabase:
                 else:
                     row_vals.append(v)
             rows.append(row_vals)
-        col_types = self._infer_column_types(len(clean_hdrs), rows)
-        qt = safe_ident(table_name)
-        col_defs = ", ".join(f"{safe_ident(c)} {t}" for c, t in zip(clean_hdrs, col_types))
-        self.conn.execute(f"DROP TABLE IF EXISTS {qt}")
-        self.conn.execute(f"CREATE TABLE {qt} (_rowid_id INTEGER PRIMARY KEY AUTOINCREMENT, {col_defs})")
-        ph = ", ".join("?" for _ in clean_hdrs)
-        col_names = ", ".join(safe_ident(c) for c in clean_hdrs)
-        for r in rows:
-            vals: list[Any] = []
-            for i, ctype in enumerate(col_types):
-                raw = r[i] if i < len(r) else None
-                if raw is None or (isinstance(raw, str) and not raw.strip()):
-                    vals.append(None if ctype in ("INTEGER", "REAL") else "")
-                elif ctype == "INTEGER":
-                    vals.append(int(raw) if isinstance(raw, (int, float)) else int(str(raw).strip().replace(",", "")))
-                elif ctype == "REAL":
-                    vals.append(float(raw) if isinstance(raw, (int, float)) else float(str(raw).strip().replace(",", "")))
-                else:
-                    vals.append(str(raw))
-            self.conn.execute(f"INSERT INTO {qt} ({col_names}) VALUES ({ph})", vals)
-        self.conn.commit()
-        return len(rows)
+        return self._import_rows(table_name, raw_keys, rows, append=append)
 
     def check_integrity(self) -> dict[str, Any]:
         """Run Access 16 / SQLite PRAGMA integrity_check and PRAGMA foreign_key_check."""
@@ -1143,7 +1313,7 @@ class AxessDatabase:
         exclude: bool = False,
         sort_col: str = "",
         sort_desc: bool = False,
-    ) -> tuple[list[str], list[int], list[list[Any]]]:
+    ) -> tuple[list[str], list[int | None], list[list[Any]]]:
         """Access 16 Filter by Selection (=) / Filter Excluding Selection (!=) on a table column."""
         qt = safe_ident(table)
         qc = safe_ident(column)
@@ -1153,17 +1323,20 @@ class AxessDatabase:
         order_clause = ""
         if sort_col and sort_col in cols:
             order_clause = f" ORDER BY {safe_ident(sort_col)} {'DESC' if sort_desc else 'ASC'}"
+        key = self._row_key(table) or "NULL"
         if value is None or str(value) == "":
             where = f"{qc} IS NOT NULL AND CAST({qc} AS TEXT) != ''" if exclude else f"({qc} IS NULL OR CAST({qc} AS TEXT) = '')"
-            cur = self.conn.execute(f"SELECT rowid AS _hms_rowid, * FROM {qt} WHERE {where}{order_clause}")
+            cur = self.conn.execute(f"SELECT {key} AS _hms_rowid, * FROM {qt} WHERE {where}{order_clause}")
         else:
             op = "!=" if exclude else "="
+            is_number = isinstance(value, (int, float))
+            left = qc if is_number else f"CAST({qc} AS TEXT)"
             cur = self.conn.execute(
-                f"SELECT rowid AS _hms_rowid, * FROM {qt} WHERE CAST({qc} AS TEXT) {op} ?{order_clause}",
-                (str(value),),
+                f"SELECT {key} AS _hms_rowid, * FROM {qt} WHERE {left} {op} ?{order_clause}",
+                (value if is_number else str(value),),
             )
         fetched = cur.fetchall()
-        rowids = [int(r[0]) for r in fetched]
+        rowids = [r[0] for r in fetched]
         rows = [list(r)[1:] for r in fetched]
         return cols, rowids, rows
 
@@ -1255,12 +1428,23 @@ class AxessDatabase:
         return "\n".join(lines)
 
     def save_to_path(self, dest: Path) -> None:
+        """Write the whole database to ``dest``, which keeps its old content until everything was written."""
         dest.parent.mkdir(parents=True, exist_ok=True)
-        out_conn = sqlite3.connect(str(dest))
-        try:
-            self.conn.backup(out_conn)
-        finally:
-            out_conn.close()
+        self.conn.commit()
+        if self.db_path is not None and dest.exists() and dest.samefile(self.db_path):
+            return
+        with atomic_path(dest) as tmp:
+            try:
+                with closing(sqlite3.connect(str(tmp))) as out:
+                    self.conn.backup(out)
+                    for name in _META_TABLES:  # nothing of ours in a file that does not use it
+                        found = out.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone()
+                        if found and out.execute(f"SELECT 1 FROM {name} LIMIT 1").fetchone() is None:
+                            out.execute(f"DROP TABLE {name}")
+                    out.commit()
+            finally:
+                _beside(tmp, "-journal").unlink(missing_ok=True)
+            _finish_log(dest)
 
     # ── Round 18 Access 16 Wizards: Explain Plan, Find Duplicates & Find Unmatched ──
 
@@ -1843,7 +2027,7 @@ class AxessDatabase:
 
     def compare_database_schemas(self, other_db_path: Path) -> dict[str, Any]:
         """Compare active SQLite/.hdb schema against ``other_db_path`` (added/removed tables, columns, views & indexes)."""
-        other = AxessDatabase(Path(other_db_path))
+        other = AxessDatabase(load_from=Path(other_db_path))
         try:
             t_cur = set(self.list_tables())
             t_oth = set(other.list_tables())
@@ -2164,7 +2348,11 @@ class AxessDatabase:
         attached = {str(r[1]).lower() for r in self.conn.execute("PRAGMA database_list").fetchall()}
         if clean_alias.lower() in attached:
             self.conn.execute(f"DETACH DATABASE {safe_ident(clean_alias)}")
-        self.conn.execute(f"ATTACH DATABASE ? AS {safe_ident(clean_alias)}", (str(bp),))
+        self._may_attach = True
+        try:
+            self.conn.execute(f"ATTACH DATABASE ? AS {safe_ident(clean_alias)}", (str(bp),))
+        finally:
+            self._may_attach = False
         self._ensure_linked_backends_table()
         self.conn.execute(
             "INSERT OR REPLACE INTO _hms_linked_backends(alias, backend_path, attached_at) VALUES (?, ?, datetime('now'))",

@@ -52,6 +52,20 @@ if errorlevel 1 (
     exit /b 1
 )
 
+rem Signing: set HMS_SIGN_SCRIPT to the script that signs the files it is given (ky.ps1 of the HMS signing service).
+rem Without it the packages are built unsigned, as before.
+set "ISCC_SIGN="
+if defined HMS_SIGN_SCRIPT (
+    echo [3.5/6] Signing the HMS programs...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$f = @(Get-ChildItem 'dist\hms-esuite-win64' -Recurse -File | Where-Object { $_.Name -match '^hms[-_].*\.(exe|pyd|dll)$' } | ForEach-Object FullName); if ($f.Count -lt 12) { throw 'HMS files missing' }; & $env:HMS_SIGN_SCRIPT @f; exit $LASTEXITCODE"
+    if errorlevel 1 (
+        echo ERROR: signing failed
+        popd
+        exit /b 1
+    )
+    set ISCC_SIGN=/DSigned "/Shms=powershell -NoProfile -ExecutionPolicy Bypass -File $q%HMS_SIGN_SCRIPT%$q $f"
+)
+
 echo [4/6] Smoke-verifying all 9 packaged executables (--version and --headless-check)...
 set "QT_QPA_PLATFORM=offscreen"
 python -c "import os, pathlib, subprocess; env={**os.environ, 'QT_QPA_PLATFORM':'offscreen'}; exes=['dist/hms-esuite-win64/hms-esuite.exe','dist/hms-esuite-win64/hms-edoc.exe','dist/hms-esuite-win64/hms-eshow.exe','dist/hms-esuite-win64/hms-email.exe','dist/hms-esuite-win64/hms-edata.exe','dist/hms-esuite-win64/hms-eprint.exe','dist/hms-esuite-win64/hms-enote.exe','dist/hms-esuite-win64/hms-epdf.exe','dist/hms-esuite-win64/ecell/hms-ecell.exe']; [((lambda p: (r1:=subprocess.run([str(p),'--version'],capture_output=True,text=True,env=env,timeout=30,check=True), r2:=subprocess.run([str(p),'--headless-check'],capture_output=True,text=True,env=env,timeout=30,check=True), print(p.name,'|',r1.stdout.strip(),'|',r2.stdout.strip())))(pathlib.Path(e))) for e in exes]"
@@ -72,7 +86,7 @@ if errorlevel 1 (
 set "ISCC_EXE=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 if exist "%ISCC_EXE%" (
     echo [6/6] Compiling Windows Suite Installer via Inno Setup 6...
-    "%ISCC_EXE%" "scripts\suite_installer.iss"
+    "%ISCC_EXE%" !ISCC_SIGN! "scripts\suite_installer.iss"
     if errorlevel 1 (
         popd
         exit /b 1

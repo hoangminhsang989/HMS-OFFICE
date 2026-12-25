@@ -307,6 +307,10 @@ pub struct NoteSection {
     pub lock_salt_b64: String,
     #[serde(default)]
     pub lock_nonce_b64: String,
+    /// Rounds of PBKDF2 used for the key; 0 in older files, which used 120 000
+    #[serde(default)]
+    pub lock_iterations: u32,
+    /// Pages, pictures, deleted pages and study cards of the section; `pages` alone in older files
     #[serde(default)]
     pub encrypted_pages_b64: String,
     /// Optional OneNote 16 Section Group name for hierarchical grouping
@@ -392,7 +396,7 @@ pub fn write_hnote_file(nb: &NotebookModel, path: &Path) -> Result<(), String> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    fs::write(path, bytes).map_err(|e| format!("Write .hnote failed: {e}"))
+    crate::safe_write::write_file(path, &bytes).map_err(|e| format!("Write .hnote failed: {e}"))
 }
 
 fn fold_vietnamese_ascii(s: &str) -> String {
@@ -800,6 +804,7 @@ mod tests {
                 locked: true,
                 lock_salt_b64: "c2FsdA==".into(),
                 lock_nonce_b64: "bm9uY2U=".into(),
+                lock_iterations: 600_000,
                 encrypted_pages_b64: "Y2lwaGVydGV4dA==".into(),
                 pages: vec![NotePage {
                     id: "p_locked".into(),
@@ -824,6 +829,7 @@ mod tests {
         let back = read_hnote_bytes(&bytes).unwrap();
         assert!(back.sections[0].locked);
         assert_eq!(back.sections[0].encrypted_pages_b64, "Y2lwaGVydGV4dA==");
+        assert_eq!(back.sections[0].lock_iterations, 600_000);
         assert_eq!(back.sections[0].pages[0].version_history.len(), 1);
         assert_eq!(
             back.sections[0].pages[0].blocks[0].attachment_sha256,

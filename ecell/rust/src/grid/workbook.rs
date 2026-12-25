@@ -5482,6 +5482,46 @@ impl Workbook {
         Ok(out)
     }
 
+    /// Texts of the non-empty cells for text files: the number format applies, the column width
+    /// does not (no `####`, no rounded General numbers).
+    pub(crate) fn export_cell_texts(
+        &self,
+        sheet: &str,
+        r1: u32,
+        c1: u16,
+    ) -> Result<Vec<(u32, u16, String)>, GridError> {
+        let ws = self.sheet(sheet)?;
+        let mut out = Vec::new();
+        let _ = ws.visit_range_non_empty(0, r1, 0, c1, |coord, rec| {
+            let style_id = if rec.style_id != 0 {
+                rec.style_id
+            } else {
+                ws.effective_style_id(coord)
+            };
+            let nf = &self.styles.get(style_id).num_format;
+            let text = match rec.value {
+                StoredValue::Number(n) if nf.is_empty() || nf.eq_ignore_ascii_case("general") => {
+                    number_with_all_digits(n)
+                }
+                _ => {
+                    format_record_display_with_style(
+                        rec,
+                        style_id,
+                        (1, None),
+                        false,
+                        &self.styles,
+                        &self.sst,
+                        self.options.date_1904,
+                    )
+                    .0
+                }
+            };
+            out.push((coord.row, coord.col, text));
+            ControlFlow::<()>::Continue(())
+        });
+        Ok(out)
+    }
+
     /// Visits all stored tile records (`!rec.is_empty()`, including empty styled cells) in
     /// `[r0..=r1, c0..=c1]` in deterministic row-major order, returning
     /// `(row, col, display, num_val, style_id, color_rgb, value_kind)`.
@@ -7338,6 +7378,16 @@ fn detect_subtotal_calc(formula: &str) -> Option<TotalsCalculation> {
         return None;
     }
     TotalsCalculation::from_subtotal_code(*n as i64)
+}
+
+/// The 15 digits that Excel keeps, without an exponent where that stays readable.
+fn number_with_all_digits(n: f64) -> String {
+    let n: f64 = format!("{n:.14e}").parse().unwrap_or(n);
+    if n != 0.0 && !(1e-9..1e21).contains(&n.abs()) {
+        format!("{n:E}")
+    } else {
+        format_number(n)
+    }
 }
 
 pub(crate) fn format_record_display_at(

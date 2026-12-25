@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -51,16 +51,19 @@ from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import explain_file_error
 from hms_office.common.theme import ui_font
-from hms_office.epdf.pdf_engine import PdfDocumentEngine
+from hms_office.epdf.pdf_engine import PdfCommandError, PdfDocumentEngine
+from hms_office.epdf.signing_key import load_identity
 
 
 class _PdfPageCanvas(QWidget):
     """Interactive HiDPI PDF page renderer supporting search highlights, rect markup & freehand ink."""
 
-    rect_drawn = Signal(tuple)   # (x0_pt, y0_pt, x1_pt, y1_pt)
-    point_clicked = Signal(tuple)  # (x_pt, y_pt)
-    ink_drawn = Signal(list)     # list[list[(x_pt, y_pt)]]
+    # The number says on which of the shown pages: 0, or 1 for the right one when two are shown
+    rect_drawn = Signal(tuple, int)   # (x0_pt, y0_pt, x1_pt, y1_pt)
+    point_clicked = Signal(tuple, int)  # (x_pt, y_pt)
+    ink_drawn = Signal(list, int)     # list[list[(x_pt, y_pt)]]
     zoom_step = Signal(int)      # +1 or -1
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -108,15 +111,33 @@ class _PdfPageCanvas(QWidget):
         else:
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
-    def _to_pdf_pt(self, pos: QPointF) -> tuple[float, float]:
-        x = max(0.0, (pos.x() - self._page_margin) / self._zoom)
-        y = max(0.0, (pos.y() - self._page_margin) / self._zoom)
-        if not self._image.isNull():
-            max_x = self._image.width() / self._zoom
-            max_y = self._image.height() / self._zoom
-            x = min(max_x, x)
-            y = min(max_y, y)
+    def _page_rects(self) -> list[QRect]:
+        """Where the shown pages are drawn."""
+        images = [self._image] if self._image2.isNull() else [self._image, self._image2]
+        x = (self.width() - sum(i.width() for i in images) - self._facing_gap * (len(images) - 1)) // 2
+        rects = []
+        for image in images:
+            rects.append(QRect(x, self._page_margin, image.width(), image.height()))
+            x += image.width() + self._facing_gap
+        return rects
+
+    def _side_at(self, pos: QPointF) -> int:
+        rects = self._page_rects()
+        return int(len(rects) == 2 and pos.x() > rects[1].left() - self._facing_gap / 2)
+
+    def _to_pdf_pt(self, pos: QPointF, side: int = 0) -> tuple[float, float]:
+        page = self._page_rects()[side]
+        x = min(max(0.0, pos.x() - page.left()), page.width()) / self._zoom
+        y = min(max(0.0, pos.y() - page.top()), page.height()) / self._zoom
         return (x, y)
+
+    def scroll_target(self) -> QPointF | None:
+        """The middle of the active search hit."""
+        if not 0 <= self._active_hit_idx < len(self._search_rects):
+            return None
+        x0, y0, x1, y1 = self._search_rects[self._active_hit_idx]
+        page = self._page_rects()[0]
+        return QPointF(page.left() + (x0 + x1) / 2 * self._zoom, page.top() + (y0 + y1) / 2 * self._zoom)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -133,7 +154,8 @@ class _PdfPageCanvas(QWidget):
             return
         pos = event.position()
         if self._tool_mode == "note":
-            self.point_clicked.emit(self._to_pdf_pt(pos))
+            side = self._side_at(pos)
+            self.point_clicked.emit(self._to_pdf_pt(pos, side), side)
             return
         if self._tool_mode == "ink":
             self._ink_points = [pos]
@@ -162,23 +184,25 @@ class _PdfPageCanvas(QWidget):
             super().mouseReleaseEvent(event)
             return
         if self._tool_mode == "ink" and len(self._ink_points) >= 2:
-            pts = [self._to_pdf_pt(p) for p in self._ink_points]
+            side = self._side_at(self._ink_points[0])
+            pts = [self._to_pdf_pt(p, side) for p in self._ink_points]
             self._ink_points = []
             self.update()
-            self.ink_drawn.emit([pts])
+            self.ink_drawn.emit([pts], side)
             return
         if self._drag_start is not None and self._drag_cur is not None:
-            p1 = self._to_pdf_pt(self._drag_start)
-            p2 = self._to_pdf_pt(self._drag_cur)
+            side = self._side_at(self._drag_start)
+            p1 = self._to_pdf_pt(self._drag_start, side)
+            p2 = self._to_pdf_pt(self._drag_cur, side)
             self._drag_start = None
             self._drag_cur = None
             self.update()
             x0, x1 = min(p1[0], p2[0]), max(p1[0], p2[0])
             y0, y1 = min(p1[1], p2[1]), max(p1[1], p2[1])
             if (x1 - x0) >= 4.0 and (y1 - y0) >= 4.0:
-                self.rect_drawn.emit((x0, y0, x1, y1))
+                self.rect_drawn.emit((x0, y0, x1, y1), side)
             elif self._tool_mode in ("sign", "freetext"):
-                self.rect_drawn.emit((x0, y0, x0 + 165.0, y0 + 56.0))
+                self.rect_drawn.emit((x0, y0, x0 + 165.0, y0 + 56.0), side)
             return
         super().mouseReleaseEvent(event)
 
@@ -189,23 +213,15 @@ class _PdfPageCanvas(QWidget):
         if self._image.isNull():
             p.end()
             return
-        total_w = self._image.width() + (self._facing_gap + self._image2.width() if not self._image2.isNull() else 0)
-        ox = (self.width() - total_w) // 2
-        oy = self._page_margin
-        page_rect = QRect(ox, oy, self._image.width(), self._image.height())
-        # Subtle drop shadow
-        p.fillRect(page_rect.translated(3, 4), QColor(15, 23, 42, 48))
-        p.drawImage(page_rect.topLeft(), self._image)
-        p.setPen(QPen(QColor("#94A3B8"), 1.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(page_rect)
-        if not self._image2.isNull():
-            p2_rect = QRect(ox + self._image.width() + self._facing_gap, oy, self._image2.width(), self._image2.height())
-            p.fillRect(p2_rect.translated(3, 4), QColor(15, 23, 42, 48))
-            p.drawImage(p2_rect.topLeft(), self._image2)
+        rects = self._page_rects()
+        ox, oy = rects[0].left(), rects[0].top()
+        for page_rect, image in zip(rects, (self._image, self._image2)):
+            # Subtle drop shadow
+            p.fillRect(page_rect.translated(3, 4), QColor(15, 23, 42, 48))
+            p.drawImage(page_rect.topLeft(), image)
             p.setPen(QPen(QColor("#94A3B8"), 1.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(p2_rect)
+            p.drawRect(page_rect)
 
         # Search hit overlays
         for idx, (x0, y0, x1, y1) in enumerate(self._search_rects):
@@ -239,6 +255,25 @@ class _PdfPageCanvas(QWidget):
         p.end()
 
 
+def parse_page_list(spec: str, page_count: int) -> list[int]:
+    """``1,3-5`` as page indices; anything else is refused instead of being left out."""
+    pages: list[int] = []
+    for part in spec.replace(";", ",").replace("–", "-").split(","):
+        first, dash, last = (x.strip() for x in part.partition("-"))
+        last = last if dash else first
+        if not (first.isdecimal() and last.isdecimal() and 1 <= min(int(first), int(last)) and max(int(first), int(last)) <= page_count):
+            raise PdfCommandError(
+                tr(
+                    f"Không hiểu số trang '{part.strip()}'. Tài liệu có {page_count} trang; ví dụ đúng: 1,3-5",
+                    f"The pages '{part.strip()}' are not understood. The document has {page_count} pages; example: 1,3-5",
+                    f"페이지 '{part.strip()}'을(를) 이해할 수 없습니다. 문서는 {page_count}쪽입니다. 예: 1,3-5",
+                )
+            )
+        step = 1 if int(last) >= int(first) else -1
+        pages += [p - 1 for p in range(int(first), int(last) + step, step)]
+    return pages
+
+
 def print_pdf(printer: QPrinter, engine: PdfDocumentEngine) -> None:
     """Print each page as large as the paper allows, turned when the page lies the other way."""
     first = printer.fromPage() or 1
@@ -246,9 +281,14 @@ def print_pdf(printer: QPrinter, engine: PdfDocumentEngine) -> None:
     pages = list(range(first - 1, last))
     if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
         pages.reverse()
-    painter = QPainter()
-    if not pages or not painter.begin(printer):
+    if not printer.supportsMultipleCopies():  # otherwise the printer makes them itself
+        copies = printer.copyCount()
+        pages = pages * copies if printer.collateCopies() else [p for p in pages for _ in range(copies)]
+    if not pages:
         return
+    painter = QPainter()
+    if not painter.begin(printer):
+        raise PdfCommandError(tr("Máy in không nhận lệnh in.", "The printer did not accept the print job.", "프린터가 인쇄 작업을 받지 않았습니다."))
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     for i, page in enumerate(pages):
         if i:
@@ -279,6 +319,8 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.tool_mode: str = "select"
         self._search_hits: list[dict[str, Any]] = []
         self._search_hit_index: int = -1
+        self._thumbs_drawn: set[int] = set()
+        self.engine.on_modified = lambda: self.set_dirty(True)
 
         self.ribbon.command_triggered.connect(self._on_ribbon_cmd)
         self._build_workspace()
@@ -474,6 +516,12 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.thumb_list.setIconSize(QSize(118, 162))
         self.thumb_list.setSpacing(6)
         self.thumb_list.currentRowChanged.connect(self._on_thumb_selected)
+        self._thumb_timer = QTimer(self)
+        self._thumb_timer.setSingleShot(True)
+        self._thumb_timer.setInterval(30)
+        self._thumb_timer.timeout.connect(self._draw_visible_thumbnails)
+        self.thumb_list.verticalScrollBar().valueChanged.connect(lambda _v: self._thumb_timer.start())
+        self.thumb_list.verticalScrollBar().rangeChanged.connect(lambda _a, _b: self._thumb_timer.start())
         self.nav_tabs.addTab(self.thumb_list, tr("Trang", "Pages", "페이지", lang=l))
 
         bm_wrap = QWidget(self.nav_tabs)
@@ -551,9 +599,9 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll_area.setWidgetResizable(False)
         self.canvas = _PdfPageCanvas(self.scroll_area)
-        self.canvas.rect_drawn.connect(self._on_canvas_rect_drawn)
-        self.canvas.point_clicked.connect(self._on_canvas_point_clicked)
-        self.canvas.ink_drawn.connect(self._on_canvas_ink_drawn)
+        self.canvas.rect_drawn.connect(lambda rect, side: self._run(self._on_canvas_rect_drawn, rect, side))
+        self.canvas.point_clicked.connect(lambda pt, side: self._run(self._on_canvas_point_clicked, pt, side))
+        self.canvas.ink_drawn.connect(lambda strokes, side: self._run(self._on_canvas_ink_drawn, strokes, side))
         self.canvas.zoom_step.connect(lambda d: self.set_zoom(self.zoom + (0.15 if d > 0 else -0.15)))
         self.scroll_area.setWidget(self.canvas)
         c_lay.addWidget(self.scroll_area, 1)
@@ -637,6 +685,9 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def on_save_file(self, path: Path) -> None:
         self.engine.save(path)
 
+    def write_recovery_copy(self, path: Path) -> None:
+        self.engine.save_copy(path)
+
     def on_export_pdf(self, path: Path) -> None:
         if self.engine.path is not None and path.resolve() == self.engine.path.resolve():
             self.save_document(path)
@@ -646,12 +697,15 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def on_print_document(self) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         self.apply_backstage_print_settings(printer)
+        # The pages have margins of their own: use all the paper the printer can reach
+        layout = printer.pageLayout()
+        printer.setPageMargins(layout.minimumMargins(), layout.units())
         printer.setDocName(self._current_path.name if self._current_path else "HMS-EPDF")
         dlg = QPrintDialog(printer, self)
         dlg.setOption(QPrintDialog.PrintDialogOption.PrintPageRange, True)
         dlg.setMinMax(1, max(1, self.engine.page_count))
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            print_pdf(printer, self.engine)
+            self._run(print_pdf, printer, self.engine)
 
     def on_zoom_changed(self, pct: int) -> None:
         self.set_zoom(max(35, min(350, int(pct))) / 100.0)
@@ -674,70 +728,120 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def new_document(self) -> None:
         self.engine.new_blank()
         self.current_page = 0
-        self._search_hits.clear()
-        self._search_hit_index = -1
         self._current_path = None
         self._dirty = False
         self._refresh_title()
         self._refresh_all()
 
-    def open_path(self, path: str | Path, password: str = "") -> bool:
+    def _ask_password(self, path: Path) -> str | None:
+        """The password of a file, "" when it needs none, None when the user gives up."""
+        password, wrong = "", ""
+        for _ in range(4):
+            if self.engine.password_fits(path, password):
+                return password
+            password, accepted = QInputDialog.getText(
+                self,
+                tr("PDF được bảo vệ mật khẩu", "Password Protected PDF", "암호로 보호된 PDF", lang=self._lang),
+                wrong + tr(f"Nhập mật khẩu của {path.name}:", f"Enter the password of {path.name}:", f"{path.name}의 암호 입력:", lang=self._lang),
+                QLineEdit.EchoMode.Password,
+            )
+            if not accepted:
+                return None
+            wrong = tr("Mật khẩu không đúng.", "Wrong password.", "암호가 올바르지 않습니다.", lang=self._lang) + "\n"
+        self.status_left.setText(wrong.strip())
+        return None
+
+    def open_path(self, path: str | Path, password: str | None = None) -> bool:
         p = Path(path)
         try:
-            readable = self.engine.password_fits(p, password)
+            if password is None:
+                password = self._ask_password(p)
+            if password is None or not self.engine.open(p, password=password)[0]:
+                return False
         except Exception as exc:
             QMessageBox.warning(
                 self,
                 "HMS-EPDF",
-                tr(f"Không mở được tệp:\n{p}\n\n{exc}", f"Cannot open the file:\n{p}\n\n{exc}", f"파일을 열 수 없습니다:\n{p}\n\n{exc}", lang=self._lang),
+                tr("Không mở được tệp:", "Cannot open the file:", "파일을 열 수 없습니다:", lang=self._lang) + f"\n{p}\n\n{self._explain(exc)}",
             )
             return False
-        if not readable:
-            password, accepted = QInputDialog.getText(
-                self,
-                tr("PDF được bảo vệ mật khẩu", "Password Protected PDF", "암호로 보호된 PDF", lang=self._lang),
-                tr("Nhập mật khẩu mở tệp:", "Enter PDF password:", "PDF 암호 입력:", lang=self._lang),
-                QLineEdit.EchoMode.Password,
-            )
-            if not accepted:
-                return False
-            if not self.engine.password_fits(p, password):
-                self.status_left.setText(tr("Mật khẩu không đúng", "Invalid password", "암호가 올바르지 않습니다", lang=self._lang))
-                return False
-        self.engine.open(p, password=password)
         self.current_page = 0
-        self._search_hits.clear()
-        self._search_hit_index = -1
         self._current_path = p
         self._dirty = False
         self._refresh_title()
-        record_suite_recent_file("epdf", p, p.name)
         self._refresh_all()
         self.status_left.setText(tr(f"Đã mở {p.name}", f"Opened {p.name}", f"{p.name} 열림", lang=self._lang))
         return True
 
-    def save_document(self, dest: str | Path | None = None) -> Path | None:
-        target = Path(dest) if dest is not None else self.engine.path
-        if target is None:
-            chosen, _ = QFileDialog.getSaveFileName(self, "Save PDF", "Document.pdf", "PDF Files (*.pdf)")
-            if not chosen:
-                return None
-            target = Path(chosen)
-        saved = self.engine.save(target)
-        self._current_path = saved
-        self._dirty = False
-        self._refresh_title()
-        record_suite_recent_file("epdf", saved, saved.name)
-        self.status_left.setText(tr(f"Đã lưu {saved.name}", f"Saved {saved.name}", f"{saved.name} 저장됨", lang=self._lang))
-        return saved
+    def offer_recovery(self, only_for: Path | None = None) -> bool:
+        restored = super().offer_recovery(only_for)
+        if restored:
+            self.engine.path = None  # the copy it was read from is gone
+        return restored
+
+    def save_document(self, dest: str | Path | None = None) -> Path | bool | None:
+        """Save as the shared window does, or to ``dest``. False or None means: not saved."""
+        if dest is None:
+            return super().save_document()
+        target = Path(dest)
+        if not self._write_document(target):
+            return None
+        self._current_path = target
+        self._recovery.clear()
+        record_suite_recent_file("epdf", target, target.name)
+        self.set_dirty(False)
+        self.status_left.setText(tr(f"Đã lưu {target.name}", f"Saved {target.name}", f"{target.name} 저장됨", lang=self._lang))
+        return target
 
     def _open_dialog(self) -> None:
         self.prompt_open_file()
 
-    def _save_as_dialog(self) -> None:
-        chosen, _ = QFileDialog.getSaveFileName(self, "Save PDF As", "Document.pdf", "PDF Files (*.pdf)")
-        if chosen:
-            self.save_document(chosen)
+    def _explain(self, exc: Exception) -> str:
+        return str(exc) if isinstance(exc, PdfCommandError) else explain_file_error(exc, self._lang)
+
+    def _run(self, command: Callable[..., Any], *args: Any) -> None:
+        """Run a command of the user and say so when it could not be done."""
+        try:
+            command(*args)
+        except Exception as exc:
+            if not self._is_interactive():
+                raise
+            QMessageBox.warning(
+                self,
+                "HMS-EPDF",
+                tr("Lệnh chưa thực hiện được.", "The command could not be done.", "명령을 실행하지 못했습니다.", lang=self._lang) + f"\n\n{self._explain(exc)}",
+            )
+
+    def _is_open_file(self, path: str | Path) -> bool:
+        here = self._current_path
+        return here is not None and Path(path).resolve() == here.resolve()
+
+    def _ask_new_file(self, title: str, name: str, flt: str = "PDF Files (*.pdf)") -> str:
+        """Where to write a file that is something else than the open document."""
+        dest, _ = QFileDialog.getSaveFileName(self, title, name, flt)
+        if dest and self._is_open_file(dest):
+            raise PdfCommandError(
+                tr(
+                    "Đây là tệp đang mở và sẽ bị ghi đè. Hãy chọn tên khác.",
+                    "This is the open file and it would be overwritten. Choose another name.",
+                    "현재 열려 있는 파일이며 덮어쓰게 됩니다. 다른 이름을 선택하세요.",
+                    lang=self._lang,
+                )
+            )
+        return dest
+
+    def _ask_and_write(self, title: str, name: str, write: Callable[[str], Any], *, password: str | None = None) -> str:
+        """Write a changed form of the document. Over the open file, that form is what is open afterwards."""
+        dest, _ = QFileDialog.getSaveFileName(self, title, name, "PDF Files (*.pdf)")
+        if not dest:
+            return ""
+        write(dest)
+        if self._is_open_file(dest):
+            page = self.current_page
+            if self.open_path(dest, self.engine.password if password is None else password):
+                self._recovery.clear()
+                self.go_to_page(page)
+        return dest
 
     # ── Rendering & Sidebar Sync ─────────────────────────────────────────
 
@@ -745,21 +849,51 @@ class EPdfMainWindow(OfficeAppMainWindow):
         if self.engine.page_count == 0:
             self.engine.new_blank()
         self.current_page = max(0, min(self.engine.page_count - 1, self.current_page))
+        self._search_hits.clear()  # they may be on other pages now, or gone
+        self._search_hit_index = -1
+        self.search_count_lbl.setText("0 / 0")
         self._refresh_thumbnails()
         self._refresh_bookmarks()
         self._refresh_comments()
         self._render_current_page()
 
     def _refresh_thumbnails(self) -> None:
+        """All pages may look different: list them again and draw those that can be seen."""
+        blank = QPixmap(118, 162)
+        blank.fill(QColor("#F1F5F9"))
+        icon = QIcon(blank)
+        place = self.thumb_list.verticalScrollBar().value()
         self.thumb_list.blockSignals(True)
-        self.thumb_list.clear()
-        for idx in range(self.engine.page_count):
-            timg = self.engine.render_thumbnail_qimage(idx, max_w=114)
-            it = QListWidgetItem(QIcon(QPixmap.fromImage(timg)), f"{idx + 1}")
-            self.thumb_list.addItem(it)
+        while self.thumb_list.count() > self.engine.page_count:
+            self.thumb_list.takeItem(self.thumb_list.count() - 1)
+        while self.thumb_list.count() < self.engine.page_count:
+            self.thumb_list.addItem(QListWidgetItem(icon, f"{self.thumb_list.count() + 1}"))
         if 0 <= self.current_page < self.thumb_list.count():
             self.thumb_list.setCurrentRow(self.current_page)
         self.thumb_list.blockSignals(False)
+        self.thumb_list.verticalScrollBar().setValue(place)
+        self._thumbs_drawn.clear()
+        self._draw_visible_thumbnails()
+
+    def _draw_visible_thumbnails(self) -> None:
+        seen = self.thumb_list.viewport().rect()
+        for idx in range(self.thumb_list.count()):
+            item = self.thumb_list.item(idx)
+            place = self.thumb_list.visualItemRect(item)
+            if place.top() > seen.bottom():
+                break
+            if place.bottom() >= seen.top() and idx not in self._thumbs_drawn:
+                self._draw_thumbnail(idx)
+
+    def _draw_thumbnail(self, idx: int) -> None:
+        self._thumbs_drawn.add(idx)
+        self.thumb_list.item(idx).setIcon(QIcon(QPixmap.fromImage(self.engine.render_thumbnail_qimage(idx, max_w=114))))
+
+    def _show_page_changed(self, page_idx: int) -> None:
+        self._refresh_comments()
+        if page_idx < self.thumb_list.count():
+            self._draw_thumbnail(page_idx)
+        self._render_current_page()
 
     def _refresh_bookmarks(self) -> None:
         self.bookmark_tree.clear()
@@ -906,7 +1040,14 @@ class EPdfMainWindow(OfficeAppMainWindow):
             self._search_hit_index = -1
             self.search_count_lbl.setText("0 / 0")
         self._render_current_page()
+        self._scroll_to_hit()
         return list(self._search_hits)
+
+    def _scroll_to_hit(self) -> None:
+        spot = self.canvas.scroll_target()
+        if spot is not None:
+            view = self.scroll_area.viewport()
+            self.scroll_area.ensureVisible(int(spot.x()), int(spot.y()), view.width() // 4, view.height() // 4)
 
     def next_search_hit(self) -> None:
         if not self._search_hits:
@@ -915,6 +1056,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.current_page = self._search_hits[self._search_hit_index]["page_idx"]
         self.search_count_lbl.setText(f"{self._search_hit_index + 1} / {len(self._search_hits)}")
         self._render_current_page()
+        self._scroll_to_hit()
 
     def prev_search_hit(self) -> None:
         if not self._search_hits:
@@ -923,70 +1065,105 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.current_page = self._search_hits[self._search_hit_index]["page_idx"]
         self.search_count_lbl.setText(f"{self._search_hit_index + 1} / {len(self._search_hits)}")
         self._render_current_page()
+        self._scroll_to_hit()
 
     # ── Canvas Annotation / Redact / Sign Handlers ───────────────────────
 
-    def _on_canvas_rect_drawn(self, rect: tuple[float, float, float, float]) -> None:
+    def _on_canvas_rect_drawn(self, rect: tuple[float, float, float, float], side: int = 0) -> None:
         mode = self.tool_mode
+        page = self.current_page + side
         if mode == "highlight":
-            self.engine.add_highlight(self.current_page, rect, note="Highlight")
+            self.engine.add_highlight(page, rect, note="Highlight")
         elif mode == "underline":
-            self.engine.add_underline(self.current_page, rect)
+            self.engine.add_underline(page, rect)
         elif mode == "strikeout":
-            self.engine.add_strikeout(self.current_page, rect)
+            self.engine.add_strikeout(page, rect)
         elif mode == "rect":
-            self.engine.add_rect_annot(self.current_page, rect, note="Rectangle")
+            self.engine.add_rect_annot(page, rect, note="Rectangle")
         elif mode == "freetext":
             txt, ok = QInputDialog.getText(self, "Text Box", tr("Nội dung hộp chữ:", "Text box content:", "텍스트 내용:", lang=self._lang))
             if not ok or not txt.strip():
                 return
-            self.engine.add_freetext(self.current_page, rect, txt.strip())
+            self.engine.add_freetext(page, rect, txt.strip())
         elif mode == "sign":
             signer, ok = QInputDialog.getText(self, "Sign / Stamp", tr("Tên người ký / chức danh:", "Signer name:", "서명자 이름:", lang=self._lang), text="HMS Engineering")
             if not ok or not signer.strip():
                 return
-            self.apply_signature_rect(rect, signer.strip())
+            self.apply_signature_rect(rect, signer.strip(), page_idx=page)
             return
         elif mode == "redact":
-            self.apply_redaction_rect(rect)
+            self._redact_and_tell(rect, page)
             return
         else:
             return
-        self._refresh_comments()
-        self._refresh_thumbnails()
-        self._render_current_page()
+        self._show_page_changed(page)
 
-    def _on_canvas_point_clicked(self, pt: tuple[float, float]) -> None:
+    def _on_canvas_point_clicked(self, pt: tuple[float, float], side: int = 0) -> None:
         if self.tool_mode != "note":
             return
         txt, ok = QInputDialog.getText(self, "Sticky Note", tr("Nội dung ghi chú:", "Note text:", "메모 내용:", lang=self._lang))
         if ok and txt.strip():
-            self.engine.add_sticky_note(self.current_page, pt, txt.strip())
-            self._refresh_comments()
-            self._render_current_page()
+            self.engine.add_sticky_note(self.current_page + side, pt, txt.strip())
+            self._show_page_changed(self.current_page + side)
 
-    def _on_canvas_ink_drawn(self, strokes: list[list[tuple[float, float]]]) -> None:
-        self.engine.add_ink_annot(self.current_page, strokes)
-        self._refresh_comments()
-        self._refresh_thumbnails()
-        self._render_current_page()
+    def _on_canvas_ink_drawn(self, strokes: list[list[tuple[float, float]]], side: int = 0) -> None:
+        self.engine.add_ink_annot(self.current_page + side, strokes)
+        self._show_page_changed(self.current_page + side)
 
     def apply_signature_rect(
         self,
         rect: tuple[float, float, float, float],
         signer: str,
         label: str = "APPROVED / ĐÃ KÝ",
+        page_idx: int | None = None,
     ) -> None:
-        self.engine.add_signature_stamp(self.current_page, rect, signer, label=label)
-        self._refresh_comments()
-        self._refresh_thumbnails()
-        self._render_current_page()
+        page = self.current_page if page_idx is None else page_idx
+        self.engine.add_signature_stamp(page, rect, signer, label=label)
+        self._show_page_changed(page)
 
-    def apply_redaction_rect(self, rect: tuple[float, float, float, float], overlay_text: str = "REDACTED") -> bool:
-        ok = self.engine.apply_redaction(self.current_page, rect, overlay_text=overlay_text)
-        self._refresh_thumbnails()
+    def apply_redaction_rect(
+        self, rect: tuple[float, float, float, float], overlay_text: str = "REDACTED", page_idx: int | None = None
+    ) -> bool:
+        page = self.current_page if page_idx is None else page_idx
+        ok = self.engine.apply_redaction(page, rect, overlay_text=overlay_text)
+        self._refresh_comments()
+        self._refresh_thumbnails()  # a form field may have been on other pages too
         self._render_current_page()
         return ok
+
+    def _redact_and_tell(self, rect: tuple[float, float, float, float], page: int) -> None:
+        """Black out a box, then say where the same words can still be read."""
+        text = self.engine.text_in(page, rect)
+        self.apply_redaction_rect(rect, page_idx=page)
+        found = self.engine.redaction_leftovers(text)
+        l = self._lang
+        places = [
+            words
+            for key, words in (
+                ("title", tr("thuộc tính tài liệu (tiêu đề, tác giả...)", "the document properties (title, author...)", "문서 속성(제목, 작성자 등)", lang=l)),
+                ("bookmarks", tr("mục lục", "the bookmarks", "책갈피", lang=l)),
+                ("pages", tr("chỗ khác trên các trang", "other places on the pages", "페이지의 다른 위치", lang=l)),
+            )
+            if key in found
+        ]
+        lines = []
+        if places:
+            lines.append(tr("Chữ vừa che vẫn còn trong: ", "The same words are still in: ", "같은 텍스트가 남아 있는 곳: ", lang=l) + ", ".join(places) + ".")
+            lines.append(tr("Dùng 'Tìm & Che mật' để xoá hết.", "Use 'Search & Redact' to remove them all.", "'검색 및 교정'으로 모두 제거하세요.", lang=l))
+        if "attachments" in found:
+            lines.append(self._attachments_warning())
+        if lines:
+            QMessageBox.warning(self, tr("Che mật", "Redaction", "교정", lang=l), "\n".join(lines))
+        else:
+            self.status_left.setText(tr("Đã xoá hẳn nội dung trong vùng che", "The content of the box was removed for good", "영역의 내용이 영구 삭제되었습니다", lang=l))
+
+    def _attachments_warning(self) -> str:
+        return tr(
+            "PDF có tệp đính kèm; nội dung bên trong các tệp đó chưa được kiểm tra.",
+            "The PDF has attached files; what is inside them was not checked.",
+            "PDF에 첨부 파일이 있으며 그 내용은 확인하지 않았습니다.",
+            lang=self._lang,
+        )
 
     def _delete_selected_annotation(self) -> None:
         it = self.comments_list.currentItem()
@@ -995,9 +1172,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         data = it.data(Qt.ItemDataRole.UserRole)
         if isinstance(data, tuple) and len(data) == 2:
             if self.engine.delete_annotation(int(data[0]), int(data[1])):
-                self._refresh_comments()
-                self._refresh_thumbnails()
-                self._render_current_page()
+                self._show_page_changed(int(data[0]))
 
     # ── Bookmarks & Organize Pages ───────────────────────────────────────
 
@@ -1047,8 +1222,8 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self._refresh_all()
         return True
 
-    def merge_from_path(self, other_path: str | Path) -> int:
-        added = self.engine.merge_pdf(other_path)
+    def merge_from_path(self, other_path: str | Path, password: str = "") -> int:
+        added = self.engine.merge_pdf(other_path, password)
         self._refresh_all()
         return added
 
@@ -1060,8 +1235,9 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def _prompt_merge_pdf(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(self, "Merge PDF", "", "PDF Files (*.pdf)")
-        if chosen:
-            added = self.merge_from_path(chosen)
+        password = self._ask_password(Path(chosen)) if chosen else None
+        if password is not None:
+            added = self.merge_from_path(chosen, password)
             self.status_left.setText(f"Merged +{added} pages")
 
     def _prompt_extract_pages(self) -> None:
@@ -1073,20 +1249,8 @@ class EPdfMainWindow(OfficeAppMainWindow):
         )
         if not ok or not spec.strip():
             return
-        indices: list[int] = []
-        for part in spec.split(","):
-            part = part.strip()
-            if "-" in part:
-                a_s, b_s = part.split("-", 1)
-                if a_s.strip().isdigit() and b_s.strip().isdigit():
-                    a, b = int(a_s.strip()), int(b_s.strip())
-                    for p1 in range(min(a, b), max(a, b) + 1):
-                        indices.append(p1 - 1)
-            elif part.isdigit():
-                indices.append(int(part) - 1)
-        if not indices:
-            return
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Extracted PDF", "extracted.pdf", "PDF Files (*.pdf)")
+        indices = parse_page_list(spec, self.engine.page_count)
+        dest = self._ask_new_file("Save Extracted PDF", "extracted.pdf")
         if dest:
             self.engine.extract_pages(indices, dest)
             self.status_left.setText(f"Extracted {len(indices)} pages -> {Path(dest).name}")
@@ -1166,24 +1330,21 @@ class EPdfMainWindow(OfficeAppMainWindow):
         )
         if not ok or not pw:
             return
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Encrypted PDF", "protected.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_and_write("Save Encrypted PDF", "protected.pdf", lambda to: self.encrypt_to_path(to, pw), password=pw)
         if dest:
-            self.encrypt_to_path(dest, pw)
             self.status_left.setText(f"Encrypted AES-256 -> {Path(dest).name}")
 
     def _prompt_decrypt(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Unlocked PDF", "unlocked.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_and_write("Save Unlocked PDF", "unlocked.pdf", self.engine.decrypt_save, password="")
         if dest:
-            self.engine.decrypt_save(dest)
             self.status_left.setText(f"Unlocked -> {Path(dest).name}")
 
     def compress_to_path(self, dest: str | Path) -> Path:
         return self.engine.compress_save(dest)
 
     def _prompt_compress(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Compressed PDF", "optimized.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_and_write("Save Compressed PDF", "optimized.pdf", self.compress_to_path)
         if dest:
-            self.compress_to_path(dest)
             self.status_left.setText(f"Optimized PDF -> {Path(dest).name}")
 
     # ── Round 18 Pro PDF Actions (Forms, Flatten, X.509 Seal, Bates, Crop, Summary, Diff) ──
@@ -1241,24 +1402,32 @@ class EPdfMainWindow(OfficeAppMainWindow):
             if dlg.exec() == QDialog.DialogCode.Accepted and ed_new.text().strip():
                 self.add_form_field_current((60, 220, 300, 244), ed_new.text().strip(), value=ed_val.text(), label=ed_new.text().strip())
             return
+        box = QWidget(dlg)
+        rows = QFormLayout(box)
         for f in fields:
-            if str(f["type"]).lower() == "checkbox":
-                cb = QCheckBox(dlg)
-                cb.setChecked(bool(f["value"]))
-                form.addRow(f"[p.{f['page_idx'] + 1}] {f['name']}:", cb)
-                editors.append((int(f["page_idx"]), str(f["name"]), cb))
+            kind = str(f["type"]).lower()
+            if kind == "checkbox":
+                ed: QWidget = QCheckBox(box)
+                ed.setChecked(bool(f["value"]))
             else:
-                ed = QLineEdit(str(f["value"] or ""), dlg)
-                form.addRow(f"[p.{f['page_idx'] + 1}] {f['name']}:", ed)
-                editors.append((int(f["page_idx"]), str(f["name"]), ed))
+                ed = QLineEdit(str(f["value"] or ""), box)
+            ed.setEnabled(not f["readonly"] and kind in ("checkbox", "text", "combobox"))
+            rows.addRow(f"[p.{f['page_idx'] + 1}] {f['name']}:", ed)
+            editors.append((int(f["page_idx"]), str(f["name"]), ed))
+        area = QScrollArea(dlg)
+        area.setWidgetResizable(True)
+        area.setMinimumWidth(420)
+        area.setWidget(box)
+        form.addRow(area)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dlg)
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
         form.addRow(btns)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            for pno, fname, wdg in editors:
+            for f, (pno, fname, wdg) in zip(fields, editors):
                 val = wdg.isChecked() if isinstance(wdg, QCheckBox) else wdg.text()
-                self.engine.set_form_field(pno, fname, val)
+                if val != (bool(f["value"]) if isinstance(wdg, QCheckBox) else str(f["value"] or "")):
+                    self.engine.set_form_field(pno, fname, val)
             self._refresh_thumbnails()
             self._render_current_page()
 
@@ -1266,10 +1435,9 @@ class EPdfMainWindow(OfficeAppMainWindow):
         return self.engine.flatten_pdf(dest)
 
     def _prompt_flatten_pdf(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Flattened PDF", "flattened.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_and_write("Save Flattened PDF", "flattened.pdf", self.flatten_to_path)
         if dest:
-            out = self.flatten_to_path(dest)
-            self.status_left.setText(f"Flattened PDF -> {out.name}")
+            self.status_left.setText(f"Flattened PDF -> {Path(dest).name}")
 
     def apply_bates(self, prefix: str = "HMS-", start_num: int = 1, digits: int = 6) -> list[str]:
         codes = self.engine.apply_bates_numbering(prefix, start_num, digits)
@@ -1318,14 +1486,15 @@ class EPdfMainWindow(OfficeAppMainWindow):
             out, cnt = self.export_comments_summary(dest)
             self.status_left.setText(f"Exported {cnt} comments -> {out.name}")
 
-    def compare_with_pdf(self, other_path: str | Path) -> dict[str, Any]:
-        return self.engine.compare_pdf_text(other_path)
+    def compare_with_pdf(self, other_path: str | Path, password: str = "") -> dict[str, Any]:
+        return self.engine.compare_pdf_text(other_path, password)
 
     def _prompt_compare_pdf(self) -> None:
         other, _ = QFileDialog.getOpenFileName(self, "Select PDF to Compare", "", "PDF Files (*.pdf)")
-        if not other:
+        password = self._ask_password(Path(other)) if other else None
+        if password is None:
             return
-        res = self.compare_with_pdf(other)
+        res = self.compare_with_pdf(other, password)
         if res["identical"]:
             msg = tr("Hai tệp PDF có nội dung văn bản giống hệt nhau.", "Both PDFs have identical text content.", "두 PDF의 텍스트 내용이 동일합니다.", lang=self._lang)
         else:
@@ -1341,11 +1510,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         rect: tuple[float, float, float, float] = (360.0, 720.0, 550.0, 784.0),
         reason: str = "Approved & Cryptographically Sealed",
     ) -> dict[str, Any]:
-        info = self.engine.sign_pdf_cryptographic(self.current_page, rect, cert_p12_path, password, dest, reason=reason)
-        self._refresh_comments()
-        self._refresh_thumbnails()
-        self._render_current_page()
-        return info
+        return self.engine.sign_pdf_cryptographic(self.current_page, rect, cert_p12_path, password, dest, reason=reason)
 
     def verify_signature(self, path: str | Path | None = None) -> dict[str, Any]:
         return self.engine.verify_pdf_signature(path)
@@ -1359,23 +1524,55 @@ class EPdfMainWindow(OfficeAppMainWindow):
         )
         if not ok or not signer.strip():
             return
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Signed PDF", "signed_x509.pdf", "PDF Files (*.pdf)")
-        if not dest:
-            return
-        p12_path = Path(dest).with_suffix(".p12")
-        self.engine.generate_self_signed_p12(p12_path, signer.strip(), "hms-seal")
-        info = self.sign_cryptographic_to_path(p12_path, "hms-seal", dest)
-        self.status_left.setText(f"X.509 Sealed: {info['signer']} [{info['cert_sha256'][:10]}]")
+        w_pt, h_pt = self.engine.get_page_size_pt(self.current_page)
+        rect = (max(0.0, w_pt - 235), max(0.0, h_pt - 122), w_pt - 45, h_pt - 58)
+
+        def sign(dest: str) -> None:
+            identity = load_identity(self._paths.data_dir / "signing", signer.strip())
+            info = self.engine.sign_pdf_pades(self.current_page, rect, None, "", dest, identity=identity)
+            self.status_left.setText(
+                tr("Đã ký số", "Signed", "서명됨", lang=self._lang) + f": {info['signer']} [{info['cert_sha256'][:10]}] -> {Path(dest).name}"
+            )
+
+        self._ask_and_write("Save Signed PDF", "signed_x509.pdf", sign)
 
     def _prompt_verify_sig(self) -> None:
-        res = self.verify_signature()
+        l = self._lang
+        # A signature covers the bytes of the file, so the file is checked and not what is on the screen
+        on_disk = self.engine.path if self.engine.path is not None and self.engine.path.is_file() else None
+        res = self.verify_pades_byterange(on_disk) if on_disk is not None else {"signed": False}
         if not res["signed"]:
-            msg = tr("Tài liệu chưa có niêm phong ký số X.509 HMS-EPDF.", "No HMS-EPDF X.509 cryptographic seal found.", "X.509 서명이 없습니다.", lang=self._lang)
+            res = self.verify_signature()
+        if not res["signed"]:
+            msg = tr(
+                "Không tìm thấy chữ ký số nào mà chương trình này kiểm tra được.",
+                "No digital signature that this program can check was found.",
+                "이 프로그램이 확인할 수 있는 전자 서명이 없습니다.",
+                lang=l,
+            )
         elif res["valid"]:
-            msg = f"HỢP LỆ (VALID)\nSigner: {res['signer']}\nSHA-256: {res['cert_sha256'][:24]}...\nSigned: {res['signed_at']}"
+            msg = tr(
+                "HỢP LỆ: tệp không thay đổi từ khi ký.\nTên người ký do người ký tự ghi, chưa có cơ quan chứng thực nào xác nhận ở đây.",
+                "VALID: the file has not changed since it was signed.\nThe signer's name was written by the signer; no authority was asked to confirm it.",
+                "유효함: 서명 이후 파일이 변경되지 않았습니다.\n서명자 이름은 서명자가 직접 입력한 것이며 인증 기관의 확인을 거치지 않았습니다.",
+                lang=l,
+            )
+            if not res.get("pictures_checked", True):
+                msg += "\n" + tr(
+                    "Con dấu kiểu cũ này không kiểm tra nội dung hình ảnh.",
+                    "This old kind of seal does not check what the pictures show.",
+                    "이 이전 방식의 서명은 그림 내용을 확인하지 않습니다.",
+                    lang=l,
+                )
+            if self._dirty:
+                msg += "\n" + tr("Các thay đổi chưa lưu không nằm trong chữ ký.", "Your unsaved changes are not covered.", "저장하지 않은 변경 내용은 포함되지 않습니다.", lang=l)
+        elif res.get("digest_ok") or (not res["tampered"]):
+            msg = tr("KHÔNG XÁC NHẬN ĐƯỢC chữ ký.", "The signature CANNOT BE CONFIRMED.", "서명을 확인할 수 없습니다.", lang=l)
         else:
-            msg = f"CẢNH BÁO BỊ THAY ĐỔI (TAMPERED={res['tampered']}, SIG_OK={res['sig_ok']})\nSigner: {res['signer']}"
-        QMessageBox.information(self, tr("Kiểm tra Chữ ký số X.509", "Verify X.509 Seal", "X.509 서명 검증", lang=self._lang), msg)
+            msg = tr("CẢNH BÁO: tệp ĐÃ BỊ THAY ĐỔI sau khi ký.", "WARNING: the file WAS CHANGED after it was signed.", "경고: 서명 후 파일이 변경되었습니다.", lang=l)
+        if res["signed"] and res["signer"]:
+            msg += f"\n\n{tr('Người ký', 'Signer', '서명자', lang=l)}: {res['signer']}\nSHA-256: {res['cert_sha256'][:24]}..."
+        QMessageBox.information(self, tr("Kiểm tra Chữ ký số X.509", "Verify X.509 Seal", "X.509 서명 검증", lang=l), msg)
 
     def export_to_docx(self, dest: str | Path) -> Path:
         return self.engine.export_to_docx(dest)
@@ -1497,9 +1694,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         """Permanently redact all plain-text or regex matches across every page."""
         cnt = self.engine.redact_search_text(query, regex=regex, label=label)
         if cnt > 0:
-            self.set_dirty(True)
-            self._refresh_thumbnails()
-            self._render_current_page()
+            self._refresh_all()
         self.status_left.setText(
             tr(f"Đã che mật vĩnh viễn {cnt} vị trí khớp '{query}'", f"Permanently redacted {cnt} match(es) for '{query}'", f"'{query}' {cnt}건 영구 교정됨", lang=self._lang)
         )
@@ -1512,7 +1707,30 @@ class EPdfMainWindow(OfficeAppMainWindow):
             tr("Nhập từ khoá cần che mật vĩnh viễn:", "Enter text to permanently redact across all pages:", "영구 교정할 텍스트 입력:", lang=self._lang),
         )
         if ok and txt.strip():
-            self.redact_search_text(txt.strip())
+            cnt = self.redact_search_text(txt.strip())
+            l = self._lang
+            lines = [
+                tr(
+                    f"Đã xoá hẳn {cnt} chỗ (trang, ô biểu mẫu, chú thích, thuộc tính, mục lục).",
+                    f"{cnt} place(s) removed for good (pages, form fields, comments, properties, bookmarks).",
+                    f"{cnt}곳을 영구 삭제했습니다(페이지, 양식, 주석, 속성, 책갈피).",
+                    lang=l,
+                )
+                if cnt
+                else tr("Không tìm thấy từ khoá này.", "These words were not found.", "해당 텍스트를 찾을 수 없습니다.", lang=l)
+            ]
+            if self.engine.has_pictures():
+                lines.append(
+                    tr(
+                        "Chữ nằm trong hình ảnh (trang quét) không tìm được nếu chưa chạy OCR; hãy xem lại và che bằng chuột.",
+                        "Words inside pictures (scanned pages) are not found without OCR; look at them and redact them with the mouse.",
+                        "그림(스캔 페이지) 속 글자는 OCR 없이는 찾을 수 없습니다. 직접 확인하고 마우스로 교정하세요.",
+                        lang=l,
+                    )
+                )
+            if self.engine.list_attachments():
+                lines.append(self._attachments_warning())
+            QMessageBox.information(self, tr("Tìm & Che mật toàn tài liệu", "Search & Redact All Pages", "전체 검색 및 교정", lang=l), "\n\n".join(lines))
 
     def extract_images_to(self, dest_dir: str | Path) -> list[Path]:
         outs = self.engine.extract_images(dest_dir)
@@ -1585,9 +1803,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         return res
 
     def _prompt_sanitize_pdf(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "Save Sanitized PDF", "sanitized.pdf", "PDF Files (*.pdf)")
-        if dest:
-            self.sanitize_pdf(dest)
+        self._ask_and_write("Save Sanitized PDF", "sanitized.pdf", self.sanitize_pdf)
 
     def extract_tables(self, page_idx: int | None = None) -> list[dict[str, Any]]:
         return self.engine.extract_tables(page_idx=page_idx)
@@ -1626,27 +1842,10 @@ class EPdfMainWindow(OfficeAppMainWindow):
         files, _ = QFileDialog.getOpenFileNames(self, "Select Images to Combine as PDF", "", "Images (*.png *.jpg *.jpeg *.bmp)")
         if not files:
             return
-        dest, _ = QFileDialog.getSaveFileName(self, "Save PDF from Images", "images.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_new_file("Save PDF from Images", "images.pdf")
         if dest:
             PdfDocumentEngine.create_from_images(files, dest)
-            self.open_path(dest)
-
-    def print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        painter = QPainter(printer)
-        try:
-            for idx in range(self.engine.page_count):
-                if idx > 0:
-                    printer.newPage()
-                qimg = self.engine.render_page_qimage(idx, zoom=2.0)
-                target = painter.viewport()
-                scaled = qimg.scaled(target.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                painter.drawImage(0, 0, scaled)
-        finally:
-            painter.end()
+            self.open_document_path(dest)
 
     # ── Round 22 Pro PDF Wrappers ────────────────────────────────────────
 
@@ -1680,7 +1879,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         return res
 
     def _prompt_nup_pdf(self) -> None:
-        dest, _ = QFileDialog.getSaveFileName(self, "Lưu PDF ghép 2-Up", "nup_2x1.pdf", "PDF Files (*.pdf)")
+        dest = self._ask_new_file("Lưu PDF ghép 2-Up", "nup_2x1.pdf")
         if dest:
             self.create_nup_pdf(dest, cols=2, rows=1)
 
@@ -1903,7 +2102,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             "epdf.new": lambda: self._handle_new_template("blank"),
             "epdf.open": self._open_dialog,
             "epdf.save": lambda: self.save_document(),
-            "epdf.save_as": self._save_as_dialog,
+            "epdf.save_as": self.save_document_as,
             "epdf.fit_width": self.fit_width,
             "epdf.fit_page": self.fit_page,
             "epdf.zoom_in": lambda: self.set_zoom(self.zoom + 0.15),
@@ -1967,7 +2166,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         }
         fn = dispatch.get(cmd_id)
         if fn is not None:
-            fn()
+            self._run(fn)
 
     # ── Round 28 Acrobat Pro Parity Wrappers ──
 
@@ -1982,7 +2181,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
     ) -> dict[str, Any]:
         res = self.engine.redact_pii_patterns(categories=categories, pages=pages)
         if res.get("redacted_hits"):
-            self._dirty = True
+            self.set_dirty(True)
             self._refresh_all()
         return res
 
@@ -1993,7 +2192,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def reset_page_crop_to_media(self, pages: list[int] | None = None) -> int:
         cnt = self.engine.reset_page_crop_to_media(pages=pages)
         if cnt:
-            self._dirty = True
+            self.set_dirty(True)
             self._refresh_all()
         return cnt
 
@@ -2003,7 +2202,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def import_bookmarks_json(self, items: list[dict[str, Any]]) -> int:
         cnt = self.engine.import_bookmarks_json(items)
         if cnt:
-            self._dirty = True
+            self.set_dirty(True)
             self._refresh_bookmarks()
         return cnt
 
@@ -2021,7 +2220,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
     def import_annotations_xfdf(self, src: str | Path) -> dict[str, Any]:
         res = self.engine.import_annotations_xfdf(src)
         if res.get("imported"):
-            self._dirty = True
+            self.set_dirty(True)
             self._refresh_all()
         return res
 
@@ -2056,7 +2255,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         properties: dict[str, str],
     ) -> dict[str, Any]:
         res = self.engine.embed_xmp_custom_metadata(namespace_prefix, namespace_uri, properties)
-        self._dirty = True
+        self.set_dirty(True)
         return res
 
     def extract_xmp_custom_metadata(self, namespace_uri: str = "") -> dict[str, Any]:
@@ -2081,7 +2280,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             size_pt=size_pt,
             caption=caption,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2089,7 +2288,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def add_named_destination(self, page_idx: int, name: str, y_pt: float = 0.0) -> dict[str, Any]:
         res = self.engine.add_named_destination(page_idx, name, y_pt=y_pt)
-        self._dirty = True
+        self.set_dirty(True)
         return res
 
     def list_named_destinations(self) -> list[dict[str, Any]]:
@@ -2116,7 +2315,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             color_rgb=color_rgb,
             fontsize=fontsize,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2182,7 +2381,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             margin_pt=margin_pt,
             color_rgb=color_rgb,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2208,7 +2407,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
         desc: str = "",
     ) -> dict[str, Any]:
         res = self.engine.embed_file_attachment(file_path, name=name, desc=desc)
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2220,7 +2419,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def set_page_labels_numbering(self, rules: list[dict[str, Any]]) -> dict[str, Any]:
         res = self.engine.set_page_labels_numbering(rules)
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2244,7 +2443,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             fontsize=fontsize,
             margin_pt=margin_pt,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2264,7 +2463,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             bottom_pt=bottom_pt,
             pages=pages,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2286,7 +2485,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             size_pt=size_pt,
             label=label,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2295,13 +2494,13 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
     def sanitize_remove_pdf_metadata_and_scripts(self) -> dict[str, Any]:
         res = self.engine.sanitize_remove_pdf_metadata_and_scripts()
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
     def reorder_and_duplicate_pages(self, page_sequence: list[int]) -> dict[str, Any]:
         res = self.engine.reorder_and_duplicate_pages(page_sequence)
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2333,7 +2532,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             height_pt=height_pt,
             margin_pt=margin_pt,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2352,7 +2551,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             step_pt=step_pt,
             show_rulers=show_rulers,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2395,7 +2594,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             accent_rgb=accent_rgb,
             page_idx=page_idx,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2439,7 +2638,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             stamp_text=stamp_text,
             pages=pages,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2467,7 +2666,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             accent_rgb=accent_rgb,
             page_idx=page_idx,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2483,7 +2682,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             bake_widgets=bake_widgets,
             bake_annots=bake_annots,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2529,7 +2728,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             text_rgb=text_rgb,
             pages=pages,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2573,7 +2772,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             band_height_pt=band_height_pt,
             pages=pages,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2599,7 +2798,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             location=location,
             timestamp_utc=timestamp_utc,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2669,7 +2868,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
             attachments,
             dest_pdf=dest_pdf,
         )
-        self._dirty = True
+        self.set_dirty(True)
         self._refresh_all()
         return res
 
@@ -2958,6 +3157,5 @@ class EPdfMainWindow(OfficeAppMainWindow):
         self.set_dirty(True)
         return res
 
-    def closeEvent(self, event: Any) -> None:
+    def on_window_closed(self) -> None:
         self.engine.close()
-        super().closeEvent(event)

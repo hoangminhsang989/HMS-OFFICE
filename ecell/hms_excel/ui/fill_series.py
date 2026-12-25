@@ -176,6 +176,7 @@ def resolve_series_fill_values(
     dst_offsets: list[int],
     *,
     invert_copy_series: bool = False,
+    is_date: bool = False,
 ) -> list[str] | None:
     """Resolve auto-fill values for ``dst_offsets`` (0-based relative to ``src_items[0]``).
 
@@ -207,8 +208,8 @@ def resolve_series_fill_values(
             if all(abs((nums[i] - nums[i - 1]) - step) <= 1e-9 for i in range(1, n)):
                 return [format_fill_number(nums[0] + step * off) for off in dst_offsets]
             return None
-        # Single number repeats by default, or increments by +1 when Ctrl+Drag is held
-        if invert_copy_series:
+        # A single number repeats by default and a date goes on day by day; Ctrl+Drag does the other
+        if invert_copy_series != is_date:
             return [format_fill_number(nums[0] + float(off)) for off in dst_offsets]
         return None
 

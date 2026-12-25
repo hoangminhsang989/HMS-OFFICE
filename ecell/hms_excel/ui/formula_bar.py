@@ -211,6 +211,7 @@ class FormulaTextEdit(QPlainTextEdit):
             if res is not None:
                 new_text, _s, e = res
                 self.setPlainText(new_text)
+                self.document().setModified(True)
                 next_cur = self.textCursor()
                 next_cur.setPosition(min(e, len(new_text)))
                 self.setTextCursor(next_cur)
@@ -232,6 +233,7 @@ class FormulaTextEdit(QPlainTextEdit):
             Qt.Key.Key_Meta,
         ):
             self._point_ref_span = None
+            self._formula_edit_active = True
         super().keyPressEvent(event)
 
 
@@ -711,6 +713,10 @@ class FormulaBar(QWidget):
                     is not None
                 ):
                     return
+            if fw is self._grid_canvas or fw is self.name_box:
+                self.commit_pending()
+        elif self.fx_input.document().isModified():
+            return  # only another program was brought to the front
         self.fx_input._formula_edit_active = False
         self.screen_tip.dismiss()
         if self._grid_canvas is not None and not self._grid_canvas.is_editing():
@@ -927,6 +933,7 @@ class FormulaBar(QWidget):
             self._grid_canvas.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _on_commit_clicked(self) -> None:
+        self.fx_input.document().setModified(False)
         self.fx_input._formula_edit_active = False
         self.fx_input._point_ref_span = None
         self.screen_tip.dismiss()
@@ -941,12 +948,14 @@ class FormulaBar(QWidget):
         elif self._bridge is not None:
             r, c = self._bridge.active_cell()
             if self._bridge.is_cell_editable(r, c):
-                if self._bridge.get_r1c1_mode():
-                    self._bridge.set_cell_input_r1c1(r, c, text)
-                else:
-                    self._bridge.set_cell_input(r, c, text)
+                self._bridge.enter_user_texts([(r, c, text)])
             else:
                 self._sync_from_bridge()
+
+    def commit_pending(self) -> None:
+        """Enter what was typed here but not yet confirmed, as Excel does on any other command."""
+        if self.fx_input._formula_edit_active and self.fx_input.document().isModified():
+            self._on_commit_clicked()
 
     def _on_batch_commit_clicked(self) -> None:
         self.fx_input._formula_edit_active = False
@@ -954,6 +963,7 @@ class FormulaBar(QWidget):
         self.screen_tip.dismiss()
         if self._grid_canvas is not None:
             self._grid_canvas.set_active_formula_text(None)
+        self.fx_input.document().setModified(False)
         text = self.fx_input.toPlainText()
         self.batch_formula_committed.emit(text)
         if self._grid_canvas is not None:

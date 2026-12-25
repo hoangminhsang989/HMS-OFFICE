@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_office.branding import app_default_doc_title, app_tagline, get_app_spec, load_suite_recent_files
-from hms_office.common.i18n import SUPPORTED_LANGUAGES, get_suite_language, t
+from hms_office.common.i18n import SUPPORTED_LANGUAGES, get_suite_language, t, tr
 from hms_office.common.icons import load_app_icon, load_branding_pixmap
 from hms_office.common.theme import OfficeThemePalette, build_palette, ui_font
 
@@ -498,6 +498,29 @@ class OfficeBackstageView(QWidget):
             "orientation": str(self.print_orient_combo.currentData() or "portrait"),
             "margins": str(self.print_margins_combo.currentData() or "normal"),
         }
+
+    def set_document_paper(self, width_mm: float, height_mm: float, *, lang: str | None = None) -> None:
+        """Start the print page with the paper of the document."""
+        combo = self.print_paper_combo
+        old = combo.findData("document")
+        if old >= 0:
+            combo.removeItem(old)
+        short, long = sorted((width_mm, height_mm))
+        known = {"a4": (210.0, 297.0), "letter": (215.9, 279.4), "a5": (148.0, 210.0)}
+        key = next((k for k, (s, g) in known.items() if abs(s - short) < 2 and abs(g - long) < 2), "document")
+        if key == "document":
+            combo.addItem(tr("Theo tài liệu", "As in the document", "문서와 동일", lang=lang) + f" ({short:.0f} × {long:.0f} mm)", key)
+        combo.setCurrentIndex(combo.findData(key))
+        self.print_orient_combo.setCurrentIndex(self.print_orient_combo.findData("landscape" if width_mm > height_mm else "portrait"))
+
+    def hide_sections(self, *names: str) -> None:
+        """For a window without documents of its own."""
+        for button, key in zip(self._nav_buttons, self._nav_keys):
+            button.setVisible(key.rpartition(".")[2] not in names)
+        self._info_save_tile.setVisible("save" not in names)
+        self._info_saveas_tile.setVisible("save_as" not in names)
+        self._info_pdf_tile.setVisible("save_as" not in names)
+        self._info_print_tile.setVisible("print" not in names)
 
     def set_theme_value(self, theme_name: str) -> None:
         with QSignalBlocker(self.theme_combo):

@@ -7,23 +7,43 @@ import csv
 import ctypes
 import ctypes.wintypes as wt
 import datetime as _dt
-from email import policy
 from email.message import EmailMessage
-from email.parser import BytesParser
+from email.utils import format_datetime, formatdate, make_msgid, parseaddr
+import hashlib
 import imaplib
 import json
 from pathlib import Path
 import re
+import shutil
 import smtplib
 import sqlite3
+import ssl
 import sys
-from typing import Any
+from typing import Any, Callable, NamedTuple, TypeVar
 import uuid
 
 import hms_office_core
 
+from hms_office.common.i18n import tr
+from hms_office.common.safe_files import atomic_path
 from hms_office.outlok.ics_timezones import occurrence_uid, read_calendar
+from hms_office.outlok.mime import ReadMail, file_name, local_time, parse_addresses, read_mail, split_mbox, unique_file_names
 from hms_office.outlok.recurrence import add_months, occurrence_dates
+
+_Client = TypeVar("_Client", imaplib.IMAP4, smtplib.SMTP)
+_NETWORK_TIMEOUT = 20  # seconds without an answer
+
+
+class SyncResult(NamedTuple):
+    new: int
+    older_left: bool  # mails before the oldest one fetched are still only on the server
+    missed: int  # mails the server did not hand over; asked for again next time
+
+
+class SentMail(NamedTuple):
+    msg_id: int
+    refused: list[str]  # receivers the server did not accept
+    files_kept: bool  # the copy in "Sent" has its attachments
 
 
 def dpapi_protect(secret: str) -> str:
@@ -366,9 +386,22 @@ class OutlokStore:
             ("scheduled_at", "TEXT NOT NULL DEFAULT ''"),
             ("read_receipt_requested", "INTEGER NOT NULL DEFAULT 0"),
             ("read_receipt_at", "TEXT NOT NULL DEFAULT ''"),
+            ("message_id", "TEXT NOT NULL DEFAULT ''"),
+            # 0 for mails of older versions, which stored them without attachments, CC and format
+            ("fully_read", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col_name not in existing_cols:
                 c.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
+        # Older versions kept the date as the mail had it (Fri, 25 Dec 2026 08:00:00 +0700), which cannot be sorted
+        for r in c.execute("SELECT id, sent_at FROM messages WHERE sent_at GLOB '*[A-Z][a-z][a-z] *:*'").fetchall():
+            c.execute("UPDATE messages SET sent_at=? WHERE id=?", (local_time(r["sent_at"]), r["id"]))
+        acc_cols = {str(r["name"]) for r in c.execute("PRAGMA table_info(accounts)").fetchall()}
+        for col_name, col_def in (
+            ("allow_own_cert", "INTEGER NOT NULL DEFAULT 0"),
+            ("cert_pins", "TEXT NOT NULL DEFAULT '{}'"),
+        ):
+            if col_name not in acc_cols:
+                c.execute(f"ALTER TABLE accounts ADD COLUMN {col_name} {col_def}")
         ev_cols = {str(r["name"]) for r in c.execute("PRAGMA table_info(events)").fetchall()}
         for col_name, col_def in (
             ("rrule", "TEXT NOT NULL DEFAULT ''"),
@@ -427,7 +460,10 @@ class OutlokStore:
         flagged: int = 0,
         attachments: list[str] | None = None,
         uid: str | None = None,
+        message_id: str = "",
+        fully_read: bool = False,
     ) -> int:
+        """Store a mail and return its id, or 0 if one with this ``uid`` is already there."""
         # Apply automated rules for Inbox arrivals
         if folder == "Inbox":
             for rule in self.list_rules():
@@ -439,7 +475,7 @@ class OutlokStore:
                         flagged = 1
                     break
         cur = self.conn.execute(
-            "INSERT OR IGNORE INTO messages(uid, folder, subject, sender, recipients, cc, bcc, importance, sent_at, body, is_html, is_read, flagged, attachments_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO messages(uid, folder, subject, sender, recipients, cc, bcc, importance, sent_at, body, is_html, is_read, flagged, attachments_json, message_id, fully_read) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 uid or uuid.uuid4().hex,
                 folder,
@@ -455,10 +491,37 @@ class OutlokStore:
                 is_read,
                 flagged,
                 json.dumps(attachments or [], ensure_ascii=False),
+                message_id,
+                1 if fully_read else 0,
             ),
         )
         self.conn.commit()
-        return int(cur.lastrowid or 0)
+        return int(cur.lastrowid or 0) if cur.rowcount > 0 else 0
+
+    def store_read_mail(self, mail: ReadMail, folder: str, uid: str | None = None) -> int:
+        """Store a mail from outside together with its attachments."""
+        mid = self.add_message(
+            folder=folder,
+            subject=mail.subject or "(Không tiêu đề)",
+            sender=mail.sender,
+            recipients=mail.recipients,
+            cc=mail.cc,
+            importance=mail.importance,
+            sent_at=mail.sent_at,
+            body=mail.body,
+            is_html=mail.is_html,
+            is_read=0,
+            uid=uid,
+            message_id=mail.message_id,
+            fully_read=True,
+        )
+        if mid and mail.attachments:
+            try:
+                self.set_attachments(mid, mail.attachments)
+            except OSError:
+                self.purge_message(mid)
+                raise
+        return mid
 
     def list_messages(self, folder: str = "Inbox", query: str = "") -> list[dict[str, Any]]:
         q = query.strip()
@@ -659,26 +722,17 @@ class OutlokStore:
     def purge_message(self, msg_id: int) -> None:
         self.conn.execute("DELETE FROM messages WHERE id=?", (msg_id,))
         self.conn.commit()
-        att_dir = self.attachments_dir / str(int(msg_id))
-        if att_dir.is_dir():
-            import shutil
-
-            shutil.rmtree(att_dir, ignore_errors=True)
+        shutil.rmtree(self.attachments_dir / str(int(msg_id)), ignore_errors=True)
 
     @property
     def attachments_dir(self) -> Path:
         return self.db_path.parent / "attachments"
 
-    @staticmethod
-    def _safe_attachment_name(name: str) -> str:
-        clean = Path(name or "attachment.bin").name.strip()
-        return clean or "attachment.bin"
-
     def store_attachment_bytes(self, msg_id: int, filename: str, raw: bytes) -> Path:
-        safe = self._safe_attachment_name(filename)
-        dst = self.attachments_dir / str(int(msg_id)) / safe
+        dst = self.attachments_dir / str(int(msg_id)) / file_name(filename)
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.write_bytes(raw)
+        with atomic_path(dst) as tmp:
+            tmp.write_bytes(raw)
         return dst
 
     def store_attachment_files(self, msg_id: int, paths: list[Path]) -> list[str]:
@@ -689,9 +743,33 @@ class OutlokStore:
                 saved.append(p.name)
         return saved
 
+    def set_attachments(self, msg_id: int, items: list[tuple[str, bytes]], missing: list[str] | None = None) -> list[str]:
+        """Make ``items`` the attachments of a message, each under a name of its own that Windows permits.
+
+        ``missing`` are names still to be shown although their files are gone.
+        """
+        names = unique_file_names([name for name, _ in items])
+        for name, (_, raw) in zip(names, items):
+            self.store_attachment_bytes(msg_id, name, raw)
+        self.conn.execute(
+            "UPDATE messages SET attachments_json=? WHERE id=?",
+            (json.dumps([*names, *(missing or [])], ensure_ascii=False), int(msg_id)),
+        )
+        self.conn.commit()
+        kept = {n.casefold() for n in names}
+        folder = self.attachments_dir / str(int(msg_id))
+        for old in folder.iterdir() if folder.is_dir() else ():
+            if old.is_file() and old.name.casefold() not in kept:
+                old.unlink(missing_ok=True)
+        return names
+
     def get_attachment_path(self, msg_id: int, filename: str) -> Path | None:
-        cand = self.attachments_dir / str(int(msg_id)) / self._safe_attachment_name(filename)
-        return cand if cand.is_file() else None
+        folder = self.attachments_dir / str(int(msg_id))
+        # Older versions kept the name as it came, e.g. longer than now
+        for name in (file_name(filename), Path(filename).name):
+            if name and (folder / name).is_file():
+                return folder / name
+        return None
 
     def save_attachment_to(self, msg_id: int, filename: str, dest: Path) -> bool:
         src = self.get_attachment_path(msg_id, filename)
@@ -713,8 +791,7 @@ class OutlokStore:
         dest_dir.mkdir(parents=True, exist_ok=True)
         saved: list[Path] = []
         for fn in names:
-            safe = self._safe_attachment_name(str(fn))
-            out_p = dest_dir / safe
+            out_p = dest_dir / file_name(str(fn))
             if self.save_attachment_to(int(msg_id), str(fn), out_p):
                 saved.append(out_p)
         return saved
@@ -863,9 +940,10 @@ class OutlokStore:
         return int(cur.rowcount or 0)
 
     def empty_trash(self) -> int:
-        cur = self.conn.execute("DELETE FROM messages WHERE folder='Trash'")
-        self.conn.commit()
-        return int(cur.rowcount or 0)
+        ids = [int(r["id"]) for r in self.conn.execute("SELECT id FROM messages WHERE folder='Trash'").fetchall()]
+        for mid in ids:
+            self.purge_message(mid)
+        return len(ids)
 
     def unread_counts_by_folder(self) -> dict[str, int]:
         rows = self.conn.execute(
@@ -888,39 +966,13 @@ class OutlokStore:
         if row and row["folder"] != "Trash":
             self.move_message(msg_id, "Trash")
         else:
-            self.conn.execute("DELETE FROM messages WHERE id=?", (msg_id,))
-            self.conn.commit()
+            self.purge_message(msg_id)
 
     def import_eml_file(self, path: Path, folder: str = "Inbox") -> int:
-        msg = BytesParser(policy=policy.default).parsebytes(path.read_bytes())
-        body = ""
-        is_html = False
-        best = msg.get_body(preferencelist=("plain", "html"))
-        if best is not None:
-            body = str(best.get_content())
-            is_html = best.get_content_subtype() == "html"
-        att_items: list[tuple[str, bytes]] = []
-        for idx, part in enumerate(msg.iter_attachments(), 1):
-            fname = str(part.get_filename() or f"attachment_{idx}.bin")
-            raw = part.get_payload(decode=True)
-            if isinstance(raw, (bytes, bytearray)):
-                att_items.append((fname, bytes(raw)))
-        mid = self.add_message(
-            folder=folder,
-            subject=self.decode_mime_header(str(msg.get("Subject") or "(Không tiêu đề)")),
-            sender=self.decode_mime_header(str(msg.get("From") or "")),
-            recipients=self.decode_mime_header(str(msg.get("To") or "")),
-            cc=self.decode_mime_header(str(msg.get("Cc") or "")),
-            importance=str(msg.get("Importance") or "Normal"),
-            sent_at=str(msg.get("Date") or ""),
-            body=body,
-            is_html=is_html,
-            is_read=0,
-            attachments=[name for name, _ in att_items],
-        )
-        for fname, raw in att_items:
-            self.store_attachment_bytes(mid, fname, raw)
-        return mid
+        raw = path.read_bytes()
+        if not raw.strip():
+            raise ValueError(tr("Tệp rỗng", "The file is empty", "빈 파일입니다"))
+        return self.store_read_mail(read_mail(raw), folder)
 
     def import_msg_file(self, path: Path, folder: str = "Inbox") -> int:
         parsed = json.loads(hms_office_core.outlok_read_msg_json(str(path)))
@@ -931,7 +983,9 @@ class OutlokStore:
         sent_at = raw_sent.replace("T", " ").rstrip("Z")[:16] if raw_sent else None
         imp_num = int(parsed.get("importance", 1) if parsed.get("importance") is not None else 1)
         imp_str = "High" if imp_num >= 2 else ("Low" if imp_num <= 0 else "Normal")
-        return self.add_message(
+        names = [str(n) for n in parsed.get("attachment_names") or []]
+        files = [(name, bytes(raw)) for name, raw in hms_office_core.outlok_read_msg_attachments(str(path))]
+        mid = self.add_message(
             folder=folder,
             subject=parsed.get("subject") or path.stem,
             sender=f"{parsed.get('sender_name', '')} <{parsed.get('sender_email', '')}>".strip(),
@@ -942,22 +996,31 @@ class OutlokStore:
             body=body_html if use_html else body_text,
             is_html=use_html,
             is_read=0,
-            attachments=parsed.get("attachment_names") or [],
+            attachments=names,
+            message_id=str(parsed.get("message_id") or ""),
         )
+        if files:
+            stored = {name for name, _ in files}
+            self.set_attachments(mid, files, missing=[n for n in names if n not in stored])
+        return mid
 
     def export_eml_file(self, msg_id: int, dest: Path) -> None:
         row = self.conn.execute("SELECT * FROM messages WHERE id=?", (msg_id,)).fetchone()
         if not row:
             return
         em = EmailMessage()
-        em["Subject"] = row["subject"]
+        em["Subject"] = " ".join(str(row["subject"]).splitlines())
         em["From"] = row["sender"]
         em["To"] = row["recipients"]
         if row["cc"]:
             em["Cc"] = row["cc"]
         if row["importance"] and row["importance"] != "Normal":
             em["Importance"] = row["importance"]
-        em.set_content(row["body"])
+        try:
+            em["Date"] = format_datetime(_dt.datetime.fromisoformat(str(row["sent_at"])).astimezone())
+        except (ValueError, OverflowError, OSError):
+            pass
+        em.set_content(row["body"], subtype="html" if row["is_html"] else "plain")
         try:
             att_names = [str(x) for x in json.loads(str(row["attachments_json"] or "[]"))]
         except ValueError:
@@ -966,7 +1029,8 @@ class OutlokStore:
             ap = self.get_attachment_path(msg_id, aname)
             if ap is not None:
                 em.add_attachment(ap.read_bytes(), maintype="application", subtype="octet-stream", filename=ap.name)
-        dest.write_bytes(em.as_bytes())
+        with atomic_path(dest) as tmp:
+            tmp.write_bytes(em.as_bytes())
 
     # Calendar
     def add_event(
@@ -1058,6 +1122,48 @@ class OutlokStore:
             if all_day or start >= now.strftime("%Y%m%d%H%M%S"):
                 found.setdefault(int(ev["id"]), ev)
         return list(found.values())[: max(1, int(limit))]
+
+    def due_reminders(self, now: _dt.datetime | None = None) -> list[dict[str, Any]]:
+        """Occurrences whose reminder time has come and that were not confirmed yet (see ``settle_reminder``)."""
+        now = now or _dt.datetime.now()
+        longest = self.conn.execute("SELECT MAX(reminder_min) FROM events").fetchone()[0] or 0
+        if longest <= 0:
+            return []
+        settled = self._settled_reminders()
+        due = []
+        last = now + _dt.timedelta(minutes=min(int(longest), 60 * 24 * 366))
+        for ev in self.expand_recurring_events((now - _dt.timedelta(days=1)).isoformat(), last.isoformat()):
+            minutes = int(ev.get("reminder_min") or 0)
+            if minutes <= 0 or str(ev.get("status") or "").upper() == "CANCELLED":
+                continue
+            start = _dt.datetime.fromisoformat(str(ev["dtstart"]).replace("Z", "")).replace(tzinfo=None)
+            # An event that began while the program was closed is still worth a word for a while
+            gone = start + (_dt.timedelta(days=1) if len(str(ev["dtstart"])) <= 10 else _dt.timedelta(minutes=30))
+            if start - _dt.timedelta(minutes=minutes) <= now < gone:
+                key = f"{ev['uid']}|{ev['dtstart']}"
+                if settled.get(key, "") <= now.isoformat():
+                    due.append({**ev, "reminder_key": key})
+        return due
+
+    def _settled_reminders(self) -> dict[str, str]:
+        row = self.conn.execute("SELECT value FROM app_settings WHERE key='reminders_settled'").fetchone()
+        try:
+            return {str(k): str(v) for k, v in json.loads(row["value"]).items()} if row is not None else {}
+        except (ValueError, AttributeError):
+            return {}
+
+    def settle_reminder(self, key: str, again_at: _dt.datetime | None = None) -> None:
+        """Do not show a reminder any more, or not before ``again_at``."""
+        old = (_dt.datetime.now() - _dt.timedelta(days=7)).isoformat()
+        settled = {k: v for k, v in self._settled_reminders().items() if k.rpartition("|")[2] > old}
+        settled[key] = again_at.isoformat() if again_at is not None else "9999"
+        self._set_setting("reminders_settled", settled)
+
+    def _set_setting(self, key: str, value: Any) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)", (key, json.dumps(value, ensure_ascii=False))
+        )
+        self.conn.commit()
 
     def get_event(self, event_id: int) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM events WHERE id=?", (int(event_id),)).fetchone()
@@ -1206,19 +1312,34 @@ class OutlokStore:
         self,
         contact_id: int,
         full_name: str,
-        email: str = "",
-        phone: str = "",
-        org: str = "",
-        title: str = "",
-        address: str = "",
-        notes: str = "",
-        birthday: str = "",
+        email: str | None = None,
+        phone: str | None = None,
+        org: str | None = None,
+        title: str | None = None,
+        address: str | None = None,
+        notes: str | None = None,
+        birthday: str | None = None,
     ) -> None:
+        """Update a contact. Fields left as ``None`` keep their stored value."""
+        fields = {
+            "full_name": full_name,
+            "email": email,
+            "phone": phone,
+            "org": org,
+            "title": title,
+            "address": address,
+            "notes": notes,
+            "birthday": birthday,
+        }
+        changes = {k: v.strip() for k, v in fields.items() if v is not None}
         self.conn.execute(
-            "UPDATE contacts SET full_name=?, email=?, phone=?, org=?, title=?, address=?, notes=?, birthday=? WHERE id=?",
-            (full_name, email, phone, org, title, address.strip(), notes.strip(), birthday.strip(), contact_id),
+            f"UPDATE contacts SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?", (*changes.values(), contact_id)
         )
         self.conn.commit()
+
+    def get_contact(self, contact_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM contacts WHERE id=?", (int(contact_id),)).fetchone()
+        return dict(row) if row is not None else None
 
     def import_vcf_file(self, path: Path) -> int:
         cards = json.loads(hms_office_core.outlok_parse_vcf_json(path.read_text(encoding="utf-8", errors="replace")))
@@ -1412,11 +1533,11 @@ class OutlokStore:
             self.conn.commit()
         return affected
 
-    def save_account(self, email_addr: str, imap_host: str, imap_port: int, smtp_host: str, smtp_port: int, password: str, *, use_ssl: bool = True, signature: str = "") -> None:
+    def save_account(self, email_addr: str, imap_host: str, imap_port: int, smtp_host: str, smtp_port: int, password: str, *, use_ssl: bool = True, signature: str = "", allow_own_cert: bool = False) -> None:
         self.conn.execute("DELETE FROM accounts")
         self.conn.execute(
-            "INSERT INTO accounts(email, imap_host, imap_port, smtp_host, smtp_port, use_ssl, password_enc, signature_html) VALUES (?,?,?,?,?,?,?,?)",
-            (email_addr, imap_host, imap_port, smtp_host, smtp_port, 1 if use_ssl else 0, dpapi_protect(password), signature),
+            "INSERT INTO accounts(email, imap_host, imap_port, smtp_host, smtp_port, use_ssl, password_enc, signature_html, allow_own_cert) VALUES (?,?,?,?,?,?,?,?,?)",
+            (email_addr, imap_host, imap_port, smtp_host, smtp_port, 1 if use_ssl else 0, dpapi_protect(password), signature, 1 if allow_own_cert else 0),
         )
         self.conn.commit()
 
@@ -1428,37 +1549,171 @@ class OutlokStore:
         d["password"] = dpapi_unprotect(str(d.get("password_enc") or ""))
         return d
 
-    def sync_imap(self, limit: int = 20) -> int:
+    def _secure(self, acc: dict[str, Any], host: str, port: int, connect: Callable[[ssl.SSLContext], _Client]) -> _Client:
+        """Connect to a server that has proved who it is. Runs before the password is sent.
+
+        With the user's consent a certificate made by the server's owner is accepted too, but from then on
+        only this one.
+        """
+        context = ssl.create_default_context()
+        # Certificates of company authorities often lack fields the strict mode asks for; they are still verified
+        context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        try:
+            return connect(context)
+        except ssl.SSLCertVerificationError as exc:
+            if not acc.get("allow_own_cert"):
+                raise RuntimeError(
+                    tr(
+                        f"Máy chủ {host} không chứng minh được danh tính ({exc.verify_message}). Đã ngắt kết nối, mật khẩu CHƯA được gửi.\n"
+                        "Nếu đây là máy chủ riêng của công ty dùng chứng chỉ tự ký, hãy hỏi người quản trị rồi bật "
+                        "'Chấp nhận chứng chỉ tự ký' trong Tài khoản.",
+                        f"The server {host} could not prove its identity ({exc.verify_message}). The connection was closed; your password was NOT sent.\n"
+                        "If this is your company's own server with a self-signed certificate, ask its administrator and then turn on "
+                        "'Accept a self-signed certificate' in Account Setup.",
+                        f"서버 {host}의 신원을 확인할 수 없습니다({exc.verify_message}). 연결을 끊었으며 비밀번호는 전송되지 않았습니다.\n"
+                        "자체 서명 인증서를 쓰는 회사 서버라면 관리자에게 확인한 후 계정 설정에서 "
+                        "'자체 서명 인증서 허용'을 켜세요.",
+                    )
+                ) from exc
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        client = connect(context)
+        found = hashlib.sha256(client.sock.getpeercert(binary_form=True)).hexdigest()
+        pins = json.loads(str(acc.get("cert_pins") or "{}"))
+        server = f"{host.lower()}:{port}"
+        if pins.setdefault(server, found) != found:
+            client.sock.close()
+            raise RuntimeError(
+                tr(
+                    f"Chứng chỉ của máy chủ {host} đã khác lần trước. Đã ngắt kết nối, mật khẩu CHƯA được gửi.\n"
+                    "Hãy hỏi người quản trị; nếu họ vừa thay chứng chỉ, mở Tài khoản và lưu lại để chấp nhận chứng chỉ mới.",
+                    f"The certificate of the server {host} is not the one seen before. The connection was closed; your password was NOT sent.\n"
+                    "Ask its administrator; if it was replaced, open Account Setup and save again to accept the new one.",
+                    f"서버 {host}의 인증서가 이전과 다릅니다. 연결을 끊었으며 비밀번호는 전송되지 않았습니다.\n"
+                    "관리자에게 확인하세요. 인증서를 교체했다면 계정 설정을 열고 다시 저장하여 새 인증서를 허용하세요.",
+                )
+            )
+        acc["cert_pins"] = json.dumps(pins)
+        self.conn.execute("UPDATE accounts SET cert_pins=? WHERE id=?", (acc["cert_pins"], acc["id"]))
+        self.conn.commit()
+        return client
+
+    def _open_imap(self, acc: dict[str, Any]) -> imaplib.IMAP4:
+        host, port = str(acc["imap_host"]), int(acc["imap_port"])
+        if not acc["use_ssl"]:
+            return imaplib.IMAP4(host, port, timeout=_NETWORK_TIMEOUT)
+        return self._secure(acc, host, port, lambda ctx: imaplib.IMAP4_SSL(host, port, ssl_context=ctx, timeout=_NETWORK_TIMEOUT))
+
+    def _open_smtp(self, acc: dict[str, Any]) -> smtplib.SMTP:
+        host, port = str(acc["smtp_host"]), int(acc["smtp_port"])
+        if not acc["use_ssl"]:
+            return smtplib.SMTP(host, port, timeout=_NETWORK_TIMEOUT)
+        if port == 465:
+            return self._secure(acc, host, port, lambda ctx: smtplib.SMTP_SSL(host, port, timeout=_NETWORK_TIMEOUT, context=ctx))
+
+        def start_tls(ctx: ssl.SSLContext) -> smtplib.SMTP:
+            srv = smtplib.SMTP(host, port, timeout=_NETWORK_TIMEOUT)
+            try:
+                srv.starttls(context=ctx)
+            except Exception:
+                srv.close()
+                raise
+            return srv
+
+        return self._secure(acc, host, port, start_tls)
+
+    def sync_imap(self, limit: int = 50, *, older: bool = False, progress: Callable[[int, int], None] | None = None) -> SyncResult:
+        """Fetch every mail that arrived since the last time; the first time the newest ``limit`` ones.
+
+        ``older`` instead fetches the ``limit`` mails before the oldest one fetched so far.
+        """
         acc = self.get_account()
         if not acc or not acc.get("imap_host"):
-            raise RuntimeError("Chưa cấu hình máy chủ IMAP.")
-        cls = imaplib.IMAP4_SSL if acc["use_ssl"] else imaplib.IMAP4
-        fetched = 0
-        with cls(acc["imap_host"], int(acc["imap_port"])) as imap:
+            raise RuntimeError(tr("Chưa cấu hình máy chủ IMAP.", "No IMAP server is set up.", "IMAP 서버가 설정되지 않았습니다."))
+        setting = f"imap:{acc['email']}@{acc['imap_host']}:{acc['imap_port']}"
+        row = self.conn.execute("SELECT value FROM app_settings WHERE key=?", (setting,)).fetchone()
+        state: dict[str, Any] = json.loads(row["value"]) if row is not None else {}
+        new = 0
+        with self._open_imap(acc) as imap:
             imap.login(acc["email"], acc["password"])
-            imap.select("INBOX")
-            _typ, data = imap.search(None, "ALL")
-            ids = (data[0] or b"").split()[-limit:]
-            for mid in reversed(ids):
-                _t, msg_data = imap.fetch(mid, "(RFC822)")
-                for part in msg_data:
-                    if isinstance(part, tuple) and len(part) >= 2:
-                        em = BytesParser(policy=policy.default).parsebytes(part[1])
-                        uid = str(em.get("Message-ID") or f"imap-{mid.decode()}")
-                        best = em.get_body(preferencelist=("plain", "html"))
-                        body = str(best.get_content()) if best else ""
-                        self.add_message(
-                            uid=uid,
-                            folder="Inbox",
-                            subject=str(em.get("Subject") or "(No Subject)"),
-                            sender=str(em.get("From") or ""),
-                            recipients=str(em.get("To") or acc["email"]),
-                            sent_at=str(em.get("Date") or ""),
-                            body=body,
-                            is_read=0,
-                        )
-                        fetched += 1
-        return fetched
+            typ, data = imap.select("INBOX", readonly=True)
+            if typ != "OK":
+                raise RuntimeError(f"INBOX: {data}")
+            validity = str((imap.response("UIDVALIDITY")[1] or [b""])[0] or b"")
+            if state.get("validity") != validity:  # first time, or the server has numbered its mails anew
+                state = {"validity": validity, "first": 0, "last": 0, "missed": [], "older_left": False}
+
+            def search(what: str) -> list[int]:
+                kind, found = imap.uid("SEARCH", what)
+                if kind != "OK":
+                    raise RuntimeError(f"SEARCH: {found}")
+                return sorted({int(n) for line in found if line for n in line.split()})
+
+            first, last = int(state["first"]), int(state["last"])
+            if not last:
+                uids = search("ALL")
+                state["older_left"] = len(uids) > limit
+                uids = uids[-limit:]
+            elif older:  # newest first, so that a break leaves no gap
+                uids = search(f"UID 1:{first - 1}") if first > 1 else []
+                uids = [n for n in uids if n < first]
+                state["older_left"] = len(uids) > limit
+                uids = uids[-limit:][::-1]
+            else:  # "5:*" also gives the last mail when there is none from 5 on
+                uids = [n for n in search(f"UID {last + 1}:*") if n > last]
+                uids = [*state["missed"], *uids]
+            for done, uid in enumerate(uids):
+                if progress is not None:
+                    progress(done, len(uids))
+                raw = self._fetch_mail(imap, uid)
+                if raw:
+                    new += self._store_received(raw, acc["email"])
+                missed = {*state["missed"], uid} if raw is None else {*state["missed"]} - {uid}
+                state["missed"] = sorted(missed)
+                state["last"] = max(int(state["last"]), uid)
+                state["first"] = min(int(state["first"]) or uid, uid)
+                self._set_setting(setting, state)
+            if uids or not last:
+                self._set_setting(setting, state)
+        return SyncResult(new, bool(state["older_left"]), len(state["missed"]))
+
+    @staticmethod
+    def _fetch_mail(imap: imaplib.IMAP4, uid: int) -> bytes | None:
+        """A mail without marking it as read on the server; empty if it was deleted there, None if refused."""
+        typ, data = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
+        if typ != "OK":
+            return None
+        return next((bytes(part[1]) for part in data if isinstance(part, tuple) and len(part) >= 2), b"")
+
+    def _store_received(self, raw: bytes, own_address: str) -> int:
+        """Store a mail from the server; 1 if it was not here yet."""
+        mail = read_mail(raw)
+        mail.recipients = mail.recipients or own_address
+        digest = hashlib.sha256(raw).hexdigest()
+        uid = mail.message_id or f"sha256-{digest}"
+        subject = mail.subject or "(No Subject)"
+        known = self.conn.execute("SELECT * FROM messages WHERE uid=?", (uid,)).fetchone()
+        if known is None and not mail.message_id:  # older versions named these by their place in the mailbox
+            known = self.conn.execute(
+                "SELECT * FROM messages WHERE uid LIKE 'imap-%' AND fully_read=0 AND subject=? AND (sent_at=? OR body=?)",
+                (subject, mail.sent_at, mail.body),
+            ).fetchone()
+        same_time = known is not None and mail.sent_at in ("", known["sent_at"])
+        if known is not None and not known["fully_read"] and (same_time or not mail.message_id):
+            self.conn.execute(
+                "UPDATE messages SET uid=?, cc=?, importance=?, body=?, is_html=?, message_id=?, fully_read=1 WHERE id=?",
+                (uid, mail.cc, mail.importance, mail.body, 1 if mail.is_html else 0, mail.message_id, known["id"]),
+            )
+            self.conn.commit()
+            if mail.attachments:
+                self.set_attachments(int(known["id"]), mail.attachments)
+            return 0
+        if known is not None:
+            if same_time and known["subject"] == (mail.subject or "(Không tiêu đề)"):
+                return 0
+            uid = f"{uid}#{digest[:16]}"  # some devices give all their mails the same Message-ID
+        return 1 if self.store_read_mail(mail, "Inbox", uid) else 0
 
     def send_smtp(
         self,
@@ -1470,18 +1725,44 @@ class OutlokStore:
         cc_addr: str = "",
         bcc_addr: str = "",
         importance: str = "Normal",
-    ) -> None:
+        body_html: str = "",
+        in_reply_to: str = "",
+    ) -> SentMail:
+        """Send a mail and keep a copy in Sent. Nothing is sent if an address or an attachment is wrong."""
         acc = self.get_account()
         if not acc or not acc.get("smtp_host"):
-            raise RuntimeError("Chưa cấu hình máy chủ SMTP.")
+            raise RuntimeError(tr("Chưa cấu hình máy chủ SMTP.", "No SMTP server is set up.", "SMTP 서버가 설정되지 않았습니다."))
+        receivers = {}
+        wrong: list[str] = []
+        for header, text in (("To", to_addr), ("Cc", cc_addr), ("Bcc", bcc_addr)):
+            receivers[header], bad = parse_addresses(text)
+            wrong += bad
+        if wrong:
+            names = ", ".join(wrong)
+            raise ValueError(
+                tr(f"Địa chỉ không hợp lệ: {names}", f"Not a valid address: {names}", f"잘못된 주소: {names}")
+            )
+        if not any(receivers.values()):
+            raise ValueError(tr("Chưa có người nhận.", "There is no receiver.", "받는 사람이 없습니다."))
+        paths = attachment_paths or []
+        gone = ", ".join(p.name for p in paths if not p.is_file())
+        if gone:
+            raise FileNotFoundError(
+                tr(f"Không còn tệp đính kèm: {gone}", f"The attachment is gone: {gone}", f"첨부 파일이 없습니다: {gone}")
+            )
+        files = [(p.name, p.read_bytes()) for p in paths]
+        subject = " ".join(subject.splitlines())
         msg = EmailMessage()
         msg["From"] = acc["email"]
-        msg["To"] = to_addr
-        if cc_addr:
-            msg["Cc"] = cc_addr
-        if bcc_addr:
-            msg["Bcc"] = bcc_addr
+        for header, people in receivers.items():
+            if people:
+                msg[header] = people
         msg["Subject"] = subject
+        msg["Date"] = formatdate(localtime=True)
+        domain = parseaddr(str(acc["email"]))[1].rpartition("@")[2]
+        msg["Message-ID"] = make_msgid(domain=domain if domain and domain.isascii() else "hms.local")
+        if in_reply_to.strip():
+            msg["In-Reply-To"] = msg["References"] = " ".join(in_reply_to.split())
         if importance == "High":
             msg["Importance"] = "High"
             msg["X-Priority"] = "1"
@@ -1489,63 +1770,56 @@ class OutlokStore:
             msg["Importance"] = "Low"
             msg["X-Priority"] = "5"
         msg.set_content(body)
-        att_names: list[str] = []
-        for p in attachment_paths or []:
-            if p.is_file():
-                msg.add_attachment(p.read_bytes(), maintype="application", subtype="octet-stream", filename=p.name)
-                att_names.append(p.name)
-        port = int(acc["smtp_port"])
-        if acc["use_ssl"] and port == 465:
-            with smtplib.SMTP_SSL(acc["smtp_host"], port, timeout=15) as srv:
-                srv.login(acc["email"], acc["password"])
-                srv.send_message(msg)
-        else:
-            with smtplib.SMTP(acc["smtp_host"], port, timeout=15) as srv:
-                if acc["use_ssl"]:
-                    srv.starttls()
-                srv.login(acc["email"], acc["password"])
-                srv.send_message(msg)
+        if body_html:
+            msg.add_alternative(body_html, subtype="html")
+        for name, raw in files:
+            msg.add_attachment(raw, maintype="application", subtype="octet-stream", filename=name)
+        srv = self._open_smtp(acc)
+        try:
+            srv.login(acc["email"], acc["password"])
+            refused = srv.send_message(msg)
+        except smtplib.SMTPRecipientsRefused as exc:
+            srv.close()
+            names = ", ".join(exc.recipients)
+            raise RuntimeError(
+                tr(f"Máy chủ không nhận thư cho: {names}", f"The server did not accept mail for: {names}", f"서버가 수신자를 거부했습니다: {names}")
+            ) from exc
+        except Exception:
+            srv.close()
+            raise
+        # From here on the mail is out: a bad goodbye or a full disk must not look like a failed sending
+        try:
+            srv.quit()
+        except (smtplib.SMTPException, OSError):
+            srv.close()
         sent_id = self.add_message(
             folder="Sent",
             subject=subject,
             sender=acc["email"],
-            recipients=to_addr,
-            cc=cc_addr,
-            bcc=bcc_addr,
+            recipients=", ".join(map(str, receivers["To"])),
+            cc=", ".join(map(str, receivers["Cc"])),
+            bcc=", ".join(map(str, receivers["Bcc"])),
             importance=importance,
-            body=body,
+            body=body_html or body,
+            is_html=bool(body_html),
             is_read=1,
-            attachments=att_names,
+            message_id=str(msg["Message-ID"]),
         )
-        self.store_attachment_files(sent_id, attachment_paths or [])
+        try:
+            self.set_attachments(sent_id, files)
+            kept = True
+        except OSError:
+            kept = False
+        return SentMail(sent_id, list(refused or {}), kept)
 
     # ── Round 19 Outlook 16 Parity: RFC 4155 .mbox Import/Export, AutoArchive & Storage Stats ──
 
     def import_mbox_file(self, path: Path, folder: str = "Inbox") -> int:
-        """Import all messages from an RFC 4155 .mbox mailbox archive via Rust core."""
-        raw_txt = Path(path).read_text(encoding="utf-8", errors="replace")
-        parsed = json.loads(hms_office_core.outlok_parse_mbox_json(raw_txt))
-        imp_map = {2: "High", 0: "Low"}
-        count = 0
-        for m in parsed:
-            sender = (
-                f"{m['sender_name']} <{m['sender_email']}>".strip()
-                if m.get("sender_name") and m.get("sender_email")
-                else (m.get("sender_email") or m.get("sender_name") or "")
-            )
-            self.add_message(
-                folder=folder,
-                subject=str(m.get("subject") or "(No Subject)"),
-                sender=sender,
-                recipients=str(m.get("to_recipients") or ""),
-                cc=str(m.get("cc_recipients") or ""),
-                importance=imp_map.get(int(m.get("importance", 1)), "Normal"),
-                sent_at=str(m.get("sent_at") or ""),
-                body=str(m.get("body_text") or ""),
-                is_read=0,
-            )
-            count += 1
-        return count
+        """Import all messages from an RFC 4155 .mbox mailbox archive."""
+        mails = split_mbox(Path(path).read_bytes())
+        for raw in mails:
+            self.store_read_mail(read_mail(raw), folder)
+        return len(mails)
 
     def export_folder_mbox(self, folder: str, dest: Path) -> int:
         """Export all messages in ``folder`` to an RFC 4155 .mbox archive via Rust core."""

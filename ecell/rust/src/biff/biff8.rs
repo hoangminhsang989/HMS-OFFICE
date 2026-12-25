@@ -1162,6 +1162,47 @@ fn parse_header_footer_ext(data: &[u8], hf: &mut crate::grid::HeaderFooterSpec, 
 // ---------------------------------------------------------------------------
 
 /// Reads an OLE2 BIFF8 `.xls` workbook stream (`Workbook` or `Book`), decrypting `FILEPASS` if set.
+/// Kinds of content of an `.xls` file that [`read_xls_bytes`] leaves out, so that the user can be
+/// told before the file is written back without them. Record headers are readable without a password.
+pub fn xls_parts_not_read(bytes: &[u8]) -> Result<Vec<&'static str>, GridError> {
+    let io = |e: std::io::Error| GridError::Io(e.to_string());
+    let mut comp = CompoundFile::open(Cursor::new(bytes)).map_err(io)?;
+    let mut found = Vec::new();
+    if comp.exists("_VBA_PROJECT_CUR") {
+        found.push("macros");
+    }
+    let name = if comp.exists("Workbook") {
+        "Workbook"
+    } else {
+        "Book"
+    };
+    let mut raw = Vec::new();
+    comp.open_stream(name)
+        .and_then(|mut s| s.read_to_end(&mut raw))
+        .map_err(io)?;
+    for r in collect_records(&raw)? {
+        let u16_at = |i: usize| {
+            r.data
+                .get(i..i + 2)
+                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        };
+        let part = match r.id {
+            0x0809 if u16_at(2) == Some(0x0020) => "charts",
+            0x00B0 => "pivots",
+            0x01B0 | 0x0879 => "cond_formats",
+            0x01BE => "validation",
+            0x009D => "filters",
+            // OBJ: notes, charts and filter arrows are not pictures.
+            0x005D if !matches!(u16_at(4), Some(0x19 | 0x05 | 0x14) | None) => "drawings",
+            _ => continue,
+        };
+        if !found.contains(&part) {
+            found.push(part);
+        }
+    }
+    Ok(found)
+}
+
 pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, GridError> {
     let mut comp = CompoundFile::open(Cursor::new(bytes))
         .map_err(|e| GridError::Ooxml(format!("invalid OLE2 .xls container: {e}")))?;
@@ -1789,8 +1830,24 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
 
         while k < recs.len() {
             let r = &recs[k];
-            if r.id == 0x000A || (k != start_k && r.id == 0x0809) {
+            if r.id == 0x000A || (k != start_k && is_sheet_bof(k)) {
                 break;
+            }
+            if k != start_k && r.id == 0x0809 {
+                // An embedded chart is a nested BOF..EOF block: the sheet goes on after it.
+                let mut depth = 0usize;
+                while k < recs.len() {
+                    match recs[k].id {
+                        0x0809 => depth += 1,
+                        0x000A => depth -= 1,
+                        _ => {}
+                    }
+                    k += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                continue;
             }
             match r.id {
                 0x000D if r.data.len() >= 2 => {

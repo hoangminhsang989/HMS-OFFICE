@@ -15,6 +15,8 @@ import uuid
 
 from PySide6.QtCore import QObject, Signal
 
+from hms_excel.i18n import tr
+from hms_excel.ui import user_entry
 from hms_excel_core import MAX_COLS, MAX_ROWS, PyWorkbook, VbaSecurityError, shift_formula as core_shift_formula
 
 EXCEL_ERRORS: frozenset[str] = frozenset(
@@ -307,6 +309,7 @@ def break_positions_to_widths(positions: list[int]) -> list[int]:
 
 
 _UNSET = object()
+OOXML_SUFFIXES = (".xlsx", ".xlsm", ".xltx", ".xltm", ".xlam")
 
 
 class WorkbookBridge(QObject):
@@ -819,6 +822,108 @@ class WorkbookBridge(QObject):
         self._emit_undo_state()
         self._maybe_fire_worksheet_event("Worksheet_Change", canonical, (r, c, r, c))
 
+    def interpret_user_text(
+        self, row: int, col: int, text: str, *, sheet: str | None = None
+    ) -> user_entry.Entry:
+        """Read ``text`` typed into a cell the way Excel does (dates, percent, separators)."""
+        target_sheet = sheet if sheet is not None else self._active_sheet
+        style = self.get_cell_style(row, col, sheet=target_sheet)
+        num_format = str(style.get("num_format") or "General")
+        if "@" in num_format and not text.startswith("'"):
+            return user_entry.Entry(text)
+        if text and text == self.get_cell_display_raw(row, col, sheet=target_sheet):
+            # Entered again unchanged: keep every digit and the text of codes.
+            value = self._wb.get_cell_value(target_sheet, row, col)
+            raw = self.get_cell_raw(row, col, sheet=target_sheet)
+            if not isinstance(value, str) and not raw.startswith("="):
+                return user_entry.Entry(raw)
+            if style.get("quote_prefix") and not raw.startswith("="):
+                return user_entry.Entry(raw, "@", as_text=True)
+        entry = user_entry.parse_user_entry(text, date_1904=self.get_date_1904())
+        if "%" in num_format and entry.num_format is None and not entry.raw.startswith("="):
+            percent = user_entry.parse_user_entry(f"{text.strip()}%")
+            if percent.num_format is not None:
+                return user_entry.Entry(percent.raw)
+        if entry.num_format and not entry.as_text and num_format != "General":
+            return user_entry.Entry(entry.raw)
+        return entry
+
+    def enter_user_texts(
+        self,
+        edits: list[tuple[int, int, str]],
+        *,
+        sheet: str | None = None,
+        label: str = "Edit Cell",
+    ) -> None:
+        """Enter texts typed or pasted by the user as one undo step."""
+        target_sheet = sheet if sheet is not None else self._active_sheet
+        r1c1 = self.get_r1c1_mode()
+        inputs: list[tuple[int, int, str]] = []
+        as_text: list[tuple[int, int]] = []
+        formats: dict[str, list[tuple[int, int]]] = {}
+        used: set[tuple[int, int]] | None = None
+        if len(edits) > 100:
+            # Most cells of a large paste are empty and plain: only the others need their style.
+            box = (
+                min(e[0] for e in edits),
+                min(e[1] for e in edits),
+                max(e[0] for e in edits),
+                max(e[1] for e in edits),
+            )
+            if not self.iter_row_styles(box[0], box[2], sheet=target_sheet) and not self.iter_col_styles(
+                box[1], box[3], sheet=target_sheet
+            ):
+                used = {e[:2] for e in self.iter_styled_cells(*box, sheet=target_sheet)}
+        date_1904 = self.get_date_1904()
+        for r, c, text in edits:
+            if not text:
+                entry = user_entry.Entry(text)
+            elif used is not None and (r, c) not in used:
+                entry = user_entry.parse_user_entry(text, date_1904=date_1904)
+            else:
+                entry = self.interpret_user_text(r, c, text, sheet=target_sheet)
+            inputs.append((r, c, entry.raw))
+            if entry.as_text:
+                as_text.append((r, c))
+            elif entry.num_format:
+                formats.setdefault(entry.num_format, []).append((r, c))
+
+        def write() -> None:
+            if r1c1 and any(raw.startswith("=") for _r, _c, raw in inputs):
+                for r, c, raw in inputs:
+                    self.set_cell_input_r1c1(r, c, raw, sheet=target_sheet)
+            elif len(inputs) == 1:
+                self.set_cell_input(*inputs[0], sheet=target_sheet)
+            else:
+                self.set_range_inputs(inputs, sheet=target_sheet)
+
+        if not as_text and not formats:
+            write()
+            return
+        with self.undo_group(label):
+            if as_text:
+                # The Text format must be there first, or the core reads a number.
+                try:
+                    self.apply_style_ranges(
+                        coalesce_coords_to_ranges(as_text, exact_threshold=0),
+                        {"num_format": "@"},
+                        sheet=target_sheet,
+                    )
+                except ValueError:
+                    marked = set(as_text)
+                    inputs = [(r, c, f"'{raw}" if (r, c) in marked else raw) for r, c, raw in inputs]
+            write()
+            for num_format, coords in formats.items():
+                try:
+                    self.apply_style_ranges(
+                        coalesce_coords_to_ranges(coords, exact_threshold=0),
+                        {"num_format": num_format},
+                        sheet=target_sheet,
+                    )
+                except ValueError:
+                    # A protected sheet lets the value in but not its format.
+                    break
+
     def set_cell_input_r1c1(
         self,
         row_or_sheet: int | str,
@@ -891,9 +996,19 @@ class WorkbookBridge(QObject):
         *,
         sheet: str | None = None,
     ) -> str:
+        """The text to edit in the cell or formula bar, written for the Windows locale."""
         if self.get_r1c1_mode():
-            return self.get_cell_raw_r1c1(row_or_sheet, col_or_row, col, sheet=sheet)
-        return self.get_cell_raw(row_or_sheet, col_or_row, col, sheet=sheet)
+            raw = self.get_cell_raw_r1c1(row_or_sheet, col_or_row, col, sheet=sheet)
+        else:
+            raw = self.get_cell_raw(row_or_sheet, col_or_row, col, sheet=sheet)
+        if not raw or raw.startswith("="):
+            return user_entry.formula_for_user(raw)
+        target_sheet, r, c, _ = self._resolve_cell_args(row_or_sheet, col_or_row, col, sheet)
+        value = self._wb.get_cell_value(target_sheet, r, c)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return raw
+        num_format = str(self.get_cell_style(r, c, sheet=target_sheet).get("num_format") or "")
+        return user_entry.edit_text(raw, value, num_format, date_1904=self.get_date_1904())
 
     def get_cell_formula(
         self,
@@ -2366,6 +2481,31 @@ class WorkbookBridge(QObject):
         target_sheet = sheet if sheet is not None else self._active_sheet
         return self._wb.iter_styled_cells(target_sheet, int(r0), int(c0), int(r1), int(c1))
 
+    def iter_shown_cells(
+        self,
+        r0: int,
+        c0: int,
+        r1: int,
+        c1: int,
+        sheet: str | None = None,
+    ) -> list[tuple[int, int, str, float | None, int, int | None, str]]:
+        """``iter_styled_cells`` with numbers written with the Windows separators, for the screen."""
+        cells = self.iter_styled_cells(r0, c0, r1, c1, sheet=sheet)
+        if user_entry.entry_locale().decimal == ".":
+            return cells
+        dates: dict[int, bool] = {}
+        shown = []
+        for cell in cells:
+            r, c, disp, num, sid, color, kind = cell
+            if num is not None and ("." in disp or "," in disp):
+                if sid not in dates:
+                    fmt = str(self.get_style_by_id(sid).get("num_format") or "")
+                    dates[sid] = user_entry.is_date_format(fmt)
+                if not dates[sid]:
+                    cell = (r, c, user_entry.show_number_text(disp), num, sid, color, kind)
+            shown.append(cell)
+        return shown
+
     def iter_default_style_overrides(
         self,
         r0: int,
@@ -2555,17 +2695,18 @@ class WorkbookBridge(QObject):
         rng: tuple[int, int, int, int] | None = None,
         *,
         sheet: str | None = None,
+        rows: list[int] | None = None,
     ) -> str:
-        """Return quoted Excel TSV text for ``rng`` (defaulting to primary selection)."""
+        """Return quoted Excel TSV text for ``rng`` (or only its ``rows``)."""
         target_sheet = sheet if sheet is not None else self._active_sheet
         r0, c0, r1, c1 = _normalize_range(*(rng if rng is not None else self.selection_range()))
         bounds = self._wb.used_range(target_sheet)
         if bounds is None:
-            rows = r1 - r0 + 1
+            n_rows = r1 - r0 + 1
             cols = c1 - c0 + 1
-            if rows * cols > 100_000:
+            if n_rows * cols > 100_000:
                 return ""
-            return "\n".join("\t".join("" for _ in range(cols)) for _ in range(rows))
+            return "\n".join("\t".join("" for _ in range(cols)) for _ in range(n_rows))
 
         (ur0, uc0), (ur1, uc1) = bounds
         eff_r0 = max(r0, ur0)
@@ -2573,11 +2714,11 @@ class WorkbookBridge(QObject):
         eff_r1 = min(r1, ur1)
         eff_c1 = min(c1, uc1)
         if eff_r0 > eff_r1 or eff_c0 > eff_c1:
-            rows = r1 - r0 + 1
+            n_rows = r1 - r0 + 1
             cols = c1 - c0 + 1
-            if rows * cols > 100_000:
+            if n_rows * cols > 100_000:
                 return ""
-            return "\n".join("\t".join("" for _ in range(cols)) for _ in range(rows))
+            return "\n".join("\t".join("" for _ in range(cols)) for _ in range(n_rows))
 
         if (eff_r1 - r0 + 1) * (eff_c1 - c0 + 1) > 100_000 or (
             (eff_r1 - eff_r0 + 1) * (eff_c1 - eff_c0 + 1) > 100_000
@@ -2586,12 +2727,13 @@ class WorkbookBridge(QObject):
 
         sparse_vals = {
             (r, c): quote_tsv_cell(disp)
-            for r, c, disp, _ in self._wb.iter_non_empty_cells(
-                target_sheet, eff_r0, eff_c0, eff_r1, eff_c1
+            for r, c, disp, *_ in self.iter_shown_cells(
+                eff_r0, eff_c0, eff_r1, eff_c1, sheet=target_sheet
             )
+            if disp
         }
         lines: list[str] = []
-        for r in range(r0, eff_r1 + 1):
+        for r in range(r0, eff_r1 + 1) if rows is None else rows:
             row_vals = [sparse_vals.get((r, c), "") for c in range(c0, eff_c1 + 1)]
             lines.append("\t".join(row_vals))
         return "\n".join(lines)
@@ -2654,10 +2796,16 @@ class WorkbookBridge(QObject):
                 "too_large": True,
             }
 
-        tsv = self.copy_selection_tsv((r0, c0, eff_r1, eff_c1), sheet=canonical)
+        # Copying a filtered list takes only the rows the user sees.
+        shown = [r for r in range(r0, eff_r1 + 1) if not self.is_row_filter_hidden(r, canonical)]
+        rows = None if cut or not shown or len(shown) == eff_r1 - r0 + 1 else shown
+        place = {r: i for i, r in enumerate(rows or range(r0, eff_r1 + 1))}
+        tsv = self.copy_selection_tsv((r0, c0, eff_r1, eff_c1), sheet=canonical, rows=rows)
 
         styled_entries = self.iter_styled_cells(r0, c0, eff_r1, eff_c1, sheet=canonical)
         for r, c, disp, _num, sid, _clr, kind in styled_entries:
+            if r not in place:
+                continue
             sid_int = int(sid)
             if sid_int not in styles_by_id:
                 styles_by_id[sid_int] = self._wb.get_style_json_by_id(sid_int)
@@ -2671,7 +2819,7 @@ class WorkbookBridge(QObject):
                     val = self._wb.get_cell_value(canonical, r, c)
                     raw = self._scalar_value_to_input(val, kind, disp)
             val = self._wb.get_cell_value(canonical, r, c)
-            cells[(r - r0, c - c0)] = {
+            cells[(place[r], c - c0)] = {
                 "raw": raw,
                 "value": val,
                 "display": disp,
@@ -2685,9 +2833,9 @@ class WorkbookBridge(QObject):
 
         for cmt in self.list_comments(canonical):
             cr, cc = int(cmt["row"]), int(cmt["col"])
-            if r0 <= cr <= eff_r1 and c0 <= cc <= eff_c1:
+            if cr in place and c0 <= cc <= eff_c1:
                 entry = cells.setdefault(
-                    (cr - r0, cc - c0),
+                    (place[cr], cc - c0),
                     {
                         "raw": "",
                         "value": None,
@@ -2705,9 +2853,9 @@ class WorkbookBridge(QObject):
 
         for hl in self.list_cell_hyperlinks(canonical):
             hr, hc = int(hl["row"]), int(hl["col"])
-            if r0 <= hr <= eff_r1 and c0 <= hc <= eff_c1:
+            if hr in place and c0 <= hc <= eff_c1:
                 entry = cells.setdefault(
-                    (hr - r0, hc - c0),
+                    (place[hr], hc - c0),
                     {
                         "raw": "",
                         "value": None,
@@ -2727,8 +2875,9 @@ class WorkbookBridge(QObject):
             "source_bridge_id": id(self),
             "sheet": canonical,
             "range": (r0, c0, eff_r1, eff_c1),
-            "rows": eff_r1 - r0 + 1,
+            "rows": len(place),
             "cols": eff_c1 - c0 + 1,
+            "row_list": rows,
             "tsv": tsv,
             "styles": styles_by_id,
             "cells": cells,
@@ -2769,17 +2918,26 @@ class WorkbookBridge(QObject):
         skip_blanks: bool = False,
         transpose: bool = False,
         clear_cut_source: bool = True,
+        repeat: tuple[int, int] = (1, 1),
     ) -> tuple[int, int, int, int] | None:
-        """Apply rich Copy/Cut/Paste Special snapshot onto ``(dst_r, dst_c)`` atomically."""
+        """Apply rich Copy/Cut/Paste Special snapshot onto ``(dst_r, dst_c)`` atomically.
+
+        ``repeat`` pastes the block several times ``(down, across)``, in the visible rows only.
+        """
         if snapshot.get("too_large"):
             return None
         target_sheet = dst_sheet if dst_sheet is not None else self._active_sheet
         canonical_dst = self._find_canonical_sheet(target_sheet) or target_sheet
         src_sheet = str(snapshot["sheet"])
         sr0, sc0, sr1, sc1 = (int(v) for v in snapshot["range"])
-        src_rows = max(1, sr1 - sr0 + 1)
+        row_list = snapshot.get("row_list") or range(sr0, sr1 + 1)
+        src_rows = max(1, len(row_list))
         src_cols = max(1, sc1 - sc0 + 1)
         dst_rows, dst_cols = (src_cols, src_rows) if transpose else (src_rows, src_cols)
+        repeated = tuple(repeat) != (1, 1)
+        dst_rows *= repeat[0]
+        dst_cols *= repeat[1]
+        down, across = (repeat[1], repeat[0]) if transpose else repeat
         dr_max = min(MAX_ROWS - 1, dst_r + dst_rows - 1)
         dc_max = min(MAX_COLS - 1, dst_c + dst_cols - 1)
         if dst_r < 0 or dst_c < 0 or dst_r >= MAX_ROWS or dst_c >= MAX_COLS:
@@ -2864,14 +3022,35 @@ class WorkbookBridge(QObject):
         )
         link_prefix = "" if same_sheet_link or canonical_src is None else f"{quote_sheet_name(canonical_src)}!"
 
-        for dr in range(src_rows):
-            for dc in range(src_cols):
-                tdr, tdc = (dc, dr) if transpose else (dr, dc)
+        moved_cells: list[tuple[str, int, int, bool, str]] = []
+        moved_names: list[tuple[str, str | None, str]] = []
+        moving = (
+            is_cut
+            and same_bridge
+            and clear_cut_source
+            and paste_mode == "all"
+            and operation == "none"
+            and canonical_src is not None
+        )
+        if moving:
+            moved_cells, moved_names = self._wb.moved_references(
+                canonical_src, sr0, sc0, sr1, sc1, canonical_dst, dst_r, dst_c
+            )
+        moved_formulas = {(r, c): f for _sh, r, c, inside, f in moved_cells if inside}
+
+        for rep_r in range(src_rows * down):
+            for rep_c in range(src_cols * across):
+                dr, dc = rep_r % src_rows, rep_c % src_cols
+                tdr, tdc = (rep_c, rep_r) if transpose else (rep_r, rep_c)
                 tr, tc = dst_r + tdr, dst_c + tdc
                 if tr >= MAX_ROWS or tc >= MAX_COLS:
                     continue
+                if repeated and self.is_row_filter_hidden(tr, canonical_dst):
+                    continue
                 src_entry = src_cells.get((dr, dc))
                 src_raw = str(src_entry.get("raw", "")) if src_entry else ""
+                if src_raw.startswith("="):
+                    src_raw = moved_formulas.get((sr0 + dr, sc0 + dc), src_raw)
                 src_val = src_entry.get("value") if src_entry else None
                 src_disp = str(src_entry.get("display", "")) if src_entry else ""
                 src_kind = str(src_entry.get("kind", "empty")) if src_entry else "empty"
@@ -2885,7 +3064,7 @@ class WorkbookBridge(QObject):
 
                 if paste_mode == "link":
                     if not (skip_blanks and is_blank_val):
-                        sr_abs = sr0 + dr
+                        sr_abs = row_list[dr]
                         sc_abs = sc0 + dc
                         edits.append(
                             (tr, tc, f"={link_prefix}${col_to_letters(sc_abs)}${sr_abs + 1}")
@@ -2940,7 +3119,7 @@ class WorkbookBridge(QObject):
                         if src_raw.startswith("=") and not (
                             is_cut and same_bridge and paste_mode == "all"
                         ):
-                            shifted = core_shift_formula(src_raw, tr - (sr0 + dr), tc - (sc0 + dc))
+                            shifted = core_shift_formula(src_raw, tr - row_list[dr], tc - (sc0 + dc))
                             edits.append((tr, tc, shifted))
                         else:
                             edits.append((tr, tc, src_raw))
@@ -3062,6 +3241,28 @@ class WorkbookBridge(QObject):
                         coalesce_coords_to_ranges(clear_style_coords, exact_threshold=0),
                         self._wb.get_style_json_by_id(0),
                         sheet=src_sheet,
+                    )
+            # Formulas and names that used the moved cells follow them, as in Excel.
+            followers: dict[str, list[tuple[int, int, str]]] = {}
+            for sh, r, c, inside, formula in moved_cells:
+                overwritten = (
+                    sh.lower() == canonical_dst.lower()
+                    and dst_r <= r <= dr_max
+                    and dst_c <= c <= dc_max
+                )
+                if not inside and not overwritten:
+                    followers.setdefault(sh, []).append((r, c, formula))
+            for sh, sheet_edits in followers.items():
+                self.set_range_inputs(sheet_edits, sheet=sh)
+            if moved_names:
+                info = {
+                    (str(d["name"]).lower(), str(d.get("scope") or "").lower()): d
+                    for d in self.list_defined_names_detailed()
+                }
+                for name, scope, ref in moved_names:
+                    old = info.get((name.lower(), (scope or "").lower()), {})
+                    self.set_defined_name(
+                        name, ref, scope, str(old.get("comment") or ""), old.get("hidden")
                     )
 
         return (dst_r, dst_c, dr_max, dc_max)
@@ -3383,7 +3584,7 @@ class WorkbookBridge(QObject):
             raise ValueError("No file path specified for save_file_atomic")
         p = Path(target)
         suffix = p.suffix.lower()
-        if suffix in (".csv", ".tsv"):
+        if suffix in (".csv", ".tsv", ".txt"):
             return self.save_file(p, password=password, encoding=encoding, delimiter=delimiter)
         eff_pw = self._resolve_effective_password(password)
         self._check_before_save(str(p))
@@ -3547,13 +3748,21 @@ class WorkbookBridge(QObject):
             return self.save_xlsb(p, password=password)
         if suffix == ".ods":
             return self.save_ods(p)
-        if suffix in (".csv", ".tsv"):
+        if suffix in (".csv", ".tsv", ".txt"):
             self._encryption_password = None
             return self.export_csv(
                 p,
                 encoding=encoding,
                 delimiter=delimiter,
                 update_path=True,
+            )
+        if suffix not in OOXML_SUFFIXES:
+            raise ValueError(
+                tr(
+                    f"HMS-ECELL không ghi được loại tệp '{suffix or p.name}'. Hãy lưu thành .xlsx.",
+                    f"HMS-ECELL cannot write '{suffix or p.name}' files. Save as .xlsx instead.",
+                    f"HMS-ECELL은 '{suffix or p.name}' 형식으로 저장할 수 없습니다. .xlsx로 저장하세요.",
+                )
             )
         return self.save_xlsx(p, password=password)
 
@@ -3708,7 +3917,9 @@ class WorkbookBridge(QObject):
         eff_enc = encoding or self._last_csv_encoding or "utf-8"
         if delimiter is not None:
             eff_delim = delimiter
-        elif Path(path_str).suffix.lower() == ".tsv":
+        elif Path(path_str).suffix.lower() == ".tsv" or (
+            Path(path_str).suffix.lower() == ".txt" and self._last_csv_delimiter is None
+        ):
             eff_delim = "\t"
         else:
             eff_delim = self._last_csv_delimiter or ","

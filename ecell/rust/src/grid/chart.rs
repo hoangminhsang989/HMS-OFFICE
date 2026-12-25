@@ -991,6 +991,9 @@ pub struct ChartSeries {
     pub marker_size: Option<u8>,
     pub smooth: Option<bool>,
     pub explosion_pct: Option<u32>,
+    /// Fill colours of single points (`<c:dPt>`), by point index.
+    #[serde(default)]
+    pub point_colors: std::collections::BTreeMap<u32, u32>,
     pub waterfall_totals: Vec<usize>,
     pub data_labels: Option<ChartDataLabels>,
     pub error_bars: Option<ChartErrorBars>,
@@ -1015,6 +1018,7 @@ impl Default for ChartSeries {
             marker_size: None,
             smooth: None,
             explosion_pct: None,
+            point_colors: Default::default(),
             waterfall_totals: Vec::new(),
             data_labels: None,
             error_bars: None,
@@ -1771,6 +1775,8 @@ pub struct ChartSeriesSnapshot {
     pub marker_size: Option<u8>,
     pub smooth: bool,
     pub explosion_pct: u32,
+    #[serde(default)]
+    pub point_colors: std::collections::BTreeMap<u32, u32>,
     pub categories: Vec<String>,
     pub x_values: Vec<Option<f64>>,
     pub values: Vec<Option<f64>>,
@@ -3342,6 +3348,7 @@ pub fn evaluate_chart_spec(wb: &Workbook, chart: &ChartSpec) -> Result<ChartSnap
                 ChartType::XYScatterSmooth | ChartType::XYScatterSmoothNoMarkers
             )),
             explosion_pct,
+            point_colors: ser.point_colors.clone(),
             categories,
             x_values,
             values: values.clone(),

@@ -553,7 +553,7 @@ pub fn write_hpub_file(pub_doc: &PubDocModel, path: &Path) -> Result<(), String>
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    fs::write(path, bytes).map_err(|e| format!("Write .hpub failed: {e}"))
+    crate::safe_write::write_file(path, &bytes).map_err(|e| format!("Write .hpub failed: {e}"))
 }
 
 fn svg_escape(s: &str) -> String {

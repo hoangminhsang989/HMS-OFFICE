@@ -11,10 +11,14 @@ import math
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Callable
+import unicodedata
 
 import fitz  # PyMuPDF
 from PySide6.QtGui import QImage
+
+from hms_office.common.i18n import tr
+from hms_office.common.safe_files import UserFileError, atomic_path, write_text_file
 
 _PT_TO_MM = 25.4 / 72.0
 
@@ -29,6 +33,10 @@ def _pick_unicode_fontfile() -> str | None:
     return None
 
 
+class PdfCommandError(UserFileError):
+    """The command cannot be done. The text is written for the user."""
+
+
 def _safe_ascii_fallback(text: str) -> str:
     return text.encode("latin-1", "replace").decode("latin-1")
 
@@ -40,8 +48,24 @@ class PdfDocumentEngine:
         self._doc: fitz.Document = fitz.open()
         self.path: Path | None = None
         self._password = ""
-        self.modified: bool = False
+        self._modified = False
         self._fontfile: str | None = _pick_unicode_fontfile()
+        self._fonts: dict[str, fitz.Font] = {}
+        self.on_modified: Callable[[], None] | None = None
+
+    @property
+    def modified(self) -> bool:
+        return self._modified
+
+    @modified.setter
+    def modified(self, value: bool) -> None:
+        self._modified = value
+        if value and self.on_modified is not None:
+            self.on_modified()
+
+    @property
+    def password(self) -> str:
+        return self._password
 
     def close(self) -> None:
         if self._doc is not None:
@@ -61,11 +85,23 @@ class PdfDocumentEngine:
 
     @property
     def is_encrypted(self) -> bool:
-        return bool(self._doc.is_encrypted)
+        # fitz's own is_encrypted turns False once the password was given, and asking needs_pass
+        # then makes MuPDF forget the key: the next save would write an unreadable file
+        return bool((self._doc.metadata or {}).get("encryption"))
 
-    @property
-    def needs_password(self) -> bool:
-        return bool(self._doc.needs_pass)
+    def _font(self, fontfile: str) -> fitz.Font:
+        if fontfile not in self._fonts:
+            self._fonts[fontfile] = fitz.Font(fontfile=fontfile)
+        return self._fonts[fontfile]
+
+    def _font_for(self, text: str) -> tuple[str, str]:
+        """Name and file of a font that has all the letters: Arial has no Korean, Malgun not all Vietnamese ones."""
+        korean = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "malgun.ttf"
+        first = self._fontfile or ""
+        for name, file in (("hmsuni", first), ("hmskor", str(korean))):
+            if file and Path(file).is_file() and all(self._font(file).has_glyph(ord(c)) for c in text if c.isprintable()):
+                return name, file
+        return "hmsuni", first
 
     def _insert_unicode_text(
         self,
@@ -79,29 +115,19 @@ class PdfDocumentEngine:
         morph: tuple[fitz.Point, fitz.Matrix] | None = None,
         fill_opacity: float = 1.0,
     ) -> None:
-        if self._fontfile:
-            page.insert_text(
-                point,
-                text,
-                fontname="hmsuni",
-                fontfile=self._fontfile,
-                fontsize=fontsize,
-                color=color,
-                rotate=rotate,
-                morph=morph,
-                fill_opacity=fill_opacity,
-            )
-        else:
-            page.insert_text(
-                point,
-                _safe_ascii_fallback(text),
-                fontname="helv",
-                fontsize=fontsize,
-                color=color,
-                rotate=rotate,
-                morph=morph,
-                fill_opacity=fill_opacity,
-            )
+        """Write on the page as the user sees it, also when the page is turned."""
+        fontname, fontfile = self._font_for(text)
+        page.insert_text(
+            fitz.Point(*point) * page.derotation_matrix,
+            text if fontfile else _safe_ascii_fallback(text),
+            fontname=fontname if fontfile else "helv",
+            fontfile=fontfile or None,
+            fontsize=fontsize,
+            color=color,
+            rotate=(rotate + page.rotation) % 360,
+            morph=(morph[0] * page.derotation_matrix, morph[1]) if morph else None,
+            fill_opacity=fill_opacity,
+        )
 
     def _insert_unicode_textbox(
         self,
@@ -113,25 +139,36 @@ class PdfDocumentEngine:
         color: tuple[float, float, float] = (0.12, 0.12, 0.12),
         align: int = fitz.TEXT_ALIGN_LEFT,
     ) -> None:
-        if self._fontfile:
-            page.insert_textbox(
-                rect,
-                text,
-                fontname="hmsuni",
-                fontfile=self._fontfile,
+        """Write into a box of the page as the user sees it; smaller when the text is too long for the box."""
+        fontname, fontfile = self._font_for(text)
+        while True:
+            left = page.insert_textbox(
+                self._from_view(page, rect),
+                text if fontfile else _safe_ascii_fallback(text),
+                fontname=fontname if fontfile else "helv",
+                fontfile=fontfile or None,
                 fontsize=fontsize,
                 color=color,
                 align=align,
+                rotate=page.rotation,
             )
-        else:
-            page.insert_textbox(
-                rect,
-                _safe_ascii_fallback(text),
-                fontname="helv",
-                fontsize=fontsize,
-                color=color,
-                align=align,
-            )
+            if left >= 0:
+                return
+            if fontsize <= 3.0:
+                raise PdfCommandError(tr(f"Chữ quá dài so với chỗ trống: {text[:60]}", f"The text is too long for its place: {text[:60]}", f"텍스트가 너무 깁니다: {text[:60]}"))
+            fontsize = max(3.0, fontsize - 0.5)
+
+    @staticmethod
+    def _onto_page(page: fitz.Page, rect: Any) -> fitz.Rect:
+        """The box moved back onto the page when it sticks out to the right or below."""
+        r = fitz.Rect(rect)
+        dx, dy = min(0.0, page.rect.width - r.x1), min(0.0, page.rect.height - r.y1)
+        return fitz.Rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy)
+
+    @staticmethod
+    def _from_view(page: fitz.Page, rect: Any) -> fitz.Rect:
+        """A box on the page as the user sees it, in the coordinates of the page before it was turned."""
+        return (fitz.Rect(rect) * page.derotation_matrix).normalize()
 
     def new_blank(
         self,
@@ -182,18 +219,16 @@ class PdfDocumentEngine:
         self.modified = False
 
     def open(self, path: str | Path, password: str = "") -> tuple[bool, bool]:
-        """Open a PDF file. Returns ``(opened_ok, needs_password)``."""
+        """Open a PDF file. Returns ``(opened_ok, needs_password)``; the open document stays when it is not opened."""
         p = Path(path)
-        doc = fitz.open(str(p))
-        if doc.needs_pass:
-            if password and doc.authenticate(password):
-                pass
-            else:
-                self.close()
-                self._doc = doc
-                self.path = p
-                self.modified = False
-                return False, True
+        # Read into memory: nothing keeps the file busy, neither for saving nor for other programs
+        doc = fitz.open(stream=p.read_bytes(), filetype="pdf")
+        if not doc.is_pdf:
+            doc.close()
+            raise PdfCommandError(tr("Tệp này không phải là PDF.", "This file is not a PDF.", "PDF 파일이 아닙니다."))
+        if doc.needs_pass and not (password and doc.authenticate(password)):
+            doc.close()
+            return False, True
         self.close()
         self._doc = doc
         self.path = p
@@ -207,38 +242,42 @@ class PdfDocumentEngine:
         with fitz.open(str(path)) as doc:
             return not doc.needs_pass or bool(password and doc.authenticate(password))
 
-    def authenticate(self, password: str) -> bool:
-        if not self._doc.needs_pass:
-            return True
-        fits = bool(self._doc.authenticate(password))
-        if fits:
-            self._password = password
-        return fits
+    @staticmethod
+    def _write(doc: fitz.Document, dest: str | Path, *, garbage: int = 3, **options: Any) -> Path:
+        """Write a PDF so that an existing file is replaced only by a complete one."""
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with atomic_path(target) as tmp:
+            doc.save(str(tmp), deflate=True, garbage=garbage, **options)
+        return target
 
-    def save(self, dest: str | Path | None = None, *, deflate: bool = True, garbage: int = 3) -> Path:
+    def _clone(self) -> fitz.Document:
+        """A copy to change and write under another name; it keeps the password."""
+        clone = fitz.open("pdf", self._doc.tobytes(encryption=fitz.PDF_ENCRYPT_KEEP))
+        if clone.needs_pass:
+            clone.authenticate(self._password)
+        return clone
+
+    def _work_copy(self) -> "PdfDocumentEngine":
+        work = PdfDocumentEngine()
+        work._doc.close()
+        work._doc = self._clone()
+        work._password = self._password
+        return work
+
+    def save(self, dest: str | Path | None = None) -> Path:
         target = Path(dest) if dest is not None else self.path
         if target is None:
             raise ValueError("Destination path required")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        same_as_open = self.path is not None and target.resolve() == self.path.resolve()
-        if same_as_open:
-            tmp = target.with_name(f".{target.stem}.{os.getpid()}.tmp.pdf")
-            self._doc.save(str(tmp), deflate=deflate, garbage=garbage)
-            self._doc.close()
-            os.replace(tmp, target)
-            self._doc = fitz.open(str(target))
-            if self._doc.needs_pass:
-                self._doc.authenticate(self._password)
-        else:
-            self._doc.save(str(target), deflate=deflate, garbage=garbage)
-            self.path = target
+        self.save_copy(target)
+        self.path = target
         self.modified = False
         return target
 
-    def save_copy(self, dest: Path) -> None:
-        """Write the document to another file and go on working in the one that is open."""
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        self._doc.save(str(dest), deflate=True, garbage=3)
+    def save_copy(self, dest: str | Path) -> None:
+        """Write the document to another file and go on working in the one that is open. The password stays."""
+        # garbage=1 drops what is no longer used (redacted text); more would search for twins, minutes in big files
+        self._write(self._doc, dest, garbage=1, encryption=fitz.PDF_ENCRYPT_KEEP)
 
     def get_page_size_mm(self, page_idx: int) -> tuple[float, float]:
         if not (0 <= page_idx < self.page_count):
@@ -286,6 +325,7 @@ class PdfDocumentEngine:
         if "-" in q:
             variants.append(q.replace("-", "\xad"))
             variants.append(q.replace("-", "\u2010"))
+        variants += [v for v in (unicodedata.normalize("NFC", q), unicodedata.normalize("NFD", q)) if v not in variants]
         hits: list[dict[str, Any]] = []
         for idx in range(self.page_count):
             page = self._doc[idx]
@@ -304,6 +344,7 @@ class PdfDocumentEngine:
             pos = low.find(q.lower())
             snippet = txt[max(0, pos - 24) : pos + len(q) + 40].replace("\n", " ").strip() if pos >= 0 else q
             for r in rects:
+                r = (r * page.rotation_matrix).normalize()
                 hits.append(
                     {
                         "page_idx": idx,
@@ -379,7 +420,7 @@ class PdfDocumentEngine:
 
     def insert_image_page(self, after_idx: int, image_path: str | Path) -> int:
         img_p = Path(image_path)
-        img_doc = fitz.open(str(img_p))
+        img_doc = fitz.open(stream=img_p.read_bytes())
         try:
             pdf_bytes = img_doc.convert_to_pdf()
         finally:
@@ -393,8 +434,19 @@ class PdfDocumentEngine:
         finally:
             src.close()
 
-    def merge_pdf(self, other_path: str | Path) -> int:
-        other = fitz.open(str(other_path))
+    @staticmethod
+    def _open_other(path: str | Path, password: str = "") -> fitz.Document:
+        doc = fitz.open(stream=Path(path).read_bytes(), filetype="pdf")
+        if doc.needs_pass and not (password and doc.authenticate(password)):
+            doc.close()
+            raise PdfCommandError(tr("Tệp có mật khẩu, mật khẩu chưa đúng.", "The file has a password and it was not given correctly.", "파일의 암호가 올바르지 않습니다."))
+        if not doc.is_pdf:
+            doc.close()
+            raise PdfCommandError(tr("Tệp này không phải là PDF.", "This file is not a PDF.", "PDF 파일이 아닙니다."))
+        return doc
+
+    def merge_pdf(self, other_path: str | Path, password: str = "") -> int:
+        other = self._open_other(other_path, password)
         try:
             added = int(other.page_count)
             self._doc.insert_pdf(other)
@@ -407,17 +459,14 @@ class PdfDocumentEngine:
     def extract_pages(self, indices: list[int], dest_path: str | Path) -> Path:
         valid = [i for i in indices if 0 <= i < self.page_count]
         if not valid:
-            raise ValueError("No valid page indices selected")
-        out_p = Path(dest_path)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
+            raise PdfCommandError(tr("Không có trang nào như vậy.", "There are no such pages.", "해당 페이지가 없습니다."))
         out = fitz.open()
         try:
             for idx in valid:
                 out.insert_pdf(self._doc, from_page=idx, to_page=idx)
-            out.save(str(out_p), deflate=True, garbage=3)
+            return self._write(out, dest_path)
         finally:
             out.close()
-        return out_p
 
     def split_pdf(self, dest_dir: str | Path, pages_per_chunk: int = 1) -> list[Path]:
         chunk = max(1, int(pages_per_chunk))
@@ -432,7 +481,7 @@ class PdfDocumentEngine:
             out = fitz.open()
             try:
                 out.insert_pdf(self._doc, from_page=start, to_page=end)
-                out.save(str(out_p), deflate=True, garbage=3)
+                self._write(out, out_p)
             finally:
                 out.close()
             outputs.append(out_p)
@@ -440,6 +489,7 @@ class PdfDocumentEngine:
         return outputs
 
     # ── Annotations & Digital Visual Signing ─────────────────────────────
+    # Places are given on the page as the user sees it, also when the page is turned.
 
     def add_highlight(
         self,
@@ -450,7 +500,7 @@ class PdfDocumentEngine:
         note: str = "",
     ) -> None:
         page = self._doc[page_idx]
-        annot = page.add_highlight_annot(fitz.Rect(*rect))
+        annot = page.add_highlight_annot(fitz.Rect(*rect).quad * page.derotation_matrix)
         annot.set_colors(stroke=color)
         if note:
             annot.set_info(content=note, title="HMS-EPDF")
@@ -465,7 +515,7 @@ class PdfDocumentEngine:
         color: tuple[float, float, float] = (0.09, 0.35, 0.74),
     ) -> None:
         page = self._doc[page_idx]
-        annot = page.add_underline_annot(fitz.Rect(*rect))
+        annot = page.add_underline_annot(fitz.Rect(*rect).quad * page.derotation_matrix)
         annot.set_colors(stroke=color)
         annot.update()
         self.modified = True
@@ -478,7 +528,7 @@ class PdfDocumentEngine:
         color: tuple[float, float, float] = (0.73, 0.11, 0.11),
     ) -> None:
         page = self._doc[page_idx]
-        annot = page.add_strikeout_annot(fitz.Rect(*rect))
+        annot = page.add_strikeout_annot(fitz.Rect(*rect).quad * page.derotation_matrix)
         annot.set_colors(stroke=color)
         annot.update()
         self.modified = True
@@ -492,7 +542,7 @@ class PdfDocumentEngine:
         author: str = "HMS-EPDF",
     ) -> None:
         page = self._doc[page_idx]
-        annot = page.add_text_annot(fitz.Point(*point), text, icon="Note")
+        annot = page.add_text_annot(fitz.Point(*point) * page.derotation_matrix, text, icon="Note")
         annot.set_info(title=author, content=text)
         annot.update()
         self.modified = True
@@ -509,11 +559,12 @@ class PdfDocumentEngine:
     ) -> None:
         page = self._doc[page_idx]
         annot = page.add_freetext_annot(
-            fitz.Rect(*rect),
+            self._from_view(page, self._onto_page(page, rect)),
             text,
             fontsize=fontsize,
             text_color=color,
             fill_color=fill,
+            rotate=page.rotation,
         )
         annot.set_info(title="HMS-EPDF", content=text)
         annot.update()
@@ -529,7 +580,7 @@ class PdfDocumentEngine:
         note: str = "",
     ) -> None:
         page = self._doc[page_idx]
-        annot = page.add_rect_annot(fitz.Rect(*rect))
+        annot = page.add_rect_annot(self._from_view(page, rect))
         annot.set_colors(stroke=color)
         annot.set_border(width=width)
         if note:
@@ -545,10 +596,10 @@ class PdfDocumentEngine:
         color: tuple[float, float, float] = (0.09, 0.35, 0.74),
         width: float = 2.0,
     ) -> None:
-        clean = [[(float(x), float(y)) for x, y in st] for st in strokes if len(st) >= 2]
+        page = self._doc[page_idx]
+        clean = [[tuple(fitz.Point(x, y) * page.derotation_matrix) for x, y in st] for st in strokes if len(st) >= 2]
         if not clean:
             return
-        page = self._doc[page_idx]
         annot = page.add_ink_annot(clean)
         annot.set_colors(stroke=color)
         annot.set_border(width=width)
@@ -572,9 +623,12 @@ class PdfDocumentEngine:
             r.x1 = r.x0 + 165
         if r.height < 46:
             r.y1 = r.y0 + 56
-        page.draw_rect(r, color=color, fill=(1.0, 0.96, 0.96), width=1.8)
+        r = self._onto_page(page, r)
+        if self._font_for(label + signer)[0] == "hmsuni" and self._font_for(signer)[0] != "hmsuni":
+            label = label.split(" / ")[0]  # no font has both the Vietnamese and the Korean letters
+        page.draw_rect(self._from_view(page, r), color=color, fill=(1.0, 0.96, 0.96), width=1.8)
         inner = fitz.Rect(r.x0 + 3, r.y0 + 3, r.x1 - 3, r.y1 - 3)
-        page.draw_rect(inner, color=color, width=0.7)
+        page.draw_rect(self._from_view(page, inner), color=color, width=0.7)
         ts = datetime.now().strftime("%Y-%m-%d %H:%M")
         self._insert_unicode_textbox(
             page,
@@ -585,7 +639,7 @@ class PdfDocumentEngine:
             align=fitz.TEXT_ALIGN_CENTER,
         )
         # Also record a matching annotation marker so Comments panel tracks signatures
-        annot = page.add_rect_annot(r)
+        annot = page.add_rect_annot(self._from_view(page, r))
         annot.set_colors(stroke=color)
         annot.set_border(width=0.5)
         annot.set_info(title=signer.strip() or "HMS Signer", content=f"[SIGN] {label} ({ts})")
@@ -644,12 +698,15 @@ class PdfDocumentEngine:
             r = page.rect
             center = fitz.Point(r.width * 0.5, r.height * 0.52)
             mat = fitz.Matrix(angle_deg)
-            start = fitz.Point(max(48.0, r.width * 0.24), r.height * 0.52)
+            fontfile = self._font_for(clean)[1]
+            unit = self._font(fontfile).text_length(clean, 1.0) if fontfile else len(clean) * 0.6
+            size = min(fontsize, min(r.width, r.height) * 1.25 / max(0.1, unit))  # the slanted line fits the page
+            start = fitz.Point(center.x - unit * size / 2, center.y + size * 0.3)
             self._insert_unicode_text(
                 page,
                 (start.x, start.y),
                 clean,
-                fontsize=fontsize,
+                fontsize=size,
                 color=color,
                 morph=(center, mat),
                 fill_opacity=max(0.08, min(1.0, opacity)),
@@ -694,6 +751,63 @@ class PdfDocumentEngine:
         self.modified = True
         return total
 
+    def _erase_fields_and_comments(self, page: fitz.Page, hit: Callable[[fitz.Rect, str], bool]) -> int:
+        """Remove form fields and comments for which ``hit(place, text)`` says so."""
+        gone = 0
+        for xref in [w.xref for w in page.widgets() or ()]:
+            w = page.load_widget(xref)
+            name, is_text = str(w.field_name or ""), w.field_type not in (fitz.PDF_WIDGET_TYPE_CHECKBOX, fitz.PDF_WIDGET_TYPE_RADIOBUTTON)
+            if not hit(w.rect, str(w.field_value or "") if is_text else ""):
+                continue
+            self._delete_field(page, xref)
+            gone += 1
+            if is_text and name:  # the same field on other places shows the same value
+                for other in self._doc:
+                    for twin in [t.xref for t in other.widgets() or () if t.field_name == name]:
+                        self._delete_field(other, twin)
+                        gone += 1
+        for xref in [a.xref for a in page.annots() or ()]:
+            a = page.load_annot(xref)
+            info = a.info or {}
+            text = "\n".join(str(info.get(k) or "") for k in ("content", "title", "subject"))
+            if a.type[0] != fitz.PDF_ANNOT_REDACT and hit(a.rect, text):
+                page.delete_annot(a)
+                gone += 1
+        return gone
+
+    def _delete_field(self, page: fitz.Page, xref: int) -> None:
+        keep = xref
+        while keep:  # the value may be kept in the parents of the field
+            for key in ("V", "DV", "RV"):
+                self._doc.xref_set_key(keep, key, "null")
+            kind, parent = self._doc.xref_get_key(keep, "Parent")
+            keep = int(parent.split()[0]) if kind == "xref" else 0
+        page.delete_widget(page.load_widget(xref))
+
+    def text_in(self, page_idx: int, rect: tuple[float, float, float, float]) -> str:
+        page = self._doc[page_idx]
+        return str(page.get_textbox(self._from_view(page, rect))).strip()
+
+    def redaction_leftovers(self, text: str) -> set[str]:
+        """Where text of a redacted place is still found: ``title``, ``bookmarks``, ``pages``, ``attachments``."""
+        found = {"attachments"} if self._doc.embfile_count() else set()
+        plain = lambda t: t.replace("\xa0", " ").lower()  # noqa: E731
+        lines = [plain(ln.strip()) for ln in text.splitlines() if len(ln.strip()) >= 4]
+        if not lines:
+            return found
+        info = " ".join([*map(str, (self._doc.metadata or {}).values()), self._doc.get_xml_metadata() or ""]).lower()
+        titles = " ".join(str(item[1]) for item in self.get_toc()).lower()
+        if any(ln in info for ln in lines):
+            found.add("title")
+        if any(ln in titles for ln in lines):
+            found.add("bookmarks")
+        if any(ln in plain(page.get_text()) for page in self._doc for ln in lines):
+            found.add("pages")
+        return found
+
+    def has_pictures(self) -> bool:
+        return any(page.get_images() for page in self._doc)
+
     def apply_redaction(
         self,
         page_idx: int,
@@ -702,18 +816,21 @@ class PdfDocumentEngine:
         fill: tuple[float, float, float] = (0.05, 0.05, 0.05),
         overlay_text: str = "REDACTED",
     ) -> bool:
-        """Permanently scrub underlying PDF text & graphics inside ``rect``."""
+        """Permanently remove text, drawings, picture parts, form fields and comments inside ``rect``."""
         if not (0 <= page_idx < self.page_count):
             return False
         page = self._doc[page_idx]
+        box = self._from_view(page, rect)
+        self._erase_fields_and_comments(page, lambda place, _text: not (fitz.Rect(place) & box).is_empty)
         page.add_redact_annot(
-            fitz.Rect(*rect),
+            box,
             text=overlay_text,
             fill=fill,
             text_color=(1.0, 1.0, 1.0),
             fontsize=9.0,
         )
-        page.apply_redactions()
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
+        self._doc.xref_set_key(page.xref, "Thumb", "null")
         self.modified = True
         return True
 
@@ -726,36 +843,31 @@ class PdfDocumentEngine:
         allow_print: bool = True,
         allow_copy: bool = False,
     ) -> Path:
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
         perms = int(fitz.PDF_PERM_ACCESSIBILITY)
         if allow_print:
             perms |= int(fitz.PDF_PERM_PRINT)
         if allow_copy:
             perms |= int(fitz.PDF_PERM_COPY)
         own = owner_pw.strip() or f"{user_pw}_owner"
-        self._doc.save(
-            str(out_p),
+        return self._write(
+            self._doc,
+            dest,
+            garbage=1,
             encryption=fitz.PDF_ENCRYPT_AES_256,
             user_pw=user_pw,
             owner_pw=own,
             permissions=perms,
-            deflate=True,
-            garbage=3,
         )
-        return out_p
 
     def decrypt_save(self, dest: str | Path) -> Path:
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        self._doc.save(str(out_p), encryption=fitz.PDF_ENCRYPT_NONE, deflate=True, garbage=3)
-        return out_p
+        return self._write(self._doc, dest, garbage=1, encryption=fitz.PDF_ENCRYPT_NONE)
 
     def compress_save(self, dest: str | Path) -> Path:
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        self._doc.save(str(out_p), garbage=4, deflate=True, clean=True)
-        return out_p
+        clone = self._clone()
+        try:
+            return self._write(clone, dest, garbage=4, clean=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+        finally:
+            clone.close()
 
     def get_metadata(self) -> dict[str, str]:
         raw = self._doc.metadata or {}
@@ -849,13 +961,11 @@ class PdfDocumentEngine:
         out_p = Path(dest)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         chunks = [f"--- Page {i + 1} ---\n{self.extract_page_text(i).strip()}" for i in range(self.page_count)]
-        out_p.write_text("\n\n".join(chunks) + "\n", encoding="utf-8")
+        write_text_file(out_p, "\n\n".join(chunks) + "\n")
         return out_p
 
     @classmethod
     def create_from_images(cls, image_paths: list[str | Path], dest: str | Path) -> Path:
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
         out = fitz.open()
         try:
             for ip in image_paths:
@@ -871,10 +981,9 @@ class PdfDocumentEngine:
                     src.close()
             if out.page_count == 0:
                 out.new_page()
-            out.save(str(out_p), deflate=True, garbage=3)
+            return cls._write(out, dest)
         finally:
             out.close()
-        return out_p
 
     # ── Round 18 Pro PDF Parity: AcroForm, Flatten, X.509 Seal, Bates, Crop, Summary, Diff ──
 
@@ -888,12 +997,15 @@ class PdfDocumentEngine:
             page = self._doc[pno]
             for w in page.widgets() or ():
                 r = w.rect
+                value = w.field_value
+                if w.field_type == fitz.PDF_WIDGET_TYPE_CHECKBOX:
+                    value = str(value) not in ("", "None", "Off", "False")
                 out.append(
                     {
                         "page_idx": pno,
                         "name": str(w.field_name or ""),
                         "type": str(w.field_type_string or "Text"),
-                        "value": w.field_value,
+                        "value": value,
                         "rect": (float(r.x0), float(r.y0), float(r.x1), float(r.y1)),
                         "readonly": bool(int(w.field_flags or 0) & 1),
                     }
@@ -942,7 +1054,9 @@ class PdfDocumentEngine:
         w.fill_color = (0.97, 0.98, 1.0)
         w.border_width = 0.8
         w.text_fontsize = 10.0
+        self._size_field_text(w)
         page.add_widget(w)
+        self._centre_field_text([x.xref for x in page.widgets()][-1])
         self.modified = True
         return {
             "page_idx": page_idx,
@@ -964,24 +1078,50 @@ class PdfDocumentEngine:
                     w.field_value = bool(value) if not isinstance(value, str) else value.strip().lower() in ("1", "true", "yes", "on")
                 else:
                     w.field_value = str(value)
+                    self._size_field_text(w)
                 w.update()
+                self._centre_field_text(w.xref)
                 self.modified = True
                 return True
         return False
 
+    def _size_field_text(self, w: fitz.Widget) -> None:
+        """MuPDF draws letters outside Latin-1 without any size when the field says "automatic": choose one."""
+        text = str(w.field_value or "")
+        if w.field_type not in (fitz.PDF_WIDGET_TYPE_TEXT, fitz.PDF_WIDGET_TYPE_COMBOBOX) or w.text_fontsize or max(text, default="") <= "\xff":
+            return
+        fontfile = self._font_for(text)[1]
+        width = self._font(fontfile).text_length(text, 1.0) if fontfile else len(text) * 0.6
+        several_lines = w.field_flags & fitz.PDF_TX_FIELD_IS_MULTILINE
+        size = 12.0 if several_lines else min(12.0, w.rect.height * 0.65, (w.rect.width - 6) / max(0.1, width))
+        w.text_fontsize = max(4.0, round(size, 1))
+
+    def _centre_field_text(self, xref: int) -> None:
+        """MuPDF draws Vietnamese and Korean text of a field below its box; move it up into the box."""
+        kind, ref = self._doc.xref_get_key(xref, "AP/N")
+        if kind != "xref":
+            return
+        look = int(ref.split()[0])
+        drawing = self._doc.xref_stream(look) or b""
+        head = re.search(rb"1 0 0 -1 -?0 ([\d.]+) cm\n", drawing)  # only the letters outside Latin-1 are drawn like this
+        line = re.search(rb"([\d.]+) Tf\n1 0 0 -1 [\d.-]+ ([\d.-]+) Tm", drawing)
+        if not head or not line:
+            return
+        size, baseline = float(line[1]), float(line[2])
+        several = self._doc.xref_get_key(xref, "Ff")[1]
+        several_lines = several.isdigit() and int(several) & 4096
+        wanted = 2 + size if several_lines else float(head[1]) / 2 + size * 0.35
+        shift = b"1 0 0 1 0 %.3f cm\n" % (wanted - baseline)
+        self._doc.update_stream(look, drawing[: head.end()] + shift + drawing[head.end() :])
+
     def flatten_pdf(self, dest: str | Path) -> Path:
         """Bake all interactive AcroForm widgets and annotations permanently into page graphics."""
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        raw = self._doc.tobytes(deflate=True)
-        clone = fitz.open("pdf", raw)
+        clone = self._clone()
         try:
-            if hasattr(clone, "bake"):
-                clone.bake(annots=True, widgets=True)
-            clone.save(str(out_p), deflate=True, garbage=3)
+            clone.bake(annots=True, widgets=True)
+            return self._write(clone, dest, encryption=fitz.PDF_ENCRYPT_KEEP)
         finally:
             clone.close()
-        return out_p
 
     def apply_bates_numbering(
         self,
@@ -1042,7 +1182,9 @@ class PdfDocumentEngine:
             cur.y1 - max(0.0, float(bottom_pt)),
         )
         if new_rect.width < 72.0 or new_rect.height < 72.0:
-            raise ValueError("Vùng cắt quá nhỏ (tối thiểu 72×72 pt).")
+            raise PdfCommandError(
+                tr("Phần còn lại quá nhỏ (tối thiểu 72×72 pt).", "What is left is too small (at least 72×72 pt).", "남는 영역이 너무 작습니다(최소 72×72 pt).")
+            )
         page.set_cropbox(new_rect)
         self.modified = True
         return self.get_page_size_mm(page_idx)
@@ -1102,9 +1244,9 @@ class PdfDocumentEngine:
             out_p.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return out_p, len(annots)
 
-    def compare_pdf_text(self, other_path: str | Path) -> dict[str, Any]:
+    def compare_pdf_text(self, other_path: str | Path, password: str = "") -> dict[str, Any]:
         """Compare text content page-by-page against another PDF file."""
-        other = fitz.open(str(other_path))
+        other = self._open_other(other_path, password)
         try:
             n_left = self.page_count
             n_right = int(other.page_count)
@@ -1141,7 +1283,7 @@ class PdfDocumentEngine:
     _SEAL_EMB_NAME = "__hms_crypto_seal.json"
 
     @staticmethod
-    def _compute_document_digest(doc: fitz.Document) -> str:
+    def _compute_document_digest(doc: fitz.Document, version: int = 2) -> str:
         h = hashlib.sha256()
         h.update(f"pages={doc.page_count}\n".encode("utf-8"))
         for idx in range(doc.page_count):
@@ -1154,6 +1296,10 @@ class PdfDocumentEngine:
                 f"p={idx}|w={r.width:.2f}|h={r.height:.2f}|rot={page.rotation}|img={imgs}|drw={draws}\n".encode("utf-8")
             )
             h.update(txt.encode("utf-8"))
+            if version >= 2:
+                for img in page.get_images(full=True):
+                    h.update(hashlib.sha256(doc.xref_stream(img[0]) or b"").digest())
+                h.update(hashlib.sha256(page.read_contents()).digest())
             h.update(b"\n--ENDPAGE--\n")
         return h.hexdigest()
 
@@ -1167,32 +1313,13 @@ class PdfDocumentEngine:
         days_valid: int = 365,
     ) -> Path:
         """Generate a real RSA-2048 self-signed X.509 PKCS#12 (.p12) signing credential."""
-        from cryptography import x509
-        from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.serialization import pkcs12
-        from cryptography.x509.oid import NameOID
 
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        from hms_office.epdf.signing_key import new_identity
+
         cn = common_name.strip() or "HMS Signer"
-        subject = issuer = x509.Name(
-            [
-                x509.NameAttribute(NameOID.ORGANIZATION_NAME, org.strip() or "HMS-ESUITE"),
-                x509.NameAttribute(NameOID.COMMON_NAME, cn),
-            ]
-        )
-        now = datetime.now(timezone.utc)
-        cert = (
-            x509.CertificateBuilder()
-            .subject_name(subject)
-            .issuer_name(issuer)
-            .public_key(key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - timedelta(minutes=5))
-            .not_valid_after(now + timedelta(days=max(1, int(days_valid))))
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .sign(key, hashes.SHA256())
-        )
+        key, cert = new_identity(cn, org=org, days_valid=days_valid)
         enc = serialization.BestAvailableEncryption(password.encode("utf-8")) if password else serialization.NoEncryption()
         p12_bytes = pkcs12.serialize_key_and_certificates(cn.encode("utf-8"), key, cert, None, enc)
         out_p = Path(dest)
@@ -1227,22 +1354,23 @@ class PdfDocumentEngine:
         cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode("ascii")
         signed_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Draw crisp cryptographic badge onto the selected page before digesting
-        self.add_signature_stamp(
+        # Draw crisp cryptographic badge onto the selected page of a copy before digesting
+        work = self._work_copy()
+        work.add_signature_stamp(
             page_idx,
             rect,
             signer_cn,
             label=f"X.509 SEAL [{cert_fp[:10]}]",
             color=(0.06, 0.42, 0.28),
         )
-        content_digest = self._compute_document_digest(self._doc)
+        content_digest = self._compute_document_digest(work._doc)
         sig_bytes = key.sign(
             content_digest.encode("utf-8"),
             padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
             hashes.SHA256(),
         )
         envelope = {
-            "version": 1,
+            "version": 2,
             "alg": "RSA-PSS-SHA256",
             "signer": signer_cn,
             "cert_sha256": cert_fp,
@@ -1253,12 +1381,13 @@ class PdfDocumentEngine:
             "cert_pem": cert_pem,
         }
         payload = json.dumps(envelope, ensure_ascii=False, indent=2).encode("utf-8")
-        if self._SEAL_EMB_NAME in self._doc.embfile_names():
-            self._doc.embfile_del(self._SEAL_EMB_NAME)
-        self._doc.embfile_add(self._SEAL_EMB_NAME, payload, filename=self._SEAL_EMB_NAME, desc="HMS-EPDF X.509 Seal")
-        out_p = self.save(dest)
+        if self._SEAL_EMB_NAME in work._doc.embfile_names():
+            work._doc.embfile_del(self._SEAL_EMB_NAME)
+        work._doc.embfile_add(self._SEAL_EMB_NAME, payload, filename=self._SEAL_EMB_NAME, desc="HMS-EPDF X.509 Seal")
+        work.save_copy(dest)
+        work.close()
         return {
-            "path": str(out_p),
+            "path": str(dest),
             "signed": True,
             "valid": True,
             "tampered": False,
@@ -1299,10 +1428,11 @@ class PdfDocumentEngine:
                 sig_ok = True
             except Exception:
                 sig_ok = False
-            actual_digest = self._compute_document_digest(doc)
+            actual_digest = self._compute_document_digest(doc, int(env.get("version") or 1))
             tampered = actual_digest != recorded_digest
             return {
                 "signed": True,
+                "pictures_checked": int(env.get("version") or 1) >= 2,  # seals up to 0.1.1 only count the pictures
                 "valid": bool(sig_ok and not tampered),
                 "sig_ok": sig_ok,
                 "tampered": tampered,
@@ -1425,20 +1555,22 @@ $out | ConvertTo-Json -Depth 4 -Compress
             fs = max(6.0, min(48.0, h_pt * 0.92))
             if font_file:
                 page.insert_text(
-                    fitz.Point(x_pt, baseline_y),
+                    fitz.Point(x_pt, baseline_y) * page.derotation_matrix,
                     txt,
                     fontsize=fs,
                     fontname="hmsocr",
                     fontfile=font_file,
                     render_mode=3,
+                    rotate=page.rotation,
                 )
             else:
                 page.insert_text(
-                    fitz.Point(x_pt, baseline_y),
+                    fitz.Point(x_pt, baseline_y) * page.derotation_matrix,
                     txt,
                     fontsize=fs,
                     fontname="helv",
                     render_mode=3,
+                    rotate=page.rotation,
                 )
             inserted += 1
         if inserted > 0:
@@ -1553,9 +1685,9 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 page.insert_text(pt, text.strip() or nm, fontsize=28.0, fontname="helv", color=color, oc=xref)
         if not (self._doc.layer_ui_configs() or []):
             # Refresh MuPDF's cached OCProperties table when the first OCG is added after prior rendering.
-            raw = self._doc.tobytes()
+            clone = self._clone()
             self._doc.close()
-            self._doc = fitz.open("pdf", raw)
+            self._doc = clone
             for new_x, inf in (self._doc.get_ocgs() or {}).items():
                 if str(inf.get("name") or "") == nm:
                     xref = int(new_x)
@@ -1632,38 +1764,37 @@ $out | ConvertTo-Json -Depth 4 -Compress
         label: str = "REDACTED",
     ) -> int:
         """Permanently redact every plain-text or regex match across all pages (Foxit Search & Redact parity)."""
-        import re as _re
-
         needle = str(query or "")
         if not needle:
             return 0
-        pat = _re.compile(needle, _re.IGNORECASE) if regex else None
+        forms = [needle] if regex else list(dict.fromkeys(unicodedata.normalize(f, needle) for f in ("NFC", "NFD")))
+        pat = re.compile(needle if regex else "|".join(re.escape(f) for f in forms), re.IGNORECASE)
         total = 0
         for pno in range(self.page_count):
             page = self._doc[pno]
-            rects: list[fitz.Rect] = []
-            if pat is not None:
-                full_txt = page.get_text("text") or ""
-                seen_terms: set[str] = set()
-                for m in pat.finditer(full_txt):
-                    matched = m.group(0).strip()
-                    if not matched or matched in seen_terms:
-                        continue
-                    seen_terms.add(matched)
-                    for r in page.search_for(matched):
-                        rects.append(r)
-            else:
-                rects.extend(page.search_for(needle))
-            if not rects:
-                continue
+            terms = sorted({m.group(0).strip() for m in pat.finditer(page.get_text("text") or "")} - {""}) if regex else forms
             dedup: list[fitz.Rect] = []
-            for r in rects:
+            for r in (r for term in terms for r in page.search_for(term)):
                 if not any(abs(r.x0 - d.x0) < 0.5 and abs(r.y0 - d.y0) < 0.5 and abs(r.x1 - d.x1) < 0.5 and abs(r.y1 - d.y1) < 0.5 for d in dedup):
                     dedup.append(r)
+            total += self._erase_fields_and_comments(page, lambda _place, text: bool(pat.search(text)))
+            if not dedup:
+                continue
             for r in dedup:
                 page.add_redact_annot(r, text=label, fill=fill, text_color=(1.0, 1.0, 1.0), fontsize=8.0)
-            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+            page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
+            self._doc.xref_set_key(page.xref, "Thumb", "null")
             total += len(dedup)
+        meta = {k: str(v or "") for k, v in (self._doc.metadata or {}).items()}
+        hidden = [k for k, v in meta.items() if pat.search(v)]
+        if hidden or pat.search(self._doc.get_xml_metadata() or ""):
+            self._doc.set_metadata({k: pat.sub(label, v) for k, v in meta.items()})
+            self._doc.del_xml_metadata()
+            total += max(1, len(hidden))
+        for idx, item in enumerate(self.get_toc()):
+            if pat.search(str(item[1])):
+                self._doc.set_toc_item(idx, title=pat.sub(label, str(item[1])))
+                total += 1
         if total > 0:
             self.modified = True
         return total
@@ -1740,10 +1871,11 @@ $out | ConvertTo-Json -Depth 4 -Compress
 
     @staticmethod
     def _pdf_escape_str(text: str) -> str:
+        """``(text)`` of a PDF, or its hexadecimal form when there are other than ASCII letters."""
         s = str(text or "")
-        s = s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-        # Encode non-ASCII cleanly as ASCII fallback or UTF-16BE hex if needed; keep ASCII-safe for PDF string literal
-        return s.encode("ascii", errors="replace").decode("ascii")
+        if not s.isascii():
+            return "<FEFF" + s.encode("utf-16-be").hex().upper() + ">"
+        return "(" + s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
 
     @staticmethod
     def _der_read_tlv(data: bytes, pos: int) -> tuple[int, int, int, int]:
@@ -1773,24 +1905,33 @@ $out | ConvertTo-Json -Depth 4 -Compress
         self,
         page_idx: int,
         rect: tuple[float, float, float, float],
-        cert_p12_path: str | Path,
+        cert_p12_path: str | Path | None,
         password: str,
         dest: str | Path,
         *,
         reason: str = "Approved & Signed (ISO 32000-1 PAdES)",
         field_name: str = "HMSSignature1",
+        identity: tuple[Any, Any] | None = None,
     ) -> dict[str, Any]:
-        """Sign PDF with real ISO 32000-1 / Adobe PAdES /ByteRange + /SubFilter /adbe.pkcs7.detached CMS signature."""
-        import re as _re
+        """Write a signed copy (ISO 32000-1 ByteRange, /adbe.pkcs7.detached); the open document stays as it is.
+
+        The key comes from ``identity`` (key, certificate) or from a .p12 file.
+        """
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.serialization import pkcs12, pkcs7
         from cryptography.x509.oid import NameOID
 
         if not (0 <= page_idx < self.page_count):
             raise ValueError(f"Invalid page_idx: {page_idx}")
-        p12_raw = Path(cert_p12_path).read_bytes()
-        pw_bytes = password.encode("utf-8") if password else None
-        key, cert, extra_certs = pkcs12.load_key_and_certificates(p12_raw, pw_bytes)
+        if self.is_encrypted:
+            raise PdfCommandError(
+                tr("Hãy gỡ mật khẩu của PDF trước khi ký số.", "Remove the password of the PDF before signing it.", "서명하기 전에 PDF 암호를 제거하세요.")
+            )
+        if identity is not None:
+            (key, cert), extra_certs = identity, []
+        else:
+            pw_bytes = password.encode("utf-8") if password else None
+            key, cert, extra_certs = pkcs12.load_key_and_certificates(Path(cert_p12_path).read_bytes(), pw_bytes)
         if key is None or cert is None:
             raise ValueError("Chứng thư PKCS#12 không chứa cặp khóa và chứng chỉ hợp lệ.")
         cn_attrs = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
@@ -1800,90 +1941,64 @@ $out | ConvertTo-Json -Depth 4 -Compress
         pdf_date = now_utc.strftime("D:%Y%m%d%H%M%S+00'00'")
         signed_at = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Draw crisp visible PAdES signature stamp on target page
-        self.add_signature_stamp(
-            page_idx,
-            rect,
-            signer_cn,
-            label=f"PAdES / ISO 32000-1 [{cert_fp[:10]}]",
-            color=(0.06, 0.42, 0.28),
-        )
-        # Export base PDF with classic ASCII xref table (use_objstms=0) for rock-solid incremental update
-        base_bytes = self._doc.tobytes(deflate=True, garbage=0, use_objstms=0)
+        # The visible stamp, the signature field and an empty signature go into a copy ...
+        work = self._work_copy()
+        try:
+            work.add_signature_stamp(
+                page_idx,
+                rect,
+                signer_cn,
+                label=f"PAdES / ISO 32000-1 [{cert_fp[:10]}]",
+                color=(0.06, 0.42, 0.28),
+            )
+            doc = work._doc
+            page = doc[page_idx]
+            sig_xref, wid_xref = doc.get_new_xref(), doc.get_new_xref()
+            doc.update_object(sig_xref, "<</Type/Sig>>")
+            taken = {w.field_name for p in doc for w in p.widgets() or ()}
+            name, number = field_name.strip() or "HMSSignature1", 1
+            while name in taken:
+                number += 1
+                name = f"HMSSignature{number}"
+            place = (self._from_view(page, self._onto_page(page, rect)) * ~page.transformation_matrix).normalize()
+            doc.update_object(
+                wid_xref,
+                f"<</Type/Annot/Subtype/Widget/FT/Sig/T{self._pdf_escape_str(name)}/F 132"
+                f"/Rect[{place.x0:.2f} {place.y0:.2f} {place.x1:.2f} {place.y1:.2f}]/P {page.xref} 0 R/V {sig_xref} 0 R>>",
+            )
+            self._append_ref(doc, page.xref, "Annots", wid_xref)
+            root = doc.pdf_catalog()
+            kind, form = doc.xref_get_key(root, "AcroForm")
+            if kind == "xref":
+                form_xref = int(form.split()[0])
+            else:
+                form_xref = doc.get_new_xref()
+                doc.update_object(form_xref, form if kind == "dict" else "<<>>")
+                doc.xref_set_key(root, "AcroForm", f"{form_xref} 0 R")
+            self._append_ref(doc, form_xref, "Fields", wid_xref)
+            doc.xref_set_key(form_xref, "SigFlags", "3")
+            # ... written with a classic xref table, so that the real signature can be appended to it
+            base_bytes = doc.tobytes(deflate=True, garbage=0, use_objstms=0)
+        finally:
+            work.close()
         if not base_bytes.endswith(b"\n"):
             base_bytes += b"\n"
-
-        m_xref = list(_re.finditer(rb"startxref\s+(\d+)\s+%%EOF", base_bytes))
+        m_xref = re.findall(rb"startxref\s+(\d+)\s+%%EOF", base_bytes)
         if not m_xref:
             raise ValueError("Could not locate base PDF startxref")
-        old_startxref = int(m_xref[-1].group(1))
-
-        base_doc = fitz.open("pdf", base_bytes)
+        written = fitz.open("pdf", base_bytes)
         try:
-            root_xref = int(base_doc.pdf_catalog())
-            page_obj = base_doc[page_idx]
-            page_xref = int(page_obj.xref)
-            page_h = float(page_obj.rect.height)
-            orig_size = int(base_doc.xref_length())
-            root_dict = base_doc.xref_object(root_xref, compressed=False).strip()
-            page_dict = base_doc.xref_object(page_xref, compressed=False).strip()
-
-            sig_xref = orig_size
-            wid_xref = orig_size + 1
-            new_size = orig_size + 2
-
-            # Preserve existing /Annots on page and append signature widget reference
-            m_ann_arr = _re.search(r"/Annots\s*\[([^\]]*)\]", page_dict, flags=_re.S)
-            m_ann_ref = _re.search(r"/Annots\s+(\d+)\s+0\s+R", page_dict)
-            if m_ann_arr:
-                inner = m_ann_arr.group(1).strip()
-                new_ann = f"/Annots [ {inner} {wid_xref} 0 R ]" if inner else f"/Annots [ {wid_xref} 0 R ]"
-                page_dict_upd = page_dict[: m_ann_arr.start()] + new_ann + page_dict[m_ann_arr.end() :]
-            elif m_ann_ref:
-                ann_arr_obj = base_doc.xref_object(int(m_ann_ref.group(1)), compressed=False).strip()
-                inner = ann_arr_obj.strip()[1:-1].strip() if ann_arr_obj.startswith("[") and ann_arr_obj.endswith("]") else ""
-                new_ann = f"/Annots [ {inner} {wid_xref} 0 R ]" if inner else f"/Annots [ {wid_xref} 0 R ]"
-                page_dict_upd = page_dict[: m_ann_ref.start()] + new_ann + page_dict[m_ann_ref.end() :]
-            else:
-                close_pos = page_dict.rfind(">>")
-                page_dict_upd = page_dict[:close_pos] + f"\n  /Annots [ {wid_xref} 0 R ]\n>>"
-
-            # Preserve existing /AcroForm fields in Catalog and add /SigFlags 3 + signature widget
-            existing_fields: list[str] = []
-            m_af_ref = _re.search(r"/AcroForm\s+(\d+)\s+0\s+R", root_dict)
-            m_af_dict = _re.search(r"/AcroForm\s*<<(.*?)>>", root_dict, flags=_re.S)
-            af_source = ""
-            if m_af_ref:
-                af_source = base_doc.xref_object(int(m_af_ref.group(1)), compressed=False)
-            elif m_af_dict:
-                af_source = m_af_dict.group(1)
-            if af_source:
-                m_flds = _re.search(r"/Fields\s*\[([^\]]*)\]", af_source, flags=_re.S)
-                if m_flds and m_flds.group(1).strip():
-                    existing_fields.append(m_flds.group(1).strip())
-            existing_fields.append(f"{wid_xref} 0 R")
-            new_acroform = f"/AcroForm << /SigFlags 3 /Fields [ {' '.join(existing_fields)} ] >>"
-            if m_af_ref:
-                root_dict_upd = root_dict[: m_af_ref.start()] + new_acroform + root_dict[m_af_ref.end() :]
-            elif m_af_dict:
-                root_dict_upd = root_dict[: m_af_dict.start()] + new_acroform + root_dict[m_af_dict.end() :]
-            else:
-                close_pos = root_dict.rfind(">>")
-                root_dict_upd = root_dict[:close_pos] + f"\n  {new_acroform}\n>>"
+            new_size = written.xref_length()
+            trailer = f"/Root {written.pdf_catalog()} 0 R"
+            for entry in ("Info", "ID"):
+                kind, value = written.xref_get_key(-1, entry)
+                if kind != "null":
+                    trailer += f" /{entry} {value}"
         finally:
-            base_doc.close()
-
-        # Convert top-left rect to PDF bottom-left coordinate space
-        x0, y0, x1, y1 = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
-        pdf_y0 = max(0.0, page_h - y1)
-        pdf_y1 = max(pdf_y0 + 10.0, page_h - y0)
+            written.close()
 
         br_placeholder = b"[0 0000000000 0000000000 0000000000]    "
         contents_hex_len = 16384  # 8192 raw DER bytes capacity
-        esc_name = self._pdf_escape_str(signer_cn)
-        esc_reason = self._pdf_escape_str(reason.strip())
-        esc_field = self._pdf_escape_str(field_name.strip() or "HMSSignature1")
-
         sig_obj_bytes = (
             f"{sig_xref} 0 obj\n"
             f"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached "
@@ -1891,48 +2006,19 @@ $out | ConvertTo-Json -Depth 4 -Compress
             + br_placeholder
             + f" /Contents <".encode("ascii")
             + (b"0" * contents_hex_len)
-            + f"> /M ({pdf_date}) /Name ({esc_name}) /Reason ({esc_reason}) >>\nendobj\n".encode("ascii")
+            + f"> /M ({pdf_date}) /Name {self._pdf_escape_str(signer_cn)} /Reason {self._pdf_escape_str(reason.strip())} >>\nendobj\n".encode("ascii")
         )
-        wid_obj_bytes = (
-            f"{wid_xref} 0 obj\n"
-            f"<< /Type /Annot /Subtype /Widget /FT /Sig /T ({esc_field}) /F 132 "
-            f"/Rect [{x0:.2f} {pdf_y0:.2f} {x1:.2f} {pdf_y1:.2f}] "
-            f"/P {page_xref} 0 R /V {sig_xref} 0 R >>\nendobj\n"
-        ).encode("ascii")
-        root_obj_bytes = f"{root_xref} 0 obj\n{root_dict_upd}\nendobj\n".encode("latin-1", errors="replace")
-        page_obj_bytes = f"{page_xref} 0 obj\n{page_dict_upd}\nendobj\n".encode("latin-1", errors="replace")
-
         buf = bytearray(base_bytes)
-        obj_offsets: dict[int, int] = {}
-        for xnum, obytes in sorted(
-            [(root_xref, root_obj_bytes), (page_xref, page_obj_bytes), (sig_xref, sig_obj_bytes), (wid_xref, wid_obj_bytes)],
-            key=lambda kv: kv[0],
-        ):
-            obj_offsets[xnum] = len(buf)
-            buf.extend(obytes)
-
+        sig_start = len(buf)
+        buf.extend(sig_obj_bytes)
         new_xref_offset = len(buf)
-        xref_lines = ["xref\n"]
-        sorted_x = sorted(obj_offsets.keys())
-        idx_i = 0
-        while idx_i < len(sorted_x):
-            start_x = sorted_x[idx_i]
-            run_x = [start_x]
-            while idx_i + 1 < len(sorted_x) and sorted_x[idx_i + 1] == run_x[-1] + 1:
-                idx_i += 1
-                run_x.append(sorted_x[idx_i])
-            xref_lines.append(f"{start_x} {len(run_x)}\n")
-            for rx in run_x:
-                xref_lines.append(f"{obj_offsets[rx]:010d} 00000 n \n")
-            idx_i += 1
-        xref_lines.append(
-            f"trailer\n<< /Size {new_size} /Root {root_xref} 0 R /Prev {old_startxref} >>\n"
-            f"startxref\n{new_xref_offset}\n%%EOF\n"
+        buf.extend(
+            f"xref\n{sig_xref} 1\n{sig_start:010d} 00000 n \n"
+            f"trailer\n<< /Size {new_size} {trailer} /Prev {int(m_xref[-1])} >>\n"
+            f"startxref\n{new_xref_offset}\n%%EOF\n".encode("ascii")
         )
-        buf.extend("".join(xref_lines).encode("ascii"))
 
         # Locate exact byte positions of /Contents <...> inside sig_xref object
-        sig_start = obj_offsets[sig_xref]
         contents_marker = buf.find(b"/Contents <", sig_start)
         if contents_marker < 0:
             raise RuntimeError("Failed to locate /Contents placeholder")
@@ -1968,7 +2054,8 @@ $out | ConvertTo-Json -Depth 4 -Compress
 
         out_p = Path(dest)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        out_p.write_bytes(bytes(buf))
+        with atomic_path(out_p) as tmp:
+            tmp.write_bytes(bytes(buf))
         return {
             "path": str(out_p),
             "signed": True,
@@ -1984,20 +2071,55 @@ $out | ConvertTo-Json -Depth 4 -Compress
             "signed_at": signed_at,
         }
 
+    @staticmethod
+    def _append_ref(doc: fitz.Document, xref: int, key: str, ref: int) -> None:
+        """Add ``ref`` to the array ``key``, which may be missing, in place or an object of its own."""
+        kind, value = doc.xref_get_key(xref, key)
+        if kind == "xref":
+            own = int(value.split()[0])
+            doc.update_object(own, doc.xref_object(own).strip()[:-1] + f" {ref} 0 R]")
+        else:
+            doc.xref_set_key(xref, key, (value[:-1] if kind == "array" else "[") + f" {ref} 0 R]")
+
     @classmethod
     def verify_pades_byterange(cls, path: str | Path) -> dict[str, Any]:
+        """Verify the signature of a file; one that no longer fits its file was signed and then changed."""
+        try:
+            return cls._verify_byterange(path)
+        except OSError:
+            raise
+        except Exception as exc:
+            return {
+                "signed": True,
+                "standard": "ISO-32000-1/adbe.pkcs7.detached",
+                "valid": False,
+                "sig_ok": False,
+                "digest_ok": False,
+                "tampered": True,
+                "byte_range": [],
+                "signer": "",
+                "cert_sha256": "",
+                "reason": f"The signature cannot be read ({exc})",
+                "signed_at": "",
+            }
+
+    @classmethod
+    def _verify_byterange(cls, path: str | Path) -> dict[str, Any]:
         """Independently verify an ISO 32000-1 /adbe.pkcs7.detached ByteRange signature & detect any 1-byte tamper."""
-        import re as _re
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import padding
         from cryptography.hazmat.primitives.serialization import pkcs7
         from cryptography.x509.oid import NameOID
 
         raw = Path(path).read_bytes()
-        br_matches = list(_re.finditer(rb"/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]", raw))
-        ct_matches = list(_re.finditer(rb"/Contents\s*<([0-9A-Fa-f\s]+)>", raw))
+        br_matches = list(re.finditer(rb"/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]", raw))
+        # the signature stands in the gap that the ByteRange leaves out
+        ct_matches = []
+        if br_matches:
+            before, after = int(br_matches[-1][2]), int(br_matches[-1][3])
+            ct_matches = [m for m in re.finditer(rb"<([0-9A-Fa-f\s]+)>", raw[before:after])][:1]
         has_subfilter = b"/adbe.pkcs7.detached" in raw
-        if not br_matches or not ct_matches or not has_subfilter:
+        if not br_matches or not has_subfilter:
             return {
                 "signed": False,
                 "standard": "",
@@ -2013,8 +2135,10 @@ $out | ConvertTo-Json -Depth 4 -Compress
             }
         m_br = br_matches[-1]
         a, b, c, d = (int(m_br.group(i)) for i in (1, 2, 3, 4))
+        if not ct_matches:
+            raise ValueError("no signature where the ByteRange says")
         m_ct = ct_matches[-1]
-        hex_raw = _re.sub(rb"\s+", b"", m_ct.group(1))
+        hex_raw = re.sub(rb"\s+", b"", m_ct.group(1))
         der_padded = bytes.fromhex(hex_raw.decode("ascii"))
         # Trim zero padding precisely using outer ASN.1 SEQUENCE length
         _tag0, _vs0, _vl0, der_end = cls._der_read_tlv(der_padded, 0)
@@ -2022,7 +2146,6 @@ $out | ConvertTo-Json -Depth 4 -Compress
 
         bounds_ok = (0 <= a) and (a + b < c) and (c + d <= len(raw)) and (c + d == len(raw))
         signed_bytes = (raw[a : a + b] + raw[c : c + d]) if (0 <= a and a + b <= len(raw) and c + d <= len(raw)) else b""
-        actual_digest = hashlib.sha256(signed_bytes).digest()
 
         certs = pkcs7.load_der_pkcs7_certificates(der_bytes)
         if not certs:
@@ -2039,11 +2162,6 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 "reason": "No certificate in CMS SignedData",
                 "signed_at": "",
             }
-        cert = certs[0]
-        cn_attrs = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
-        signer_cn = str(cn_attrs[0].value) if cn_attrs else "X.509 Signer"
-        cert_fp = cert.fingerprint(hashes.SHA256()).hex().upper()
-
         # Parse CMS ContentInfo -> SignedData -> SignerInfos -> SignerInfo
         # ContentInfo ::= SEQUENCE { contentType OID, content [0] EXPLICIT SignedData }
         _, ci_s, _, ci_e = cls._der_read_tlv(der_bytes, 0)
@@ -2089,21 +2207,29 @@ $out | ConvertTo-Json -Depth 4 -Compress
                         recorded_digest = signed_attrs_raw[oct_s : oct_s + oct_l]
                 ap = attr_e
 
+        algorithm = {20: hashes.SHA1, 48: hashes.SHA384, 64: hashes.SHA512}.get(len(recorded_digest), hashes.SHA256)()
+        actual_digest = hashlib.new(algorithm.name, signed_bytes).digest()
         digest_ok = bool(bounds_ok and recorded_digest and recorded_digest == actual_digest)
         sig_ok = False
+        cert = certs[0]
         if signed_attrs_raw and sig_value:
             # Per RFC 5652 §5.4: verify over EXPLICIT SET tag (0x31) replacing IMPLICIT [0] (0xA0)
             set_encoded = b"\x31" + signed_attrs_raw[1:]
-            try:
-                cert.public_key().verify(sig_value, set_encoded, padding.PKCS1v15(), hashes.SHA256())
-                sig_ok = True
-            except Exception:
-                sig_ok = False
+            for candidate in certs:  # those of the authorities may stand before the one of the signer
+                try:
+                    candidate.public_key().verify(sig_value, set_encoded, padding.PKCS1v15(), algorithm)
+                    sig_ok, cert = True, candidate
+                    break
+                except Exception:
+                    continue
+        cn_attrs = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        signer_cn = str(cn_attrs[0].value) if cn_attrs else "X.509 Signer"
+        cert_fp = cert.fingerprint(hashes.SHA256()).hex().upper()
 
         # Extract optional /Reason and /M from signature dictionary region
-        tail_slice = raw[max(0, m_br.start() - 128) : min(len(raw), m_ct.end() + 512)]
-        m_rsn = _re.search(rb"/Reason\s*\(([^)]*)\)", tail_slice)
-        m_dt = _re.search(rb"/M\s*\(([^)]*)\)", tail_slice)
+        tail_slice = raw[max(0, m_br.start() - 128) : min(len(raw), c + 512)]
+        m_rsn = re.search(rb"/Reason\s*\(([^)]*)\)", tail_slice)
+        m_dt = re.search(rb"/M\s*\(([^)]*)\)", tail_slice)
         return {
             "signed": True,
             "standard": "ISO-32000-1/adbe.pkcs7.detached",
@@ -2152,8 +2278,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
         """Acrobat/Foxit Sanitize: strip metadata, XMP XML, JavaScript, embedded files & non-widget comments."""
         out_p = Path(dest)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        raw = self._doc.tobytes(deflate=True)
-        clone = fitz.open("pdf", raw)
+        clone = self._clone()
         removed_annots = 0
         removed_emb = 0
         removed_js = False
@@ -2170,21 +2295,23 @@ $out | ConvertTo-Json -Depth 4 -Compress
                 for an in annots:
                     page.delete_annot(an)
                     removed_annots += 1
-            # Remove Catalog /Names/JavaScript or /OpenAction JS if present
-            cat_xref = int(clone.pdf_catalog())
-            cat_obj = clone.xref_object(cat_xref, compressed=False)
-            if "/JavaScript" in cat_obj or "/OpenAction" in cat_obj:
-                clone.xref_set_key(cat_xref, "OpenAction", "null")
-                removed_js = True
+            for xref in range(1, clone.xref_length()):
+                keys = clone.xref_get_keys(xref)
+                scripts = [k for k in ("OpenAction", "AA", "JavaScript", "JS") if k in keys]
+                scripts += [k for k in ("A/JS", "Names/JavaScript") if k.split("/")[0] in keys and clone.xref_get_key(xref, k)[0] != "null"]
+                for key in scripts:
+                    clone.xref_set_key(xref, key.replace("A/JS", "A"), "null")
+                    removed_js = True
             used_linear = False
-            if linear:
-                try:
-                    clone.save(str(out_p), deflate=True, garbage=4, clean=True, linear=True)
-                    used_linear = True
-                except Exception:
-                    clone.save(str(out_p), deflate=True, garbage=4, clean=True)
-            else:
-                clone.save(str(out_p), deflate=True, garbage=4, clean=True)
+            with atomic_path(out_p) as tmp:
+                if linear:
+                    try:
+                        clone.save(str(tmp), deflate=True, garbage=4, clean=True, linear=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+                        used_linear = True
+                    except Exception:
+                        pass
+                if not used_linear:
+                    clone.save(str(tmp), deflate=True, garbage=4, clean=True, encryption=fitz.PDF_ENCRYPT_KEEP)
         finally:
             clone.close()
         return {
@@ -2249,7 +2376,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
         cat_obj = self._doc.xref_object(cat_xref, compressed=False) if cat_xref else ""
         has_js = ("/JavaScript" in cat_obj) or ("/JS " in cat_obj)
         has_xmp = bool(self._doc.get_xml_metadata() or "") if hasattr(self._doc, "get_xml_metadata") else False
-        encrypted = bool(self._doc.is_encrypted)
+        encrypted = bool(self.is_encrypted)
 
         seen_fonts: dict[tuple[str, bool], dict[str, Any]] = {}
         unembedded_fonts: list[str] = []
@@ -2407,8 +2534,6 @@ $out | ConvertTo-Json -Depth 4 -Compress
         border: bool = True,
     ) -> dict[str, Any]:
         """Impose N source pages per output sheet (2-Up, 4-Up) using crisp vector show_pdf_page."""
-        out_p = Path(dest)
-        out_p.parent.mkdir(parents=True, exist_ok=True)
         c_n = max(1, min(4, int(cols)))
         r_n = max(1, min(4, int(rows)))
         per_sheet = c_n * r_n
@@ -2439,7 +2564,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
                         sh_draw.draw_rect(tile)
                         sh_draw.finish(color=(0.75, 0.78, 0.82), width=0.6)
                         sh_draw.commit()
-            out_doc.save(str(out_p), garbage=3, deflate=True)
+            out_p = self._write(out_doc, dest)
         finally:
             out_doc.close()
         return {
@@ -3138,7 +3263,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
         """Set PDF/UA accessibility catalog flags (/Lang, /MarkInfo /Marked, /ViewerPreferences /DisplayDocTitle, Title)."""
         cat = int(self._doc.pdf_catalog())
         clean_lang = str(lang or "vi-VN").strip() or "vi-VN"
-        self._doc.xref_set_key(cat, "Lang", f"({self._pdf_escape_str(clean_lang)})")
+        self._doc.xref_set_key(cat, "Lang", self._pdf_escape_str(clean_lang))
         self._doc.xref_set_key(cat, "MarkInfo", f"<< /Marked {'true' if marked else 'false'} >>")
         cur_iv = self.get_initial_view()
         self.set_initial_view(
@@ -7005,7 +7130,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
                     )
                     page_hits += 1
             if page_hits > 0:
-                pg.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+                pg.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
                 total_boxes += page_hits
                 touched.append(pi)
         return {
@@ -7020,7 +7145,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
         if self._doc is None or len(self._doc) == 0:
             raise RuntimeError("No PDF document open")
         meta = self._doc.metadata or {}
-        is_enc = bool(self._doc.is_encrypted)
+        is_enc = bool(self.is_encrypted)
         xmp_xml = str(self._doc.get_xml_metadata() or "").strip()
         has_xmp = bool(xmp_xml) or bool(meta.get("title") or meta.get("producer"))
         unembedded_fonts: list[str] = []
@@ -8869,7 +8994,7 @@ $out | ConvertTo-Json -Depth 4 -Compress
                     boxes_applied += 1
                     per_term_hits[term] = per_term_hits.get(term, 0) + 1
             if page_boxes > 0:
-                pg.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE)
+                pg.apply_redactions(images=fitz.PDF_REDACT_IMAGE_PIXELS)
                 pages_touched.append(pidx)
 
         residual_hits = 0

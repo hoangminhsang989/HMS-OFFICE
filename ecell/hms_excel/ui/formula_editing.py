@@ -635,7 +635,7 @@ def active_formula_call(text: str, cursor_pos: int) -> tuple[str, int, int] | No
                 elif ch == ")":
                     if stack:
                         stack.pop()
-                elif ch == "," and brace_depth == 0 and stack:
+                elif ch in ",;" and brace_depth == 0 and stack:
                     fn, cnt, p_pos = stack[-1]
                     stack[-1] = (fn, cnt + 1, p_pos)
         i += 1

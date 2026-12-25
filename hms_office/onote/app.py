@@ -6,16 +6,34 @@ import base64
 import copy
 import datetime as _dt
 import hashlib
+import hmac
 import html
+import itertools
 import json
+import math
 from pathlib import Path
 import re
-import secrets
+import time
+from collections.abc import Callable
 from typing import Any
 import uuid
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QUrl, Qt, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QMouseEvent, QPainter, QPainterPath, QPen, QShortcut
+from PySide6.QtCore import QBuffer, QByteArray, QEventLoop, QIODevice, QPoint, QPointF, QRectF, QSizeF, QUrl, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QImage,
+    QKeySequence,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QShortcut,
+    QTextDocument,
+)
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -48,6 +66,8 @@ from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import atomic_path, write_text_file
+from hms_office.onote import notebook_state as state
 
 
 class _NoteContainerBox(QFrame):
@@ -65,6 +85,7 @@ class _NoteContainerBox(QFrame):
         self._drag_offset = QPoint()
         self._resize_start_x = 0
         self._resize_start_w = 0
+        self.text_fields: list[tuple[dict[str, Any], str, QLineEdit | QPlainTextEdit]] = []
         self.setMouseTracking(True)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -125,12 +146,14 @@ class _InkOverlayCanvas(QFrame):
     """Freeform page canvas hosting Note Containers and vector Ink strokes."""
 
     page_mutated = Signal()
+    text_typed = Signal(str, str)  # (block id, "title" or "body")
     internal_link_clicked = Signal(str)
     attachment_extract_requested = Signal(str)
+    PAGE_SIZE = (860, 960)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(860, 960)
+        self.setMinimumSize(*self.PAGE_SIZE)
         self.setStyleSheet("QFrame { background: #FFFFFF; border: 1px solid #D4D4D4; }")
         self._page: dict[str, Any] = {"blocks": [], "ink_strokes": []}
         self._media: dict[str, str] = {}
@@ -165,15 +188,43 @@ class _InkOverlayCanvas(QFrame):
         self._containers.clear()
         for blk in self._page.get("blocks") or []:
             self._spawn_container(blk)
+        self.fit_to_content()
         self.update()
+
+    def fit_to_content(self) -> None:
+        """Grow the page so that the scroll bars reach every note, stroke and shape."""
+        right, bottom = 0.0, 0.0
+        for box in self._containers:
+            right, bottom = max(right, box.x() + box.width()), max(bottom, box.y() + box.height())
+        points = [pt for st in self._page.get("ink_strokes") or [] for pt in st.get("points") or []]
+        points += [(float(sh.get(f"x{n}", 0.0)), float(sh.get(f"y{n}", 0.0))) for sh in self._page.get("shapes") or [] for n in (1, 2)]
+        for x, y in points:
+            right, bottom = max(right, x), max(bottom, y)
+        self.setMinimumSize(max(self.PAGE_SIZE[0], int(right) + 40), max(self.PAGE_SIZE[1], int(bottom) + 60))
+
+    def take_open_cell(self) -> None:
+        """A value still being typed into a table cell belongs to the page as well."""
+        QGuiApplication.inputMethod().commit()
+        for box in self._containers:
+            for tbl in box.findChildren(QTableWidget):
+                for editor in tbl.viewport().findChildren(QLineEdit):
+                    tbl.itemDelegate().commitData.emit(editor)
+
+    def _changed_by_mouse(self) -> None:
+        self.fit_to_content()
+        self.setFocus()  # so that Ctrl+Z means this and not the last typing in some note
+        self.page_mutated.emit()
+
+    def text_fields(self) -> list[tuple[dict[str, Any], str, QLineEdit | QPlainTextEdit]]:
+        return [f for box in self._containers for f in box.text_fields]  # type: ignore[attr-defined]
 
     def _spawn_container(self, blk: dict[str, Any]) -> None:
         box = _NoteContainerBox(blk, self, read_only=self.read_only)
         has_table = isinstance(blk.get("table_rows"), list) and len(blk.get("table_rows") or []) > 0
         box_h = 205 if has_table else 165
         box.setGeometry(int(blk.get("x", 40)), int(blk.get("y", 40)), int(max(240 if has_table else 200, blk.get("w", 380 if has_table else 320))), box_h)
-        box.moved.connect(lambda _x, _y: self.page_mutated.emit())
-        box.resized.connect(lambda _w: self.page_mutated.emit())
+        box.moved.connect(lambda _x, _y: self._changed_by_mouse())
+        box.resized.connect(lambda _w: self._changed_by_mouse())
         d_mode = self._is_dark
         custom_bg = str(blk.get("bg_color") or "").strip()
         use_light_tint = bool(custom_bg)
@@ -222,6 +273,7 @@ class _InkOverlayCanvas(QFrame):
         title_ed.setReadOnly(self.read_only)
         title_ed.setStyleSheet(f"border: none; background: transparent; font-weight: 600; color: {title_fg};")
         title_ed.textChanged.connect(lambda t, b=blk: self._update_field(b, "title", t))
+        box.text_fields.append((blk, "title", title_ed))
         hdr.addWidget(title_ed, 1)
 
         box_btn_css = (
@@ -370,6 +422,7 @@ class _InkOverlayCanvas(QFrame):
             body_ed.setReadOnly(self.read_only)
             body_ed.setStyleSheet(f"border: none; background: {body_bg}; color: {title_fg};")
             body_ed.textChanged.connect(lambda ed=body_ed, b=blk: self._update_field(b, "body", ed.toPlainText()))
+            box.text_fields.append((blk, "body", body_ed))
             vl.addWidget(body_ed, 1)
 
         link_url = str(blk.get("link_url") or "").strip()
@@ -418,8 +471,6 @@ class _InkOverlayCanvas(QFrame):
             try:
                 im = QImage.fromData(base64.b64decode(self._media[img_name]))
                 if not im.isNull():
-                    from PySide6.QtGui import QPixmap
-
                     lbl_i = QLabel(box)
                     lbl_i.setPixmap(QPixmap.fromImage(im).scaled(220, 80, Qt.AspectRatioMode.KeepAspectRatio))
                     vl.addWidget(lbl_i)
@@ -435,13 +486,13 @@ class _InkOverlayCanvas(QFrame):
 
     def _update_field(self, blk: dict[str, Any], key: str, val: str) -> None:
         blk[key] = val
-        self.page_mutated.emit()
+        self.text_typed.emit(str(blk.get("id") or ""), key)
 
     def _nudge_box(self, box: QFrame, blk: dict[str, Any], dx: int, dy: int) -> None:
         blk["x"] = float(blk.get("x", 40)) + dx
         blk["y"] = float(blk.get("y", 40)) + dy
         box.move(int(blk["x"]), int(blk["y"]))
-        self.page_mutated.emit()
+        self._changed_by_mouse()
 
     def _cycle_block_tag(self, blk: dict[str, Any]) -> None:
         order = ("", "todo", "important", "question")
@@ -491,8 +542,13 @@ class _InkOverlayCanvas(QFrame):
             if rs in ("grid", "grid_sm", "grid_lg"):
                 for x in range(24, self.width() - 24, step):
                     p.drawLine(x, 24, x, self.height() - 24)
-        # Draw Ink strokes
-        for st in self._page.get("ink_strokes") or []:
+        self.paint_drawing(p, self._page)
+        p.end()
+
+    @staticmethod
+    def paint_drawing(p: QPainter, page: dict[str, Any]) -> None:
+        """Ink strokes and shapes of a page."""
+        for st in page.get("ink_strokes") or []:
             pts = st.get("points") or []
             if len(pts) < 2:
                 continue
@@ -506,9 +562,7 @@ class _InkOverlayCanvas(QFrame):
                 path.lineTo(x, y)
             p.drawPath(path)
         # Draw OneNote 16 Vector Shapes (line, rect, ellipse, arrow)
-        import math as _math
-
-        for sh in self._page.get("shapes") or []:
+        for sh in page.get("shapes") or []:
             kind = str(sh.get("kind") or "line").strip().lower()
             x1 = float(sh.get("x1", 0.0))
             y1 = float(sh.get("y1", 0.0))
@@ -524,15 +578,14 @@ class _InkOverlayCanvas(QFrame):
                 p.drawEllipse(QRectF(min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1)))
             elif kind == "arrow":
                 p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
-                ang = _math.atan2(y2 - y1, x2 - x1)
+                ang = math.atan2(y2 - y1, x2 - x1)
                 head_len = max(10.0, w_val * 4.5)
                 for delta in (2.6, -2.6):
-                    hx = x2 + head_len * _math.cos(ang + delta)
-                    hy = y2 + head_len * _math.sin(ang + delta)
+                    hx = x2 + head_len * math.cos(ang + delta)
+                    hy = y2 + head_len * math.sin(ang + delta)
                     p.drawLine(QPointF(x2, y2), QPointF(hx, hy))
             else:
                 p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
-        p.end()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self.read_only or event.button() != Qt.MouseButton.LeftButton:
@@ -543,11 +596,13 @@ class _InkOverlayCanvas(QFrame):
             self.update()
         elif self.eraser_mode:
             px, py = event.position().x(), event.position().y()
+            strokes = self._page.get("ink_strokes") or []
             self._page["ink_strokes"] = [
-                st for st in (self._page.get("ink_strokes") or [])
+                st for st in strokes
                 if not any(abs(pt[0] - px) < 16 and abs(pt[1] - py) < 16 for pt in st.get("points") or [])
             ]
-            self.page_mutated.emit()
+            if len(self._page["ink_strokes"]) != len(strokes):
+                self._changed_by_mouse()
             self.update()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -560,7 +615,7 @@ class _InkOverlayCanvas(QFrame):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._drawing:
             self._drawing = False
-            self.page_mutated.emit()
+            self._changed_by_mouse()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self.read_only or self.ink_mode or self.eraser_mode or event.button() != Qt.MouseButton.LeftButton:
@@ -578,6 +633,8 @@ class _InkOverlayCanvas(QFrame):
         }
         self._page.setdefault("blocks", []).append(blk)
         self._spawn_container(blk)
+        self.fit_to_content()
+        self._containers[-1].text_fields[-1][2].setFocus()  # type: ignore[attr-defined]
         self.page_mutated.emit()
 
 
@@ -617,19 +674,29 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._suppress = False
         self._full_page_mode = False
         self._ink_redo_stack: list[dict[str, Any]] = []
-        self._nb_undo_stack: list[tuple[dict[str, Any], int, int]] = []
-        self._nb_redo_stack: list[tuple[dict[str, Any], int, int]] = []
+        # [state before, state after, (section, page) shown before]; see _record_change
+        self._nb_undo_stack: list[list[Any]] = []
+        self._nb_redo_stack: list[list[Any]] = []
+        self._hist_base: dict[str, Any] = {}
+        self._hist_pos = (0, 0)
+        self._typing: tuple[Any, ...] | None = None
+        self._typed_at = 0.0
         self._pen_sizes = (1.5, 3.0, 6.0)
         self._pen_size_idx = 1
         self._collapsed_parents: set[str] = set()
-        self._unlocked_sections: set[str] = set()
+        self._section_keys: dict[str, state.SectionKey] = {}  # protected sections that are open now
+        self._old_protected: dict[str, dict[str, Any]] = {}  # hidden parts of sections older versions "protected"
 
         self._build_workspace()
         self._install_onote_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
         self.status_metrics_clicked.connect(lambda: self._on_command("note.page_stats"))
+        # As in OneNote, and as the menu of the page list says; a new notebook is in the File page
+        self._shortcut_new.activated.disconnect()
+        self._shortcut_new.activated.connect(lambda: self._on_command("note.add_page"))
         self._refresh_nav()
+        self._reset_history()
 
     def build_ribbon_defs(self, lang: str) -> tuple[tuple[RibbonTabDef, ...], tuple[RibbonCommandDef, ...]]:
         tabs = (
@@ -825,9 +892,11 @@ class ONoteMainWindow(OfficeAppMainWindow):
         scroll.setWidgetResizable(True)
         self.canvas = _InkOverlayCanvas(scroll)
         self.canvas.page_mutated.connect(self._on_mutated)
+        self.canvas.text_typed.connect(lambda bid, key: self._on_mutated(typing=(bid, key)))
         self.canvas.internal_link_clicked.connect(self.navigate_to_internal_link)
         self.canvas.attachment_extract_requested.connect(self._extract_attachment_dialog)
         scroll.setWidget(self.canvas)
+        self._scroll = scroll
         rl.addWidget(scroll, 1)
 
         # Right Tag Summary Pane (Find Tags)
@@ -906,6 +975,13 @@ class ONoteMainWindow(OfficeAppMainWindow):
 
     def _cur_page(self) -> dict[str, Any]:
         sec = self._cur_section()
+        if self.is_section_locked():
+            return {
+                "id": "_locked",
+                "title": tr("🔒 Mục được bảo vệ bằng mật khẩu", "🔒 Password-Protected Section", "🔒 암호로 보호된 섹션", lang=self._lang),
+                "blocks": [],
+                "ink_strokes": [],
+            }
         pages = sec.setdefault("pages", [])
         if not pages:
             pages.append({"id": uuid.uuid4().hex[:6], "title": "Trang mới", "level": 0, "blocks": [], "ink_strokes": []})
@@ -980,16 +1056,21 @@ class ONoteMainWindow(OfficeAppMainWindow):
         act_right = menu.addAction(tr("Di chuyển sang phải", "Move Section Right", "오른쪽으로 이동", lang=self._lang))
         act_right.setEnabled(sec_idx + 1 < len(self._nb["sections"]))
         act_exp_sec = menu.addAction(tr("Xuất Mục ra Word (.docx)...", "Export Section to Word (.docx)...", "섹션을 Word(.docx)로 내보내기...", lang=self._lang))
-        has_pw = bool(str(self._nb["sections"][sec_idx].get("password_hash") or "").strip())
-        act_pw_set = menu.addAction(
-            tr("Mở khóa Mục bằng mật khẩu...", "Unlock Section...", "섹션 잠금 해제...", lang=self._lang)
-            if self.is_section_locked(sec_idx)
-            else tr("Đặt mật khẩu bảo vệ Mục...", "Password-Protect Section...", "섹션 암호 설정...", lang=self._lang)
-        )
+        locked = self.is_section_locked(sec_idx)
+        act_exp_sec.setEnabled(not locked)
+        is_open = not locked and str(self._nb["sections"][sec_idx].get("id") or "") in self._section_keys
+        has_pw = locked or is_open
+        if locked:
+            pw_label = tr("Mở khóa Mục bằng mật khẩu...", "Unlock Section...", "섹션 잠금 해제...", lang=self._lang)
+        elif is_open:
+            pw_label = tr("Khóa lại Mục ngay", "Lock Section Now", "지금 섹션 잠그기", lang=self._lang)
+        else:
+            pw_label = tr("Đặt mật khẩu bảo vệ Mục...", "Password-Protect Section...", "섹션 암호 설정...", lang=self._lang)
+        act_pw_set = menu.addAction(pw_label)
         act_pw_rm = menu.addAction(tr("Gỡ mật khẩu Mục...", "Remove Section Password...", "섹션 암호 제거...", lang=self._lang)) if has_pw else None
         menu.addSeparator()
         act_del = menu.addAction(tr("Xóa mục", "Delete Section", "섹션 삭제", lang=self._lang))
-        act_del.setEnabled(len(self._nb["sections"]) > 1)
+        act_del.setEnabled(len(self._nb["sections"]) > 1 and not locked)
         chosen = menu.exec(btn.mapToGlobal(pos))
         if chosen == act_rename:
             cur_t = str(self._nb["sections"][sec_idx]["title"])
@@ -1018,20 +1099,20 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 f"{sec_t}.docx",
                 "Word Document (*.docx)",
             )
-            if p:
-                cnt = self.export_section_docx(Path(p), sec_idx=sec_idx)
+            cnt = self._write_export(p, lambda out: self.export_section_docx(out, sec_idx=sec_idx))
+            if cnt is not None:
                 self.status_left.setText(
                     tr(f"Đã xuất mục ({cnt} trang) ra {Path(p).name}", f"Exported section ({cnt} pages) to {Path(p).name}", f"섹션({cnt}페이지) 내보냄: {Path(p).name}", lang=self._lang)
                 )
         elif chosen == act_pw_set:
-            if self.is_section_locked(sec_idx):
+            if locked:
                 pw, ok = QInputDialog.getText(self, "HMS-ENOTE", tr("Nhập mật khẩu mở khóa mục:", "Enter section password:", "섹션 암호 입력:", lang=self._lang), QLineEdit.EchoMode.Password)
                 if ok and not self.unlock_section(pw, sec_idx=sec_idx):
                     QMessageBox.warning(self, "HMS-ENOTE", tr("Sai mật khẩu!", "Incorrect password!", "암호가 일치하지 않습니다!", lang=self._lang))
-            else:
-                pw, ok = QInputDialog.getText(self, "HMS-ENOTE", tr("Đặt mật khẩu cho mục này:", "Set password for this section:", "섹션 암호 설정:", lang=self._lang), QLineEdit.EchoMode.Password)
-                if ok and pw:
-                    self.set_section_password(pw, sec_idx=sec_idx)
+            elif is_open:
+                self.lock_open_section(sec_idx)
+            elif pw := self._ask_new_password():
+                self.set_section_password(pw, sec_idx=sec_idx)
         elif act_pw_rm is not None and chosen == act_pw_rm:
             pw, ok = QInputDialog.getText(self, "HMS-ENOTE", tr("Nhập mật khẩu hiện tại để gỡ:", "Enter current password to remove:", "현재 암호 입력:", lang=self._lang), QLineEdit.EchoMode.Password)
             if ok and not self.remove_section_password(pw, sec_idx=sec_idx):
@@ -1044,8 +1125,72 @@ class ONoteMainWindow(OfficeAppMainWindow):
             self._refresh_nav()
             self._on_mutated()
 
+    def _ask_new_password(self) -> str:
+        """Ask twice, after saying what a forgotten password means. "" when the user gave up."""
+        l = self._lang
+        answer = QMessageBox.warning(
+            self,
+            "HMS-ENOTE",
+            tr(
+                "Nội dung của Mục sẽ được mã hóa bằng mật khẩu.\n\nNẾU QUÊN MẬT KHẨU, KHÔNG AI CÓ THỂ LẤY LẠI NỘI DUNG, kể cả HMS. "
+                "Hãy ghi lại mật khẩu ở nơi an toàn.\n\nCác bản sao lưu cũ của tệp vẫn chứa nội dung chưa được bảo vệ.",
+                "The content of the section will be encrypted with the password.\n\nIF YOU FORGET THE PASSWORD, NOBODY CAN RECOVER THE CONTENT, not even HMS. "
+                "Write the password down in a safe place.\n\nOlder copies of the file still hold the content unprotected.",
+                "섹션 내용이 암호로 암호화됩니다.\n\n암호를 잊으면 HMS를 포함해 아무도 내용을 복구할 수 없습니다. "
+                "암호를 안전한 곳에 적어 두세요.\n\n파일의 이전 사본에는 보호되지 않은 내용이 남아 있습니다.",
+                lang=l,
+            ),
+            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Ok:
+            return ""
+        first, ok = QInputDialog.getText(self, "HMS-ENOTE", tr("Đặt mật khẩu cho mục này:", "Set password for this section:", "섹션 암호 설정:", lang=l), QLineEdit.EchoMode.Password)
+        if not ok or not first:
+            return ""
+        again, ok = QInputDialog.getText(self, "HMS-ENOTE", tr("Nhập lại mật khẩu:", "Enter the password again:", "암호를 다시 입력하세요:", lang=l), QLineEdit.EchoMode.Password)
+        if not ok:
+            return ""
+        if again != first:
+            QMessageBox.warning(
+                self,
+                "HMS-ENOTE",
+                tr(
+                    "Hai lần nhập không giống nhau. Mục CHƯA được đặt mật khẩu.",
+                    "The two entries differ. The section is NOT protected yet.",
+                    "두 입력이 서로 다릅니다. 섹션이 아직 보호되지 않았습니다.",
+                    lang=l,
+                ),
+            )
+            return ""
+        return first
+
+    def _write_export(self, path: str, write: Callable[[Path], Any]) -> Any:
+        """Write a file the user chose; the result of ``write``, or None after telling why it failed."""
+        if not path:
+            return None
+        self.canvas.take_open_cell()
+        try:
+            done = write(Path(path))
+        except Exception as exc:
+            self._report_file_error(tr("CHƯA XUẤT ĐƯỢC tệp", "The file was NOT EXPORTED", "파일을 내보내지 못했습니다", lang=self._lang), Path(path), exc)
+            return None
+        return True if done is None else done
+
     def render_print_preview_pixmap(self):
-        return self.canvas.grab()
+        printer = QPrinter()
+        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        self.apply_backstage_print_settings(printer)
+        doc = self._print_layout(printer, [self._cur_page()])
+        paper, area = printer.paperRect(QPrinter.Unit.Point), printer.pageRect(QPrinter.Unit.Point)
+        zoom = doc.pageSize().width() / area.width()
+        pm = QPixmap(int(paper.width() * zoom), int(paper.height() * zoom))
+        pm.fill(QColor("#FFFFFF"))
+        p = QPainter(pm)
+        p.translate(area.left() * zoom, area.top() * zoom)
+        doc.drawContents(p, QRectF(QPointF(0, 0), doc.pageSize()))
+        p.end()
+        return pm
 
     def _refresh_nav(self) -> None:
         self._suppress = True
@@ -1099,7 +1244,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
 
             pg = self._cur_page()
             if sec_locked:
-                self.page_title_in.setText(tr("🔒 Mục được bảo vệ bằng mật khẩu", "🔒 Password-Protected Section", "🔒 암호로 보호된 섹션", lang=self._lang))
+                self.page_title_in.setText(pg["title"])
                 self.page_title_in.setReadOnly(True)
                 if hasattr(self, "page_created_lbl"):
                     self.page_created_lbl.setText(tr("Nhấp chuột phải vào tab Mục để nhập mật khẩu mở khóa.", "Right-click the Section tab to enter password and unlock.", "섹션 탭을 마우스 오른쪽 버튼으로 클릭하여 잠금을 해제하세요.", lang=self._lang))
@@ -1142,6 +1287,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._sec_idx = row
         self._page_idx = 0
         self._refresh_nav()
+        self._hist_pos = (self._sec_idx, self._page_idx)
 
     def _on_page_selected(self, row: int) -> None:
         if self._suppress or row < 0:
@@ -1150,6 +1296,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         real_idx = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
         self._page_idx = int(real_idx) if isinstance(real_idx, int) else row
         self._refresh_nav()
+        self._hist_pos = (self._sec_idx, self._page_idx)
 
     def _on_page_title_changed(self, text: str) -> None:
         if self._suppress or self._read_only or self.is_current_page_locked() or self.is_section_locked(self._sec_idx):
@@ -1161,7 +1308,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             lock_tag = "🔒 " if bool(self._cur_page().get("locked", False)) else ""
             pref = "    ↳ " if self._cur_page().get("level", 0) > 0 else ""
             item.setText(f"{pin_tag}{lock_tag}{pref}{text}")
-        self._on_mutated()
+        self._on_mutated(typing=(self._cur_page().get("id"), "page title"))
 
     def _refresh_tag_summary(self) -> list[dict[str, Any]]:
         self.tags_list.clear()
@@ -1236,46 +1383,141 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 b_html = f"<table style='border-collapse:collapse;width:100%'>{rows_html}</table>"
             else:
                 b_html = "<br>".join(html.escape(ln) for ln in str(blk.get("body") or "").splitlines())
-            parts.append(f"<div class='blk'>{tag_html}{t_html}<div>{b_html}</div></div>")
+            parts.append(f"<div class='blk'>{tag_html}{t_html}<div>{b_html}</div>{self._attached_html(blk)}</div>")
+        parts.append(self._drawing_html(pg))
         parts.append("</body></html>")
-        dest.write_text("\n".join(parts), encoding="utf-8")
+        write_text_file(dest, "\n".join(parts))
+
+    def _attached_html(self, blk: dict[str, Any]) -> str:
+        """Picture, link and names of the files of a note, for a page that stands alone."""
+        out = ""
+        name = str(blk.get("image_name") or "")
+        data = (self._nb.get("media") or {}).get(name)
+        if data:
+            kind = "jpeg" if name.lower().endswith((".jpg", ".jpeg")) else (Path(name).suffix.lstrip(".").lower() or "png")
+            out += f"<p><img alt='{html.escape(name)}' style='max-width:100%' src='data:image/{html.escape(kind)};base64,{data}'></p>"
+        url = str(blk.get("link_url") or "").strip()
+        if url and not url.startswith("hms-note://"):
+            out += f"<p><a href='{html.escape(url)}'>{html.escape(url)}</a></p>"
+        for key, glyph in (("attachment_name", "📎"), ("audio_name", "🎙️")):
+            if blk.get(key):
+                out += f"<p>{glyph} {html.escape(str(blk[key]))}</p>"
+        return out
+
+    @staticmethod
+    def _drawing_png(pg: dict[str, Any]) -> tuple[bytes, int, int]:
+        """Ink and shapes of a page as a picture (bytes, width, height); no bytes when there are none."""
+        pts = [QPointF(float(x), float(y)) for st in pg.get("ink_strokes") or [] for x, y in st.get("points") or []]
+        pts += [QPointF(float(sh.get(f"x{n}", 0.0)), float(sh.get(f"y{n}", 0.0))) for sh in pg.get("shapes") or [] for n in (1, 2)]
+        if not pts:
+            return b"", 0, 0
+        left, top = min(p.x() for p in pts) - 16, min(p.y() for p in pts) - 16
+        w = max(1, min(8000, int(max(p.x() for p in pts) + 16 - left)))
+        h = max(1, min(8000, int(max(p.y() for p in pts) + 16 - top)))
+        zoom = 2 if max(w, h) <= 4000 else 1
+        im = QImage(w * zoom, h * zoom, QImage.Format.Format_ARGB32_Premultiplied)
+        im.fill(QColor("#FFFFFF"))
+        p = QPainter(im)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.scale(zoom, zoom)
+        p.translate(-left, -top)
+        _InkOverlayCanvas.paint_drawing(p, pg)
+        p.end()
+        raw = QByteArray()
+        buf = QBuffer(raw)
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        im.save(buf, "PNG")
+        return bytes(raw.data()), w, h
+
+    def _drawing_html(self, pg: dict[str, Any]) -> str:
+        png, w, _h = self._drawing_png(pg)
+        if not png:
+            return ""
+        return f"<p><img alt='' style='max-width:100%' width='{w}' src='data:image/png;base64,{base64.b64encode(png).decode('ascii')}'></p>"
+
+    # ── Undo: every change reports to _on_mutated, which keeps the state before and after it ──
+
+    def _reset_history(self) -> None:
+        """Another notebook, or a section was locked or opened: older states must not come back."""
+        self._nb_undo_stack.clear()
+        self._nb_redo_stack.clear()
+        self._ink_redo_stack.clear()
+        self._typing = None
+        self._hist_base = state.snapshot(self._nb)
+        self._hist_pos = (self._sec_idx, self._page_idx)
 
     def _push_nb_undo(self) -> None:
+        """Remember the state before a change; the change becomes one step of undo in `_on_mutated`."""
         if self._read_only:
             return
-        self._nb_undo_stack.append((copy.deepcopy(self._nb), self._sec_idx, self._page_idx))
-        if len(self._nb_undo_stack) > 40:
-            self._nb_undo_stack = self._nb_undo_stack[-40:]
+        self._hist_base = state.snapshot(self._nb, self._hist_base)
+        self._hist_pos = (self._sec_idx, self._page_idx)
+        self._typing = None
+
+    def _record_change(self, typing: tuple[Any, ...] | None) -> None:
+        before = self._hist_base
+        now = self._typed_state(before) if typing else state.snapshot(self._nb, before)
+        if now is before:
+            return
+        going_on = typing is not None and typing == self._typing and time.monotonic() - self._typed_at < 5.0
+        if going_on and self._nb_undo_stack and self._nb_undo_stack[-1][1] is before:
+            self._nb_undo_stack[-1][1] = now  # typing goes on in the same field
+        else:
+            self._nb_undo_stack.append([before, now, self._hist_pos, (self._sec_idx, self._page_idx)])
+            del self._nb_undo_stack[:-100]
         self._nb_redo_stack.clear()
+        self._typing, self._typed_at = typing, time.monotonic()
+        self._hist_base = now
+        self._hist_pos = (self._sec_idx, self._page_idx)
+
+    def _typed_state(self, before: dict[str, Any]) -> dict[str, Any]:
+        """Like a snapshot, but looks only at the page being typed in: this runs for every key."""
+        try:
+            si, pi = self._sec_idx, self._page_idx
+            sections = list(before["sections"])
+            pages = list(sections[si]["pages"])
+            page = state.snapshot(self._cur_page(), pages[pi])
+            if page is pages[pi]:
+                return before
+            pages[pi] = page
+            sections[si] = {**sections[si], "pages": pages}
+            return {**before, "sections": sections}
+        except (KeyError, IndexError):
+            return state.snapshot(self._nb, before)
+
+    def _step_back(self, taken: list[list[Any]], given: list[list[Any]], *, undo: bool) -> bool:
+        if self._read_only:
+            return False
+        self.canvas.take_open_cell()
+        now = state.snapshot(self._nb, self._hist_base)
+        while taken:
+            step = taken.pop()
+            target = state.snapshot(step[0] if undo else step[1], now)
+            if target is now:
+                continue  # already taken back inside the text field
+            self._nb = copy.deepcopy(target)
+            given.append(step)
+            self._sec_idx, self._page_idx = step[2] if undo else step[3]
+            self._sec_idx = max(0, min(self._sec_idx, len(self._nb.get("sections") or []) - 1))
+            self._page_idx = max(0, min(self._page_idx, len(self._cur_section().get("pages") or []) - 1))
+            self._refresh_nav()
+            self._hist_base = state.snapshot(self._nb, now)
+            self._hist_pos = (self._sec_idx, self._page_idx)
+            self._typing = None
+            self._after_change()
+            return True
+        return False
 
     def undo_notebook(self) -> bool:
-        """Undo the last structural notebook/page edit (blocks, pages, sections, lock, pin)."""
-        if self._read_only or not self._nb_undo_stack:
-            return False
-        self._nb_redo_stack.append((copy.deepcopy(self._nb), self._sec_idx, self._page_idx))
-        nb, si, pi = self._nb_undo_stack.pop()
-        self._nb = nb
-        self._sec_idx = max(0, min(si, len(self._nb.get("sections") or []) - 1))
-        self._page_idx = max(0, min(pi, len(self._cur_section().get("pages") or []) - 1))
-        self._refresh_nav()
-        self._on_mutated()
-        return True
+        """Undo the last change of the notebook, whatever it was."""
+        return self._step_back(self._nb_undo_stack, self._nb_redo_stack, undo=True)
 
     def redo_notebook(self) -> bool:
-        """Redo the last undone notebook/page edit."""
-        if self._read_only or not self._nb_redo_stack:
-            return False
-        self._nb_undo_stack.append((copy.deepcopy(self._nb), self._sec_idx, self._page_idx))
-        nb, si, pi = self._nb_redo_stack.pop()
-        self._nb = nb
-        self._sec_idx = max(0, min(si, len(self._nb.get("sections") or []) - 1))
-        self._page_idx = max(0, min(pi, len(self._cur_section().get("pages") or []) - 1))
-        self._refresh_nav()
-        self._on_mutated()
-        return True
+        """Redo the last undone change."""
+        return self._step_back(self._nb_redo_stack, self._nb_undo_stack, undo=False)
 
     def is_current_page_locked(self) -> bool:
-        return bool(self._cur_page().get("locked", False))
+        return self.is_section_locked() or bool(self._cur_page().get("locked", False))
 
     def toggle_lock_page(self, page_idx: int | None = None) -> bool:
         """Lock or unlock a page read-only to prevent accidental edits (persisted in .hnote)."""
@@ -1313,13 +1555,26 @@ class ONoteMainWindow(OfficeAppMainWindow):
         target = pages[idx]
         nxt = not bool(target.get("pinned", False))
         target["pinned"] = nxt
-        pinned = [p for p in pages if bool(p.get("pinned", False))]
-        unpinned = [p for p in pages if not bool(p.get("pinned", False))]
-        pages[:] = pinned + unpinned
+        groups = self._page_groups(pages)
+        for group in groups:  # a pinned subpage goes to the top of its page
+            group[1:] = sorted(group[1:], key=lambda p: not p.get("pinned"))
+        groups.sort(key=lambda g: not g[0].get("pinned"))
+        pages[:] = [p for g in groups for p in g]
         self._page_idx = pages.index(target)
         self._refresh_nav()
         self._on_mutated()
         return nxt
+
+    @staticmethod
+    def _page_groups(pages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+        """Every page together with the subpages that follow it."""
+        groups: list[list[dict[str, Any]]] = []
+        for pg in pages:
+            if groups and int(pg.get("level", 0) or 0) > 0:
+                groups[-1].append(pg)
+            else:
+                groups.append([pg])
+        return groups
 
     def sort_section_pages(self, by: str = "title") -> None:
         """Sort pages in current section by title or created_at while keeping pinned pages on top."""
@@ -1328,18 +1583,15 @@ class ONoteMainWindow(OfficeAppMainWindow):
         pages = self._cur_section().get("pages") or []
         if len(pages) <= 1:
             return
+        self._push_nb_undo()
         active_pg = pages[self._page_idx] if 0 <= self._page_idx < len(pages) else pages[0]
-        pinned = [p for p in pages if bool(p.get("pinned", False))]
-        unpinned = [p for p in pages if not bool(p.get("pinned", False))]
+        groups = self._page_groups(pages)
         if by == "created":
-            key_fn = lambda p: str(p.get("created_at") or "")
-            pinned.sort(key=key_fn, reverse=True)
-            unpinned.sort(key=key_fn, reverse=True)
+            groups.sort(key=lambda g: str(g[0].get("created_at") or ""), reverse=True)
         else:
-            key_fn = lambda p: str(p.get("title") or "").casefold()
-            pinned.sort(key=key_fn)
-            unpinned.sort(key=key_fn)
-        pages[:] = pinned + unpinned
+            groups.sort(key=lambda g: str(g[0].get("title") or "").casefold())
+        groups.sort(key=lambda g: not g[0].get("pinned"))
+        pages[:] = [p for g in groups for p in g]
         if active_pg in pages:
             self._page_idx = pages.index(active_pg)
         self._refresh_nav()
@@ -1377,9 +1629,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
                         b_html = f"<table>{rows_html}</table>"
                     else:
                         b_html = "<br>".join(html.escape(ln) for ln in str(blk.get("body") or "").splitlines())
-                    link_u = str(blk.get("link_url") or "").strip()
-                    l_html = f"<p><a href='{html.escape(link_u)}'>{html.escape(link_u)}</a></p>" if link_u else ""
-                    body_sections.append(f"<div class='blk' style='background:{html.escape(bg)}'>{tag_html}{t_html}<div>{b_html}</div>{l_html}</div>")
+                    body_sections.append(f"<div class='blk' style='background:{html.escape(bg)}'>{tag_html}{t_html}<div>{b_html}</div>{self._attached_html(blk)}</div>")
+                body_sections.append(self._drawing_html(pg))
                 body_sections.append("</article>")
             toc_items.append("</ul></li>")
             body_sections.append("</section>")
@@ -1393,16 +1644,18 @@ class ONoteMainWindow(OfficeAppMainWindow):
             "</body></html>",
         ])
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(doc_html, encoding="utf-8")
+        write_text_file(dest, doc_html)
         return total_pages
 
-    def _on_mutated(self) -> None:
+    def _on_mutated(self, *, typing: tuple[Any, ...] | None = None) -> None:
+        self._record_change(typing)
+        self._after_change()
+
+    def _after_change(self) -> None:
         self.set_dirty(True)
         self._update_status_metrics()
         if hasattr(self, "tags_pane") and self.tags_pane.isVisible():
             self._refresh_tag_summary()
-        if (self._lan_hub is not None or self._lan_client is not None) and not self._read_only:
-            self.broadcast_lan_change({"type": "nb_sync", "nb": self._nb})
 
     def _on_search(self, query: str) -> None:
         q = query.strip()
@@ -1412,7 +1665,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 self.search_results_list.setVisible(False)
             self.status_left.setText(tr("Sẵn sàng", "Ready", "준비", lang=self._lang))
             return
-        hits = json.loads(hms_office_core.onote_search_json(json.dumps(self._nb), q))
+        hits = json.loads(hms_office_core.onote_search_json(json.dumps({**self._nb, "media": {}}), q))
         self.status_left.setText(
             tr(
                 f"Tìm thấy {len(hits)} trang khớp '{q}'",
@@ -1550,6 +1803,14 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._on_mutated()
         return pg
 
+    def _store_file(self, name: str, raw: bytes) -> str:
+        """Keep a picture or file in the notebook, under another name when the name belongs to another one."""
+        media = self._nb.setdefault("media", {})
+        data = base64.b64encode(raw).decode("ascii")
+        key = name if media.get(name) == data else state.free_name(name, media)
+        media[key] = data
+        return key
+
     def _add_note_block(self, tag: str = "") -> None:
         if self._read_only or self.is_current_page_locked():
             return
@@ -1568,7 +1829,26 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._refresh_nav()
         self._on_mutated()
 
+    # What needs the pages of the section on the screen
+    _PAGE_COMMANDS = ("note.add_", "note.del_", "note.page_template", "note.rule_", "note.paper_", "note.import_", "note.clear_",
+                      "note.undo_", "note.redo_", "note.export_md", "note.export_html", "note.export_docx")  # fmt: skip
+
     def _on_command(self, cmd_id: str) -> None:
+        if self.is_section_locked() and cmd_id != "note.add_sec" and cmd_id.startswith(self._PAGE_COMMANDS):
+            self._say_section_is_locked()
+            return
+        blocks_before = len(self.canvas._containers)
+        self._run_command(cmd_id)
+        if cmd_id.startswith("note.add_") and len(self.canvas._containers) > blocks_before:
+            QGuiApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            self._scroll.ensureWidgetVisible(self.canvas._containers[-1])
+
+    def _say_section_is_locked(self) -> None:
+        self.status_left.setText(
+            tr("Mục đang khóa. Nhấp chuột phải vào tab Mục để mở khóa.", "The section is locked. Right-click its tab to unlock it.", "섹션이 잠겨 있습니다. 탭을 마우스 오른쪽 버튼으로 클릭하여 잠금을 해제하세요.", lang=self._lang)
+        )
+
+    def _run_command(self, cmd_id: str) -> None:
         if cmd_id == "note.save":
             self.save_document()
         elif cmd_id == "note.export_pdf":
@@ -1589,7 +1869,15 @@ class ONoteMainWindow(OfficeAppMainWindow):
         elif cmd_id in ("note.add_page", "note.add_subpage") and not self._read_only:
             self._push_nb_undo()
             sec = self._cur_section()
-            sec["pages"].append({
+            pages = sec["pages"]
+            at = len(pages)
+            if cmd_id == "note.add_subpage":  # below the page it was made for, after its other subpages
+                at = min(self._page_idx + 1, at)
+                while at < len(pages) and int(pages[at].get("level", 0) or 0) > 0:
+                    at += 1
+                parent = next((p for p in reversed(pages[:at]) if not int(p.get("level", 0) or 0)), {})
+                self._collapsed_parents.discard(str(parent.get("id") or ""))
+            pages.insert(at, {
                 "id": uuid.uuid4().hex[:6],
                 "title": (
                     tr("Trang con", "Subpage", "하위 페이지", lang=self._lang)
@@ -1601,7 +1889,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 "blocks": [],
                 "ink_strokes": [],
             })
-            self._page_idx = len(sec["pages"]) - 1
+            self._page_idx = at
             self._refresh_nav()
             self._on_mutated()
         elif cmd_id == "note.del_page" and not self._read_only and not self.is_current_page_locked():
@@ -1621,8 +1909,16 @@ class ONoteMainWindow(OfficeAppMainWindow):
             )
             if p:
                 ip = Path(p)
-                self._nb["media"][ip.name] = base64.b64encode(ip.read_bytes()).decode("ascii")
-                self._cur_page().setdefault("blocks", []).append({"id": uuid.uuid4().hex[:6], "x": 40.0, "y": 220.0, "w": 320.0, "title": ip.name, "body": "", "image_name": ip.name})
+                try:
+                    raw = ip.read_bytes()
+                    if QImage.fromData(raw).isNull():
+                        raise ValueError("not a picture")
+                except (OSError, ValueError) as exc:
+                    self._report_file_error(tr("Không chèn được ảnh", "The picture cannot be inserted", "그림을 삽입할 수 없습니다", lang=self._lang), ip, exc)
+                    return
+                self._push_nb_undo()
+                y_pos = max((c.y() + c.height() + 14.0 for c in self.canvas._containers), default=36.0)
+                self._cur_page().setdefault("blocks", []).append({"id": uuid.uuid4().hex[:6], "x": 40.0, "y": y_pos, "w": 320.0, "title": ip.name, "body": "", "image_name": self._store_file(ip.name, raw)})
                 self._refresh_nav()
                 self._on_mutated()
         elif cmd_id == "note.add_date" and not self._read_only and not self.is_current_page_locked():
@@ -1752,9 +2048,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 f"{self._cur_page()['title']}.md",
                 "Markdown (*.md)",
             )
-            if p:
-                md = hms_office_core.onote_page_markdown(json.dumps(self._cur_page()))
-                Path(p).write_text(md, encoding="utf-8")
+            self._write_export(p, self._export_markdown)
         elif cmd_id == "note.import_md" and not self._read_only:
             p, _ = QFileDialog.getOpenFileName(
                 self,
@@ -1763,7 +2057,11 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 "Markdown (*.md *.txt)",
             )
             if p:
-                pg = self.import_markdown_page(Path(p))
+                try:
+                    pg = self.import_markdown_page(Path(p))
+                except OSError as exc:
+                    self._report_file_error(tr("Không nhập được tệp", "The file cannot be imported", "파일을 가져올 수 없습니다", lang=self._lang), Path(p), exc)
+                    return
                 self.status_left.setText(
                     tr(f"Đã nhập trang '{pg['title']}' ({len(pg['blocks'])} khối)", f"Imported page '{pg['title']}' ({len(pg['blocks'])} blocks)", f"'{pg['title']}' 페이지 가져옴 ({len(pg['blocks'])}블록)", lang=self._lang)
                 )
@@ -1774,8 +2072,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 f"{self._cur_page()['title']}.html",
                 "HTML (*.html)",
             )
-            if p:
-                self.export_page_html(Path(p))
+            self._write_export(p, self.export_page_html)
         elif cmd_id == "note.export_notebook":
             p, _ = QFileDialog.getSaveFileName(
                 self,
@@ -1783,8 +2080,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 f"{self._nb.get('title', 'HMS-ENOTE')}.html",
                 "HTML (*.html)",
             )
-            if p:
-                cnt = self.export_notebook_html(Path(p))
+            cnt = self._write_export(p, self.export_notebook_html)
+            if cnt is not None:
                 self.status_left.setText(
                     tr(f"Đã xuất toàn bộ sổ tay ({cnt} trang) ra {Path(p).name}", f"Exported full notebook ({cnt} pages) to {Path(p).name}", f"전체 필기장({cnt}페이지) 내보냄: {Path(p).name}", lang=self._lang)
                 )
@@ -1795,8 +2092,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 f"{self._cur_page()['title']}.docx",
                 "Word Document (*.docx)",
             )
-            if p:
-                self.export_page_docx(Path(p))
+            if self._write_export(p, self.export_page_docx):
                 self.status_left.setText(tr(f"Đã xuất Word: {Path(p).name}", f"Exported Word: {Path(p).name}", f"Word 내보냄: {Path(p).name}", lang=self._lang))
         elif cmd_id == "note.lan_share":
             if self._current_path is None:
@@ -1805,6 +2101,30 @@ class ONoteMainWindow(OfficeAppMainWindow):
             assert self._current_path is not None
             self._teardown_lan()
             self._attach_lan_session(self._current_path)
+
+    def _export_markdown(self, dest: Path, page: dict[str, Any] | None = None) -> None:
+        """A page as Markdown; its pictures go into a folder beside the file, where the text refers to them."""
+        pg = copy.deepcopy(page if page is not None else self._cur_page())
+        pictures: dict[str, bytes] = {}
+        for blk in pg.get("blocks") or []:
+            name = str(blk.get("image_name") or "")
+            data = (self._nb.get("media") or {}).get(name)
+            if data:
+                file = re.sub(r'[<>:"/\\|?*\s()\[\]]+', "_", name)
+                pictures[file] = base64.b64decode(data)
+                blk["body"] = f"{blk.get('body') or ''}\n\n![{file}](<{dest.stem}_files/{file}>)".strip()
+        md = hms_office_core.onote_page_markdown(json.dumps(pg, ensure_ascii=False))
+        drawing = self._drawing_png(pg)[0]
+        if drawing:
+            pictures["drawing.png"] = drawing
+            md += f"![drawing.png](<{dest.stem}_files/drawing.png>)\n"
+        write_text_file(dest, md)
+        if pictures:
+            folder = dest.with_name(f"{dest.stem}_files")
+            folder.mkdir(exist_ok=True)
+            for file, raw in pictures.items():
+                with atomic_path(folder / file) as tmp:
+                    tmp.write_bytes(raw)
 
     def _on_toggled(self, cmd_id: str, checked: bool) -> None:
         if cmd_id == "note.ink_toggle":
@@ -1843,7 +2163,29 @@ class ONoteMainWindow(OfficeAppMainWindow):
 
     def on_new_template(self, template_id: str) -> None:
         _ = template_id
-        self._on_command("note.add_page")
+        self._adopt_notebook(
+            {
+                "title": tr("Sổ tay HMS-ENOTE", "HMS-ENOTE Notebook", "HMS-ENOTE 전자 필기장", lang=self._lang),
+                "sections": [
+                    {
+                        "id": uuid.uuid4().hex[:6],
+                        "title": tr("Ghi chú nhanh", "Quick Notes", "빠른 메모", lang=self._lang),
+                        "color": "#7719AA",
+                        "pages": [
+                            {
+                                "id": uuid.uuid4().hex[:6],
+                                "title": tr("Trang 1", "Page 1", "페이지 1", lang=self._lang),
+                                "created_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+                                "level": 0,
+                                "blocks": [],
+                                "ink_strokes": [],
+                            }
+                        ],
+                    }
+                ],
+                "media": {},
+            }
+        )
 
     def _install_onote_shortcuts(self) -> None:
         self._note_shortcuts: list[QShortcut] = []
@@ -2001,31 +2343,36 @@ class ONoteMainWindow(OfficeAppMainWindow):
     def _smart_undo_ink(self) -> None:
         fw = self.focusWidget()
         if isinstance(fw, (QLineEdit, QPlainTextEdit)):
-            fw.undo()
-            return
-        if self.canvas.ink_mode and (self._cur_page().get("ink_strokes") or []):
+            can = fw.isUndoAvailable() if isinstance(fw, QLineEdit) else fw.document().isUndoAvailable()
+            if can or not self._is_page_text(fw):
+                fw.undo()
+                return
+        if not self.undo_notebook():
             self.undo_last_ink_stroke()
-            return
-        if self._nb_undo_stack:
-            self.undo_notebook()
-            return
-        self.undo_last_ink_stroke()
+
+    def _is_page_text(self, field: QWidget) -> bool:
+        return field is self.page_title_in or any(field is w for _b, _k, w in self.canvas.text_fields())
 
     def _smart_redo_ink(self) -> None:
         fw = self.focusWidget()
         if isinstance(fw, (QLineEdit, QPlainTextEdit)):
-            fw.redo()
-            return
-        if self.canvas.ink_mode and self._ink_redo_stack:
+            can = fw.isRedoAvailable() if isinstance(fw, QLineEdit) else fw.document().isRedoAvailable()
+            if can or not self._is_page_text(fw):
+                fw.redo()
+                return
+        if not self.redo_notebook():
             self.redo_last_ink_stroke()
-            return
-        if self._nb_redo_stack:
-            self.redo_notebook()
-            return
-        self.redo_last_ink_stroke()
 
-    @staticmethod
-    def _page_to_word_blocks(pg: dict[str, Any], *, page_break: bool = False) -> list[dict[str, Any]]:
+    def _page_to_word_blocks(self, pg: dict[str, Any], media: dict[str, str], *, page_break: bool = False) -> list[dict[str, Any]]:
+        """Paragraphs and tables of a page; its pictures are added to ``media`` of the Word document."""
+
+        def picture(raw: bytes, ext: str, w: int, h: int) -> None:
+            name = f"note{len(media) + 1}.{ext}"
+            media[name] = base64.b64encode(raw).decode("ascii")
+            fit = min(1.0, 600 / max(1, w), 860 / max(1, h))
+            size = {"image_width_px": max(1, round(w * fit)), "image_height_px": max(1, round(h * fit))}
+            blocks.append({"kind": "paragraph", "runs": [{"text": "", "image_name": name, **size}]})
+
         blocks: list[dict[str, Any]] = [
             {
                 "kind": "paragraph",
@@ -2061,14 +2408,32 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 body = str(blk.get("body") or "")
                 for line in body.splitlines():
                     blocks.append({"kind": "paragraph", "runs": [{"text": line, "font_size_pt": 11.0}]})
+            name = str(blk.get("image_name") or "")
+            data = (self._nb.get("media") or {}).get(name)
+            if data:
+                raw = base64.b64decode(data)
+                im = QImage.fromData(raw)
+                if not im.isNull():
+                    picture(raw, "jpg" if raw[:2] == b"\xff\xd8" else "png", im.width(), im.height())
+            url = str(blk.get("link_url") or "").strip()
+            if url and not url.startswith("hms-note://"):
+                blocks.append({"kind": "paragraph", "runs": [{"text": url, "hyperlink": url, "color": "#0F6CBD", "underline": True, "font_size_pt": 11.0}]})
+            for key in ("attachment_name", "audio_name"):
+                if blk.get(key):
+                    blocks.append({"kind": "paragraph", "runs": [{"text": f"📎 {blk[key]}", "font_size_pt": 11.0}]})
+        drawing, w, h = self._drawing_png(pg)
+        if drawing:
+            picture(drawing, "png", w, h)
         return blocks
 
     def export_page_docx(self, dest: Path) -> Path:
         """Export the active OneNote page (blocks + real tables) to a Word 16 .docx file."""
         pg = self._cur_page()
+        media: dict[str, str] = {}
         model = {
             "doc_title": str(pg.get("title") or "HMS-ENOTE"),
-            "blocks": self._page_to_word_blocks(pg, page_break=False),
+            "blocks": self._page_to_word_blocks(pg, media, page_break=False),
+            "media": media,
             "header_text": f"HMS-ENOTE — {self._cur_section().get('title', '')}",
             "footer_text": "Trang {PAGE}",
         }
@@ -2085,9 +2450,11 @@ class ONoteMainWindow(OfficeAppMainWindow):
         sec = secs[idx]
         pages = sec.get("pages") or []
         all_blocks: list[dict[str, Any]] = []
+        media: dict[str, str] = {}
         for pi, pg in enumerate(pages):
-            all_blocks.extend(self._page_to_word_blocks(pg, page_break=(pi > 0)))
+            all_blocks.extend(self._page_to_word_blocks(pg, media, page_break=(pi > 0)))
         model = {
+            "media": media,
             "doc_title": str(sec.get("title") or "HMS-ENOTE"),
             "blocks": all_blocks,
             "header_text": f"HMS-ENOTE — {sec.get('title', '')}",
@@ -2101,6 +2468,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         """Export the entire multi-section OneNote notebook into a single Word 16 .docx with section headers & page breaks."""
         secs = self._nb.get("sections") or []
         all_blocks: list[dict[str, Any]] = []
+        media: dict[str, str] = {}
         total_pages = 0
         for si, sec in enumerate(secs):
             sec_title = str(sec.get("title") or f"Section {si + 1}")
@@ -2113,13 +2481,14 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 }
             )
             for pi, pg in enumerate(sec.get("pages") or []):
-                all_blocks.extend(self._page_to_word_blocks(pg, page_break=(pi > 0)))
+                all_blocks.extend(self._page_to_word_blocks(pg, media, page_break=(pi > 0)))
                 total_pages += 1
         if not all_blocks:
             all_blocks.append({"kind": "paragraph", "runs": [{"text": ""}]})
         model = {
             "doc_title": str(self._nb.get("title") or "HMS-ENOTE Notebook"),
             "blocks": all_blocks,
+            "media": media,
             "header_text": f"HMS-ENOTE — {self._nb.get('title', '')}",
             "footer_text": "Trang {PAGE} / {NUMPAGES}",
         }
@@ -2170,8 +2539,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
                     dur_sec = max(1, int(round(wf.getnframes() / float(fr))))
             except Exception:
                 dur_sec = 0
-        key = p.name
-        self._nb.setdefault("media", {})[key] = base64.b64encode(raw).decode("ascii")
+        self._push_nb_undo()
+        key = self._store_file(p.name, raw)
         pg = self._cur_page()
         blks = pg.setdefault("blocks", [])
         y_pos = max((float(b.get("y", 40.0)) + 205.0 for b in blks), default=40.0)
@@ -2223,9 +2592,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
             sec_dir.mkdir(parents=True, exist_ok=True)
             for pi, pg in enumerate(sec.get("pages") or [], start=1):
                 pg_name = re.sub(r'[<>:"/\\|?*]+', "_", str(pg.get("title") or f"Page_{pi}")).strip() or f"Page_{pi}"
-                md = hms_office_core.onote_page_markdown(json.dumps(pg, ensure_ascii=False))
                 out_f = sec_dir / f"{pi:02d}_{pg_name}.md"
-                out_f.write_text(md, encoding="utf-8")
+                self._export_markdown(out_f, pg)
                 written.append(out_f)
         return written
 
@@ -2335,12 +2703,17 @@ class ONoteMainWindow(OfficeAppMainWindow):
         if self._read_only:
             return False
         secs = self._nb.get("sections") or []
-        if not (0 <= target_sec_idx < len(secs)) or target_sec_idx == self._sec_idx:
+        if not (0 <= target_sec_idx < len(secs)) or target_sec_idx == self._sec_idx or self.is_section_locked(target_sec_idx):
             return False
         src_pages = secs[self._sec_idx].setdefault("pages", [])
         if not (0 <= self._page_idx < len(src_pages)):
             return False
-        moved = src_pages.pop(self._page_idx)
+        self._push_nb_undo()
+        end = self._page_idx + 1
+        while not int(src_pages[self._page_idx].get("level", 0) or 0) and end < len(src_pages) and int(src_pages[end].get("level", 0) or 0):
+            end += 1  # its subpages go with it
+        moved = src_pages[self._page_idx : end]
+        del src_pages[self._page_idx : end]
         if not src_pages:
             src_pages.append({
                 "id": uuid.uuid4().hex[:6],
@@ -2351,9 +2724,9 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 "ink_strokes": [],
             })
         dst_pages = secs[target_sec_idx].setdefault("pages", [])
-        dst_pages.append(moved)
+        dst_pages.extend(moved)
         self._sec_idx = target_sec_idx
-        self._page_idx = len(dst_pages) - 1
+        self._page_idx = len(dst_pages) - len(moved)
         self._refresh_nav()
         self._on_mutated()
         return True
@@ -2393,7 +2766,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         if self._read_only:
             return False
         secs = self._nb.get("sections") or []
-        if not (0 <= target_sec_idx < len(secs)):
+        if not (0 <= target_sec_idx < len(secs)) or self.is_section_locked() or self.is_section_locked(target_sec_idx):
             return False
         self._push_nb_undo()
         cloned = copy.deepcopy(self._cur_page())
@@ -2447,6 +2820,9 @@ class ONoteMainWindow(OfficeAppMainWindow):
     def create_tag_summary_page(self) -> dict[str, Any] | None:
         """OneNote 16 'Create Summary Page': collect all tagged items across sections into a new summary page."""
         if self._read_only:
+            return None
+        if self.is_section_locked():
+            self._say_section_is_locked()
             return None
         only_unchecked = bool(hasattr(self, "tags_unchecked_chk") and self.tags_unchecked_chk.isChecked())
         groups: dict[str, list[tuple[str, str, str]]] = {"todo": [], "todo_done": [], "important": [], "question": []}
@@ -2708,62 +3084,134 @@ class ONoteMainWindow(OfficeAppMainWindow):
         dlg.exec()
 
     @staticmethod
-    def evaluate_math_in_text(text: str) -> tuple[str, int]:
-        """OneNote 16 Quick Math evaluator: safely computes trailing 'expr=' expressions using AST."""
+    def _math_result(line: str, lang: str) -> str | None:
+        """The result of the calculation before the "=" that ends ``line``; None when it can be read in two ways.
+
+        Numbers are written the Vietnamese way (1.500,5) or the English way (1,500.5).
+        """
         import ast
-        import math
         import operator
 
-        bin_ops = {
-            ast.Add: operator.add,
-            ast.Sub: operator.sub,
-            ast.Mult: operator.mul,
-            ast.Div: operator.truediv,
-            ast.FloorDiv: operator.floordiv,
-            ast.Mod: operator.mod,
-            ast.Pow: operator.pow,
-        }
-        un_ops = {ast.UAdd: operator.pos, ast.USub: operator.neg}
         funcs = {"sqrt": math.sqrt, "abs": abs, "round": round, "sin": math.sin, "cos": math.cos, "tan": math.tan}
         consts = {"pi": math.pi, "e": math.e}
+        ops = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow}
 
-        def _eval_node(node: ast.AST) -> float:
-            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-                return float(node.value)
-            if isinstance(node, ast.Name) and node.id.lower() in consts:
-                return float(consts[node.id.lower()])
-            if isinstance(node, ast.UnaryOp) and type(node.op) in un_ops:
-                return float(un_ops[type(node.op)](_eval_node(node.operand)))
-            if isinstance(node, ast.BinOp) and type(node.op) in bin_ops:
-                lv = _eval_node(node.left)
-                rv = _eval_node(node.right)
-                if isinstance(node.op, ast.Pow) and abs(rv) > 100:
-                    raise ValueError("Exponent too large")
-                return float(bin_ops[type(node.op)](lv, rv))
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                fn = funcs.get(node.func.id.lower())
-                if fn is not None and 1 <= len(node.args) <= 2:
-                    return float(fn(*(_eval_node(a) for a in node.args)))
-            raise ValueError("Unsupported expression")
+        text = line.rstrip()[:-1].rstrip()
+        token = re.compile(r"(?P<num>(?<![\w.,])\d[\d.,]*(?![.,]))|(?P<word>(?<![\w])(?:sqrt|abs|round|sin|cos|tan|pi|e)(?!\w))|(?P<op>\*\*|//|[-+*/%^()×÷·:−–])|(?P<x>(?<=[\d\s)])[xX](?=[\s\d(]))|(?P<space>\s+)", re.IGNORECASE)
+        spaced = re.sub(r"(?<=\d)([xX])(?=\d)", r" \1 ", text)
+        # The calculation is the longest end of the line that has only numbers and signs
+        parts: list[tuple[str, str, int]] = []
+        for m in token.finditer(spaced):
+            if parts and parts[-1][2] != m.start():
+                parts = []
+            parts.append((str(m.lastgroup), m.group(), m.end()))
+        if not parts or parts[-1][2] != len(spaced):
+            return None
+        label_before = parts[0][2] - len(parts[0][1]) > 0
+        for i in range(len(parts) - 1, -1, -1):  # "Phòng 3: 25*4" and "Tổng: 5+3", but not "12:4" or "12 : 4"
+            if parts[i][1] == ":" and (i == 0 or (parts[i - 1][0] != "space" and i + 1 < len(parts) and parts[i + 1][0] == "space")):
+                parts, label_before = parts[i + 1 :], False
+                break
+        parts = [p for p in parts if p[0] != "space"]
+        if not parts or (label_before and parts[0][0] == "op" and parts[0][1] != "("):
+            return None  # the first number belongs to something that was not understood
 
+        numbers = [p[1] for p in parts if p[0] == "num"]
+        roles: dict[str, str] = {}
+
+        def role(sep: str, what: str) -> None:
+            if roles.setdefault(sep, what) != what or any(k != sep and v == what for k, v in roles.items()):
+                raise ValueError("a sign with two meanings")
+
+        try:
+            for num in numbers:
+                seps = [c for c in num if c in ".,"]
+                if not seps:
+                    continue
+                last = seps[-1]
+                groups = re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", num) is not None and len(set(seps)) == 1
+                if len(set(seps)) == 2:
+                    whole, _, _part = num.rpartition(last)
+                    other = "," if last == "." else "."
+                    if last in whole or not re.fullmatch(rf"[1-9]\d{{0,2}}(?:\{other}\d{{3}})+", whole):
+                        return None
+                    role(last, "decimal")
+                    role(other, "thousands")
+                elif len(seps) > 1:
+                    if not groups:
+                        return None
+                    role(last, "thousands")
+                elif not groups:
+                    role(last, "decimal")
+            for num in numbers:  # one sign and three digits: 1.500 or 1,500
+                if len([c for c in num if c in ".,"]) == 1 and re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", num):
+                    sep = next(c for c in num if c in ".,")
+                    if roles.get(sep) == "decimal" and (sep == ".") == (lang == "vi"):
+                        return None  # 1.500*2.5
+                    if sep not in roles:
+                        if lang == "vi" and sep == ",":
+                            return None  # 1,5 is one and a half here, but many also write 1,500 for 1500
+                        role(sep, "thousands" if (sep == ".") == (lang == "vi") else "decimal")
+
+            code = []
+            for i, (kind, tok, _end) in enumerate(parts):
+                follows = parts[i + 1] if i + 1 < len(parts) else ("", "", 0)
+                if kind == "num":
+                    for sep in ".,":
+                        if roles.get(sep) == "thousands":
+                            tok = tok.replace(sep, "")
+                    code.append(repr(float(tok.replace(",", "."))))
+                elif kind == "x":
+                    code.append("*")
+                elif tok == "%" and follows[0] not in ("num", "word") and follows[1] != "(":
+                    if any(p[1] in "+-−–" for p in parts):
+                        return None  # 200+10%: ten hundredths, or ten percent of 200?
+                    code.append("/100")
+                else:
+                    code.append({"×": "*", "·": "*", "÷": "/", ":": "/", "−": "-", "–": "-", "^": "**"}.get(tok, tok.lower()))
+
+            def value(node: ast.AST) -> float:
+                if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                    return float(node.value)
+                if isinstance(node, ast.Name) and node.id in consts:
+                    return consts[node.id]
+                if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+                    return -value(node.operand) if isinstance(node.op, ast.USub) else value(node.operand)
+                if isinstance(node, ast.BinOp) and type(node.op) in ops:
+                    left, right = value(node.left), value(node.right)
+                    if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                        raise ValueError("Exponent too large")
+                    return float(ops[type(node.op)](left, right))
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in funcs and len(node.args) == 1:
+                    return float(funcs[node.func.id](value(node.args[0])))
+                raise ValueError("Unsupported expression")
+
+            tree = ast.parse(" ".join(code), mode="eval").body
+            if isinstance(tree, (ast.Constant, ast.Name)):
+                return None  # "Năm 2024=" is no calculation
+            result = value(tree)
+            if not math.isfinite(result):
+                return None
+        except (ValueError, TypeError, SyntaxError, ArithmeticError, RecursionError):
+            return None
+        shown = f"{result:.10g}" if abs(result) >= 1e15 else f"{round(result, 6):.6f}".rstrip("0").rstrip(".")
+        if shown in ("0", "-0"):
+            shown = "0" if abs(result) < 1e-12 else f"{result:.6g}"
+        decimal = next((s for s, what in roles.items() if what == "decimal"), None)
+        if decimal is None:
+            decimal = {".": ",", ",": "."}.get(next(iter(roles), ""), "," if lang == "vi" else ".")
+        return shown.replace(".", decimal)
+
+    @classmethod
+    def evaluate_math_in_text(cls, text: str, lang: str | None = None) -> tuple[str, int]:
+        """Quick Math: write the result behind every line that ends with a calculation and "="."""
+        lang = lang or get_suite_language()
         out_lines: list[str] = []
         count = 0
         for line in text.splitlines():
-            m = re.search(r"([0-9A-Za-z_.\s+\-*/()%^]+)=$", line.rstrip())
-            if m:
-                expr_raw = m.group(1).strip().replace("^", "**")
-                if any(ch.isdigit() for ch in expr_raw):
-                    try:
-                        tree = ast.parse(expr_raw, mode="eval")
-                        val = _eval_node(tree.body)
-                        if math.isfinite(val):
-                            fmt = str(int(round(val))) if abs(val - round(val)) < 1e-9 else f"{val:.6g}"
-                            out_lines.append(f"{line.rstrip()}{fmt}")
-                            count += 1
-                            continue
-                    except Exception:
-                        pass
-            out_lines.append(line)
+            result = cls._math_result(line, lang) if line.rstrip().endswith("=") else None
+            out_lines.append(line if result is None else f"{line.rstrip()}{result}")
+            count += result is not None
         return "\n".join(out_lines), count
 
     def evaluate_page_math(self) -> int:
@@ -2775,7 +3223,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         updates: list[tuple[dict[str, Any], str]] = []
         for blk in pg.get("blocks") or []:
             body = str(blk.get("body") or "")
-            new_body, cnt = self.evaluate_math_in_text(body)
+            new_body, cnt = self.evaluate_math_in_text(body, self._lang)
             if cnt > 0:
                 updates.append((blk, new_body))
                 total += cnt
@@ -2785,13 +3233,18 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 blk["body"] = new_body
             self._refresh_nav()
             self._on_mutated()
+        if any(line.rstrip().endswith("=") for blk in pg.get("blocks") or [] for line in str(blk.get("body") or "").splitlines()):
+            self.status_left.setText(
+                tr("Có biểu thức chưa tính được: hãy viết lại cho rõ, ví dụ 1.500+500=", "Some lines could not be calculated; please write them more clearly, for example 1,500+500=", "계산하지 못한 식이 있습니다. 예: 1,500+500=", lang=self._lang)
+            )
+        elif total > 0:
             self.status_left.setText(
                 tr(f"Quick Math: đã tính {total} biểu thức", f"Quick Math: evaluated {total} expression(s)", f"빠른 수식: {total}개 계산됨", lang=self._lang)
             )
         return total
 
     def _show_page_context_menu(self, pos: QPoint) -> None:
-        if self._read_only:
+        if self._read_only or self.is_section_locked():
             return
         it = self.page_list.itemAt(pos)
         if it is not None:
@@ -2830,7 +3283,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             move_menu = menu.addMenu(tr("Chuyển sang mục...", "Move to Section...", "섹션으로 이동...", lang=l))
             copy_menu = menu.addMenu(tr("Sao chép sang mục...", "Copy to Section...", "섹션으로 복사...", lang=l))
             for si, sec in enumerate(secs):
-                if si != self._sec_idx:
+                if si != self._sec_idx and not self.is_section_locked(si):
                     ma = move_menu.addAction(str(sec.get("title") or f"Section {si + 1}"))
                     move_actions[ma] = si
                     ca = copy_menu.addAction(str(sec.get("title") or f"Section {si + 1}"))
@@ -2948,94 +3401,132 @@ class ONoteMainWindow(OfficeAppMainWindow):
         elif chosen is act_del:
             self._on_command("note.del_page")
 
-    @staticmethod
-    def _hash_section_password(password: str, salt: str | None = None) -> str:
-        s = salt or secrets.token_hex(8)
-        digest = hashlib.sha256(f"{s}:{password}".encode("utf-8")).hexdigest()
-        return f"{s}:{digest}"
+    # ── Password-protected sections: the file holds their content encrypted, and so does the notebook while they are locked ──
 
     def is_section_locked(self, sec_idx: int | None = None) -> bool:
         secs = self._nb.get("sections") or []
         idx = self._sec_idx if sec_idx is None else int(sec_idx)
         if not (0 <= idx < len(secs)):
             return False
-        sec = secs[idx]
-        if bool(sec.get("locked", False) and sec.get("encrypted_pages_b64")):
-            return True
-        pwh = str(sec.get("password_hash") or "").strip()
-        if not pwh:
-            return False
-        return str(sec.get("id") or f"s{idx}") not in self._unlocked_sections
+        return state.is_sealed(secs[idx]) or bool(str(secs[idx].get("password_hash") or "").strip())
+
+    def _unlocked_protected(self) -> set[str]:
+        return {str(s.get("id") or "") for s in self._nb.get("sections") or [] if not state.is_sealed(s)} & set(self._section_keys)
 
     def set_section_password(self, password: str, *, sec_idx: int | None = None) -> bool:
-        """OneNote 16 Section Password Protection (salted SHA-256 hash stored in .hnote)."""
-        if self._read_only or not password:
-            return False
+        """Protect a section and lock it. Nobody can open it again without the password."""
         secs = self._nb.get("sections") or []
         idx = self._sec_idx if sec_idx is None else int(sec_idx)
-        if not (0 <= idx < len(secs)):
+        if self._read_only or not password or not (0 <= idx < len(secs)) or self.is_section_locked(idx):
             return False
-        self._push_nb_undo()
-        sec = secs[idx]
-        sec["password_hash"] = self._hash_section_password(password)
-        self._unlocked_sections.discard(str(sec.get("id") or f"s{idx}"))
-        self._refresh_nav()
+        self._section_keys[str(secs[idx].get("id") or "")] = state.SectionKey(password)
+        self.lock_open_section(idx)
         self._on_mutated()
         return True
 
+    def lock_open_section(self, sec_idx: int) -> bool:
+        """Hide a protected section that is open; its password opens it again."""
+        secs = self._nb.get("sections") or []
+        sid = str(secs[sec_idx].get("id") or "") if 0 <= sec_idx < len(secs) else ""
+        if sid not in self._unlocked_protected():
+            return False
+        self.canvas.take_open_cell()
+        nb, private = state.take_out(self._nb, sid, self._unlocked_protected())
+        nb["sections"][sec_idx].update(self._section_keys.pop(sid).seal(sid, private))
+        self._nb = nb
+        self._refresh_nav()
+        self._reset_history()
+        return True
+
+    def lock_section(self, password: str, sec_idx: int | None = None) -> bool:
+        return self.is_section_locked(sec_idx) or self.set_section_password(password, sec_idx=sec_idx)
+
     def unlock_section(self, password: str, sec_idx: int | None = None) -> bool:
-        """Unlock either an AES-256-GCM encrypted section (R23) or a SHA-256 password-protected section (R16)."""
+        """Open a protected section until it is locked again or the notebook is closed."""
         secs = self._nb.get("sections") or []
         idx = self._sec_idx if sec_idx is None else int(sec_idx)
         if not (0 <= idx < len(secs)):
             return False
         sec = secs[idx]
-        if sec.get("locked") and sec.get("encrypted_pages_b64"):
-            if self._read_only:
-                return False
-            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
+        sid = str(sec.get("id") or "")
+        if state.is_sealed(sec):
             try:
-                salt = base64.b64decode(str(sec["lock_salt_b64"]))
-                nonce = base64.b64decode(str(sec["lock_nonce_b64"]))
-                ct = base64.b64decode(str(sec["encrypted_pages_b64"]))
-                key = self._derive_section_key(str(password or ""), salt)
-                plain = AESGCM(key).decrypt(nonce, ct, str(sec.get("id") or "").encode("utf-8"))
-                pages = json.loads(plain.decode("utf-8"))
-            except Exception:
+                key = state.SectionKey.for_section(sec, password)
+            except ValueError:
                 return False
-            self._push_nb_undo()
-            sec["pages"] = pages if isinstance(pages, list) and pages else sec["pages"]
-            sec["locked"] = False
-            sec.pop("lock_salt_b64", None)
-            sec.pop("lock_nonce_b64", None)
-            sec.pop("encrypted_pages_b64", None)
-            if idx == self._sec_idx:
-                self._page_idx = 0
-            self._refresh_nav()
-            self._on_mutated()
-            return True
-        pwh = str(sec.get("password_hash") or "").strip()
-        if ":" not in pwh:
-            return True
-        salt, expected = pwh.split(":", 1)
-        if self._hash_section_password(password, salt) == f"{salt}:{expected}":
-            self._unlocked_sections.add(str(sec.get("id") or f"s{idx}"))
-            self._refresh_nav()
-            return True
-        return False
+            private = key.open(sec)
+            if private is None:
+                return False
+            nb = state.open_section(self._nb, sid, private)
+            if key.iterations < state.ITERATIONS:
+                key = state.SectionKey(password)
+        elif self.is_section_locked(idx):  # older versions only kept a hash beside the readable content
+            salt, _, digest = str(sec["password_hash"]).partition(":")
+            if not hmac.compare_digest(hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest(), digest):
+                return False
+            nb = state.put_back(self._nb, sid, self._old_protected.pop(sid, {}))
+            nb["sections"][idx] = {**nb["sections"][idx], "password_hash": ""}
+            key = state.SectionKey(password)
+        else:
+            return sid not in self._section_keys or self._section_keys[sid].same_password(password)
+        old_way = not state.is_sealed(sec)
+        self._nb = nb
+        self._section_keys[sid] = key
+        if idx == self._sec_idx:
+            self._page_idx = 0
+        self._refresh_nav()
+        self._reset_history()
+        if old_way and not self._read_only:
+            self._after_change()
+            self.status_left.setText(
+                tr("Hãy lưu sổ tay để mã hóa nội dung của mục này.", "Save the notebook to encrypt the content of this section.", "이 섹션의 내용을 암호화하려면 필기장을 저장하세요.", lang=self._lang)
+            )
+        return True
 
     def remove_section_password(self, password: str, *, sec_idx: int | None = None) -> bool:
         """Verify current password and remove protection from section."""
         if self._read_only or not self.unlock_section(password, sec_idx=sec_idx):
             return False
-        secs = self._nb.get("sections") or []
         idx = self._sec_idx if sec_idx is None else int(sec_idx)
-        self._push_nb_undo()
-        secs[idx]["password_hash"] = ""
+        self._section_keys.pop(str(self._nb["sections"][idx].get("id") or ""), None)
         self._refresh_nav()
-        self._on_mutated()
+        self._after_change()
         return True
+
+    def _adopt_notebook(self, nb: dict[str, Any]) -> None:
+        """Show another notebook. Nothing of the one before may stay behind."""
+        self._section_keys.clear()
+        self._old_protected.clear()
+        self._collapsed_parents.clear()
+        nb = {**nb, "sections": [dict(s) for s in nb.get("sections") or []]}
+        seen: set[str] = set()
+        for sec in nb["sections"]:
+            if state.is_sealed(sec):  # older versions put a notice in the place of the pages
+                sec["pages"] = [p for p in sec.get("pages") or [] if not str(p.get("id") or "").startswith("locked_")]
+            elif sec.get("id") in seen:
+                sec["id"] = uuid.uuid4().hex[:6]
+            seen.add(str(sec.get("id") or ""))
+        for sec in list(nb["sections"]):
+            if not state.is_sealed(sec) and str(sec.get("password_hash") or "").strip():
+                sid = str(sec["id"])
+                nb, self._old_protected[sid] = state.take_out(nb, sid, set())
+        self._nb = nb
+        self._sec_idx = 0
+        self._page_idx = 0
+        self.search_in.clear()
+        self._refresh_nav()
+        self._reset_history()
+
+    def _nb_for_file(self) -> dict[str, Any]:
+        """The notebook as others may see it: protected sections are encrypted, also those that are open here."""
+        nb = self._nb
+        for sid in self._unlocked_protected():
+            nb, private = state.take_out(nb, sid, self._unlocked_protected())
+            sealed = self._section_keys[sid].seal(sid, private)
+            nb["sections"] = [{**s, **sealed} if str(s.get("id") or "") == sid else s for s in nb["sections"]]
+        for sid, private in self._old_protected.items():
+            nb = state.put_back(nb, sid, private)
+        return nb
 
     def toggle_subpages_collapsed(self, parent_page_id: str | None = None) -> bool:
         """Collapse or expand subpages under the active (or specified) top-level page."""
@@ -3154,21 +3645,15 @@ class ONoteMainWindow(OfficeAppMainWindow):
             return {}
         raw = path.read_bytes()
         safe_name = path.name
-        media = self._nb.setdefault("media", {})
-        key = safe_name
-        idx = 2
-        while key in media:
-            key = f"{path.stem}_{idx}{path.suffix}"
-            idx += 1
-        media[key] = base64.b64encode(raw).decode("ascii")
         self._push_nb_undo()
+        key = self._store_file(safe_name, raw)
         pg = self._cur_page()
         existing_blks = pg.get("blocks") or []
         y_off = max((int(float(b.get("y", 32))) + 170 for b in existing_blks), default=32)
         blk = {
             "id": f"att_{uuid.uuid4().hex[:6]}",
             "x": 36.0,
-            "y": float(min(720, y_off)),
+            "y": float(y_off),
             "w": 360.0,
             "title": f"Tệp đính kèm: {safe_name}",
             "body": "",
@@ -3200,7 +3685,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             self.status_left.setText(tr(f"Đã trích xuất tệp: {Path(p).name}", f"Saved attachment: {Path(p).name}", f"첨부 파일 저장됨: {Path(p).name}", lang=self._lang))
 
     def serialize_lan_snapshot(self) -> dict[str, Any]:
-        return self._nb
+        return self._nb_for_file()
 
     # ── Round 19 OneNote 16 Parity: Section Groups, Page Keyword Tags & Markdown Importer ──
 
@@ -3841,6 +4326,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
             return 0
         if not (0 <= source_sec_idx < len(secs)) or not (0 <= target_sec_idx < len(secs)):
             return 0
+        if self.is_section_locked(source_sec_idx) or self.is_section_locked(target_sec_idx):
+            return 0
         self._push_nb_undo()
         moved_pages = list(secs[source_sec_idx].get("pages") or [])
         secs[target_sec_idx].setdefault("pages", []).extend(moved_pages)
@@ -3883,63 +4370,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             "orphaned_media": orphaned_media,
         }
 
-    # ── Round 23 OneNote 16 Parity: AES-GCM Section Password Lock, Page Version History & File Attachment Block ──
-
-    @staticmethod
-    def _derive_section_key(password: str, salt: bytes) -> bytes:
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-
-        kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=120_000)
-        return kdf.derive(password.encode("utf-8"))
-
-    def lock_section(self, password: str, sec_idx: int | None = None) -> bool:
-        """OneNote 16 Password-Protected Section: encrypt section pages with AES-256-GCM + PBKDF2-HMAC-SHA256."""
-        import os
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        pw = str(password or "")
-        secs = self._nb.get("sections") or []
-        idx = self._sec_idx if sec_idx is None else int(sec_idx)
-        if self._read_only or not pw or not (0 <= idx < len(secs)):
-            return False
-        sec = secs[idx]
-        if sec.get("locked") and sec.get("encrypted_pages_b64"):
-            return True
-        self._push_nb_undo()
-        salt = os.urandom(16)
-        nonce = os.urandom(12)
-        key = self._derive_section_key(pw, salt)
-        plain = json.dumps(sec.get("pages") or [], ensure_ascii=False).encode("utf-8")
-        ct = AESGCM(key).encrypt(nonce, plain, str(sec.get("id") or "").encode("utf-8"))
-        sec["locked"] = True
-        sec["lock_salt_b64"] = base64.b64encode(salt).decode("ascii")
-        sec["lock_nonce_b64"] = base64.b64encode(nonce).decode("ascii")
-        sec["encrypted_pages_b64"] = base64.b64encode(ct).decode("ascii")
-        sec["pages"] = [
-            {
-                "id": f"locked_{sec.get('id', idx)}",
-                "title": "Phần đã khóa mật khẩu",
-                "created_at": "",
-                "blocks": [
-                    {
-                        "id": "lock_notice",
-                        "x": 40.0,
-                        "y": 40.0,
-                        "w": 440.0,
-                        "title": "Section được bảo vệ AES-256-GCM",
-                        "body": "Nhập đúng mật khẩu để mở khóa và xem nội dung các trang trong phần này.",
-                        "tag": "important",
-                    }
-                ],
-                "strokes": [],
-            }
-        ]
-        if idx == self._sec_idx:
-            self._page_idx = 0
-        self._refresh_nav()
-        self._on_mutated()
-        return True
+    # ── Round 23 OneNote 16 Parity: Page Version History & File Attachment Block ──
 
     def snapshot_page_version(self, label: str = "") -> dict[str, Any]:
         """OneNote 16 Page Versions: capture an immutable snapshot of the current page for later restore."""
@@ -3983,9 +4414,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
         p = Path(file_path)
         raw = p.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()[:16]
-        key = p.name
         self._push_nb_undo()
-        self._nb.setdefault("media", {})[key] = base64.b64encode(raw).decode("ascii")
+        key = self._store_file(p.name, raw)
         pg = self._cur_page()
         blks = pg.setdefault("blocks", [])
         y_pos = max((float(b.get("y", 40.0)) + 205.0 for b in blks), default=40.0)
@@ -4887,41 +5317,109 @@ class ONoteMainWindow(OfficeAppMainWindow):
         }
 
     def apply_lan_snapshot(self, payload: dict[str, Any]) -> None:
-        if payload and "sections" in payload:
-            self._nb = payload
-            self._refresh_nav()
-
-    def apply_lan_delta(self, payload: dict[str, Any]) -> None:
-        if payload.get("type") == "nb_sync" and isinstance(payload.get("nb"), dict):
-            self._nb = payload["nb"]
-            self._refresh_nav()
+        """Take over the notebook of a colleague, and stay on the page and in the open sections."""
+        if not payload or "sections" not in payload:
+            return
+        sec_id, page_id, keys = self._cur_section().get("id"), self._cur_page().get("id"), dict(self._section_keys)
+        scrolled = self._scroll.verticalScrollBar().value()
+        collapsed, query = set(self._collapsed_parents), self.search_in.text()
+        self._adopt_notebook(payload)
+        for sid, key in keys.items():
+            sec = next((s for s in self._nb["sections"] if s.get("id") == sid and state.is_sealed(s)), None)
+            private = key.open(sec) if sec is not None else None
+            if private is not None:
+                self._nb = state.open_section(self._nb, sid, private)
+                self._section_keys[sid] = key
+        self._collapsed_parents = collapsed
+        sections = self._nb["sections"]
+        self._sec_idx = next((i for i, s in enumerate(sections) if s.get("id") == sec_id), 0)
+        pages = self._cur_section().get("pages") or []
+        self._page_idx = next((i for i, p in enumerate(pages) if p.get("id") == page_id), 0)
+        blocked = self.search_in.blockSignals(True)
+        self.search_in.setText(query)
+        self.search_in.blockSignals(blocked)
+        self._refresh_nav()
+        self._reset_history()
+        self._scroll.verticalScrollBar().setValue(scrolled)
 
     def on_load_file(self, path: Path) -> None:
-        self._nb = json.loads(hms_office_core.onote_read_hnote_json(str(path)))
-        self._sec_idx = 0
-        self._page_idx = 0
-        self._refresh_nav()
+        self._adopt_notebook(json.loads(hms_office_core.onote_read_hnote_json(str(path))))
 
     def on_save_file(self, path: Path) -> None:
-        if path.suffix.lower() == ".pdf":
-            self.on_export_pdf(path)
-            return
-        hms_office_core.onote_write_hnote_json(json.dumps(self._nb, ensure_ascii=False), str(path))
+        self.canvas.take_open_cell()
+        self.write_recovery_copy(path)
 
-    def _render_canvas_to_printer(self, printer: QPrinter) -> None:
-        p = QPainter(printer)
-        pr = printer.pageRect(QPrinter.Unit.DevicePixel)
-        sx = pr.width() / max(1, self.canvas.width())
-        p.scale(sx, sx)
-        self.canvas.render(p, QPoint(0, 0))
-        p.end()
+    def write_recovery_copy(self, path: Path) -> None:
+        hms_office_core.onote_write_hnote_json(json.dumps(self._nb_for_file(), ensure_ascii=False), str(path))
+
+    def confirm_close_if_dirty(self, *, force_prompt: bool = False) -> bool:
+        self.canvas.take_open_cell()
+        return super().confirm_close_if_dirty(force_prompt=force_prompt)
+
+    def _print_layout(self, printer: QPrinter, pages: list[dict[str, Any]]) -> QTextDocument:
+        """The pages as running text for the paper of ``printer``: all of every note, black on white."""
+        dpi = QGuiApplication.primaryScreen().logicalDotsPerInch()
+        area = printer.pageRect(QPrinter.Unit.Point)
+        doc = QTextDocument()
+        doc.setDocumentMargin(0)
+        doc.setDefaultFont(QFont("Segoe UI", 10))
+        doc.setPageSize(QSizeF(area.width() * dpi / 72, area.height() * dpi / 72))
+        room = QSizeF(doc.pageSize().width() - 8, doc.pageSize().height() * 0.9)
+
+        def picture(raw: bytes, w: float = 0, h: float = 0) -> str:
+            im = QImage.fromData(raw)
+            if im.isNull():
+                return ""
+            w, h = w or im.width(), h or im.height()
+            fit = min(1.0, room.width() / w, room.height() / h)
+            url = f"note-{next(numbers)}"
+            doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(url), im)
+            return f"<p><img src='{url}' width='{max(1, int(w * fit))}' height='{max(1, int(h * fit))}'></p>"
+
+        numbers = itertools.count()
+        glyphs = {"todo": "☐ ", "todo_done": "☑ ", "important": "★ ", "star": "★ ", "question": "? "}
+        out = []
+        for n, pg in enumerate(pages):
+            new_page = "page-break-before:always;" if n else ""
+            out.append(f"<h2 style='color:#7719AA;{new_page}'>{html.escape(str(pg.get('title') or ''))}</h2>")
+            out.append(f"<p style='color:#605E5C;font-size:8pt'>{html.escape(str(pg.get('created_at') or ''))}</p>")
+            for blk in sorted(pg.get("blocks") or [], key=lambda b: (float(b.get("y", 0) or 0), float(b.get("x", 0) or 0))):
+                title = glyphs.get(str(blk.get("tag") or ""), "") + str(blk.get("title") or "")
+                if title:
+                    out.append(f"<p style='font-size:11pt;font-weight:600;margin-top:12px;margin-bottom:2px'>{html.escape(title)}</p>")
+                body = "<br>".join(html.escape(ln) for ln in str(blk.get("body") or "").splitlines())
+                if body:
+                    out.append(f"<p style='white-space:pre-wrap;margin-top:0'>{body}</p>")
+                rows = blk.get("table_rows") or []
+                if rows:
+                    cols = max(len(r) for r in rows)
+                    cells = "".join(
+                        "<tr>" + "".join(f"<td>{'<b>' if not ri else ''}{html.escape(str(r[c]) if c < len(r) else '')}{'</b>' if not ri else ''}</td>" for c in range(cols)) + "</tr>"
+                        for ri, r in enumerate(rows)
+                    )
+                    out.append(f"<table border='1' cellspacing='0' cellpadding='4' width='100%' style='border-collapse:collapse;border-color:#A0A0A0'>{cells}</table>")
+                data = (self._nb.get("media") or {}).get(str(blk.get("image_name") or ""))
+                if data:
+                    out.append(picture(base64.b64decode(data)))
+                url = str(blk.get("link_url") or "").strip()
+                if url and not url.startswith("hms-note://"):
+                    out.append(f"<p style='color:#0F6CBD'>{html.escape(url)}</p>")
+                for key in ("attachment_name", "audio_name"):
+                    if blk.get(key):
+                        out.append(f"<p>📎 {html.escape(str(blk[key]))}</p>")
+            drawing, w, h = self._drawing_png(pg)
+            if drawing:
+                out.append(picture(drawing, w, h))
+        doc.setHtml(f"<body style='color:#1F1F1F'>{''.join(out)}</body>")
+        return doc
 
     def on_export_pdf(self, path: Path) -> None:
+        self.canvas.take_open_cell()
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(str(path))
         self.apply_backstage_print_settings(printer)
-        self._render_canvas_to_printer(printer)
+        self._print_layout(printer, [self._cur_page()]).print_(printer)
 
     # ── Round 28 OneNote Pro Parity: Version Diff, Cornell/Kanban Layouts, Link Graph Audit & SM-2 Flashcards ──
 
@@ -5417,7 +5915,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=iters)
         key = kdf.derive(pw.encode("utf-8"))
         aad = b"HMS-ENOTE-ENC-V1"
-        plaintext = json.dumps(self._nb, ensure_ascii=False).encode("utf-8")
+        plaintext = json.dumps(self._nb_for_file(), ensure_ascii=False).encode("utf-8")
         ct = AESGCM(key).encrypt(nonce, plaintext, aad)
         envelope = {
             "magic": "HMS-ENOTE-ENC-V1",
@@ -5459,10 +5957,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         except Exception as exc:
             raise ValueError("Invalid password or corrupted encrypted notebook") from exc
         nb = json.loads(plain.decode("utf-8"))
-        self._nb = nb
-        self._sec_idx = 0
-        self._page_idx = 0
-        self._refresh_nav()
+        self._adopt_notebook(nb)
         self.set_dirty(False)
         secs = self._nb.get("sections") or []
         total_pages = sum(len(s.get("pages") or []) for s in secs)
@@ -6882,13 +7377,14 @@ class ONoteMainWindow(OfficeAppMainWindow):
         m = str(mode or "export").strip().lower()
         if m == "export":
             bp.parent.mkdir(parents=True, exist_ok=True)
-            nb_json = json.dumps(self._nb, ensure_ascii=False, sort_keys=True)
+            nb = self._nb_for_file()
+            nb_json = json.dumps(nb, ensure_ascii=False, sort_keys=True)
             digest = _hashlib.sha256(nb_json.encode("utf-8")).hexdigest()
             envelope = {
                 "format": "hms-enote-backup-v1",
                 "sha256": digest,
                 "exported_at": _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-                "notebook": self._nb,
+                "notebook": nb,
             }
             bp.write_text(json.dumps(envelope, ensure_ascii=False, indent=2), encoding="utf-8")
             sec_cnt = len(self._nb.get("sections") or [])
@@ -6912,12 +7408,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
             actual = _hashlib.sha256(json.dumps(nb_data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
             if expected and actual != expected:
                 raise ValueError(f"Backup checksum mismatch: expected {expected}, got {actual}")
-            self._push_nb_undo()
-            self._nb = copy.deepcopy(nb_data)
-            self._sec_idx = 0
-            self._page_idx = 0
-            self._refresh_nav()
-            self._on_mutated()
+            self._adopt_notebook(copy.deepcopy(nb_data))
+            self._after_change()
             sec_cnt = len(self._nb.get("sections") or [])
             pg_cnt = sum(len(s.get("pages") or []) for s in (self._nb.get("sections") or []))
             return {
@@ -10220,4 +10712,5 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self.apply_backstage_print_settings(printer)
         dlg = QPrintDialog(printer, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self._render_canvas_to_printer(printer)
+            self.canvas.take_open_cell()
+            self._print_layout(printer, [self._cur_page()]).print_(printer)

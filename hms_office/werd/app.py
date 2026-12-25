@@ -2,33 +2,39 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import csv
 import datetime as _dt
 import html
+from html import unescape
+import io
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 import re
-import time
 from typing import Any
-import zipfile
+from urllib.parse import unquote
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, QUrl
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QPoint, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
+    QDropEvent,
     QFont,
     QImage,
     QKeySequence,
     QPainter,
-    QPageLayout,
     QPageSize,
     QPen,
+    QPixmap,
     QShortcut,
+    QTextBlock,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextDocumentFragment,
     QTextFrameFormat,
     QTextImageFormat,
     QTextListFormat,
@@ -39,6 +45,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -71,8 +78,23 @@ from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.ribbon_helpers import mount_group_top_combos, stack_group_small_buttons_3rows
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import UserFileError, write_text_file
 from hms_office.common.theme import ui_font
-from hms_office.werd.doc_bridge import STYLE_FONT_PT, model_to_qtextdocument, qtextdocument_to_model
+from hms_office.werd.doc_bridge import (
+    COMMENT_IDS,
+    ENDNOTE_REF,
+    FOOTNOTE_REF,
+    REVISION_LOOK,
+    STYLE_FONT_PT,
+    all_paragraphs,
+    blocks_text,
+    model_to_qtextdocument,
+    note_marker,
+    qtextdocument_to_model,
+)
+from hms_office.werd.losses import LOSSES, rtf_file_losses, rtf_losses
+from hms_office.werd.printing import PageCount, Pages
+from hms_office.werd.text_files import read_text, write_text
 from hms_office.werd.rulers import WerdHorizontalRuler, WerdVerticalRuler
 
 
@@ -98,6 +120,115 @@ class _WatermarkPaperFrame(QFrame):
         p.end()
 
 
+WORD_FILES = (".docx", ".dotx", ".docm", ".dotm")
+DEFAULT_PAGE_SETUP: dict[str, Any] = {
+    "width_twips": 11906,
+    "height_twips": 16838,
+    "margin_top_twips": 1440,
+    "margin_bottom_twips": 1440,
+    "margin_left_twips": 1440,
+    "margin_right_twips": 1440,
+    "landscape": False,
+    "columns": 1,
+    "column_line_between": False,
+    "page_border_color": "",
+    "page_border_sz": 12,
+    "page_number_start": 0,
+    "gutter_twips": 0,
+    "line_numbering": False,
+    "line_num_count_by": 1,
+    "line_num_restart": "newPage",
+}
+
+PICTURE_FILES = {".png", ".jpg", ".jpeg", ".bmp", ".gif"}
+# Paragraph properties that belong to one place of the text and not to a paragraph that is split off:
+# bookmark, drop cap, caption, equation, section break with its page size, comments
+ONE_PLACE = (4, 16, 22, 34, 145, 146, 147, 148, 149, 191, 193)
+
+
+def fill_text(text: str, record: dict[str, str]) -> str:
+    for name, value in record.items():
+        text = text.replace(f"{{{{{name}}}}}", value)
+    return text
+
+
+def fill_runs(runs: list[dict[str, Any]], record: dict[str, str]) -> None:
+    """Put the values of ``record`` into the fields {{Name}} of a paragraph, also of fields cut in several runs."""
+    for name, value in record.items():
+        field = f"{{{{{name}}}}}"
+        while (at := "".join(str(r.get("text") or "") for r in runs).find(field)) >= 0:
+            end, pos, new = at + len(field), 0, value
+            for run in runs:
+                text = str(run.get("text") or "")
+                a, b = max(at - pos, 0), min(end - pos, len(text))
+                pos += len(text)
+                if a < b:
+                    run["text"], new = text[:a] + new + text[b:], ""
+            if field in value:
+                break
+
+
+def all_tables(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the tables of a model, inner ones first."""
+    out: list[dict[str, Any]] = []
+    for blk in blocks:
+        if blk.get("kind") == "table":
+            for cell in (cell for row in blk.get("rows") or [] for cell in row):
+                out += all_tables(cell.get("blocks") or [])
+            out.append(blk)
+    return out
+
+
+def _drop_props(bf: QTextBlockFormat, numbers: tuple[int, ...]) -> None:
+    for n in numbers:
+        bf.clearProperty(0x100000 + n)
+
+
+def _add_picture(doc: QTextDocument, img: QImage, name: str) -> str:
+    """Add ``img`` to ``doc`` under a name that no other picture of the document has."""
+    stem, suffix = Path(name).stem or "image", Path(name).suffix or ".png"
+    # Also not one that Undo can bring back
+    n, fname = 1, f"{stem}{suffix}"
+    while doc.resource(QTextDocument.ResourceType.ImageResource, QUrl(f"media/{fname}")) is not None:
+        n += 1
+        fname = f"{stem}_{n}{suffix}"
+    doc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"media/{fname}"), img)
+    return fname
+
+
+def _adopt_pictures(doc: QTextDocument, start: int, end: int) -> None:
+    """Pictures that came with pasted text or a web page become pictures of the document."""
+    found = []
+    block = doc.findBlock(start)
+    while block.isValid() and block.position() <= end:
+        it = block.begin()
+        while not it.atEnd():
+            part = it.fragment()
+            fmt = part.charFormat()
+            if fmt.isImageFormat() and start <= part.position() < end and not fmt.toImageFormat().name().startswith("media/"):
+                found.append((part.position(), part.length(), fmt.toImageFormat()))
+            it += 1
+        block = block.next()
+    for position, length, fmt in found:
+        url = QUrl(fmt.name())
+        img = doc.resource(QTextDocument.ResourceType.ImageResource, url if url.scheme() else doc.baseUrl().resolved(url))
+        if isinstance(img, (QByteArray, bytes)):
+            img = QImage.fromData(img)
+        elif isinstance(img, QPixmap):
+            img = img.toImage()
+        if not isinstance(img, QImage) or img.isNull():
+            continue
+        fmt.setName(f"media/{_add_picture(doc, img, 'image.png')}")
+        if fmt.width() <= 0:
+            width = min(480.0, float(img.width()))
+            fmt.setWidth(width)
+            fmt.setHeight(width * img.height() / max(1, img.width()))
+        cur = QTextCursor(doc)
+        cur.setPosition(position)
+        cur.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
+        cur.setCharFormat(fmt)
+
+
 class _WerdTextEdit(QTextEdit):
     """QTextEdit subclass painting Word 16 paragraph borders, bookmarks, line numbers, Drop Cap & TOC markers."""
 
@@ -105,6 +236,75 @@ class _WerdTextEdit(QTextEdit):
         super().__init__(parent)
         self.line_numbering: bool = False
         self.line_num_count_by: int = 1
+
+    def canInsertFromMimeData(self, source: QMimeData) -> bool:
+        return source.hasImage() or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if self.isReadOnly():
+            return
+        pictures = [Path(u.toLocalFile()) for u in source.urls() if Path(u.toLocalFile()).suffix.lower() in PICTURE_FILES]
+        if pictures:
+            for path in pictures:
+                self.insert_picture(QImage(str(path)), path.name)
+        elif source.hasImage() and not source.hasText() and not source.hasHtml():
+            self.insert_picture(QImage(source.imageData()), "image.png")
+        else:
+            start = self.textCursor().selectionStart()
+            super().insertFromMimeData(source)
+            _adopt_pictures(self.document(), start, self.textCursor().position())
+
+    def createMimeDataFromSelection(self) -> QMimeData:
+        mime = super().createMimeDataFromSelection()
+        html = self.with_pictures(mime.html())
+        if html == mime.html():
+            return mime
+        copied = QMimeData()
+        copied.setText(mime.text())
+        copied.setHtml(html)
+        return copied
+
+    def with_pictures(self, html: str) -> str:
+        """Put the pictures of the document into the HTML text itself."""
+
+        def embed(found: re.Match[str]) -> str:
+            name = unquote(unescape(found.group(1)))
+            img = self.document().resource(QTextDocument.ResourceType.ImageResource, QUrl(name))
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            if not isinstance(img, QImage) or not img.save(buffer, "PNG"):
+                return found.group()
+            return f'src="data:image/png;base64,{bytes(data.toBase64()).decode("ascii")}"'
+
+        return re.sub(r'src="(media/[^"]*)"', embed, html)
+
+    def _is_for_window(self, event: QDropEvent) -> bool:
+        """A document that is dropped here is opened by the window."""
+        files = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        return bool(files) and Path(files[0]).suffix.lower() not in PICTURE_FILES
+
+    def dragEnterEvent(self, event: QDropEvent) -> None:
+        event.ignore() if self._is_for_window(event) else super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event: QDropEvent) -> None:
+        event.ignore() if self._is_for_window(event) else super().dragMoveEvent(event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        event.ignore() if self._is_for_window(event) else super().dropEvent(event)
+
+    def insert_picture(self, img: QImage, name: str) -> str:
+        """Insert ``img`` at the cursor under a name that no other picture of the document has."""
+        if img.isNull():
+            return ""
+        fname = _add_picture(self.document(), img, name)
+        width = min(480.0, float(img.width()))
+        fmt = QTextImageFormat()
+        fmt.setName(f"media/{fname}")
+        fmt.setWidth(width)
+        fmt.setHeight(width * (img.height() / max(1, img.width())))
+        self.textCursor().insertImage(fmt)
+        return fname
 
     def paintEvent(self, event: object) -> None:
         super().paintEvent(event)  # type: ignore[misc]
@@ -224,24 +424,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             runtime_paths=runtime_paths,
         )
 
-        self._page_setup: dict[str, Any] = {
-            "width_twips": 11906,
-            "height_twips": 16838,
-            "margin_top_twips": 1440,
-            "margin_bottom_twips": 1440,
-            "margin_left_twips": 1440,
-            "margin_right_twips": 1440,
-            "landscape": False,
-            "columns": 1,
-            "column_line_between": False,
-            "page_border_color": "",
-            "page_border_sz": 12,
-            "page_number_start": 0,
-            "gutter_twips": 0,
-            "line_numbering": False,
-            "line_num_count_by": 1,
-            "line_num_restart": "newPage",
-        }
+        self._page_setup: dict[str, Any] = dict(DEFAULT_PAGE_SETUP)
         self._different_first_page = False
         self._first_header_text = ""
         self._first_footer_text = ""
@@ -251,6 +434,11 @@ class WerdMainWindow(OfficeAppMainWindow):
         self._comments: list[dict[str, Any]] = []
         self._footnotes: list[dict[str, Any]] = []
         self._endnotes: list[dict[str, Any]] = []
+        # The Word file that was opened and the model that the editor made of it. When it is saved, all that
+        # did not change is taken from the file, because the editor does not know everything in it.
+        self._original: bytes | None = None
+        self._original_model: dict[str, Any] = {}
+        self._text_encoding = "utf-8"
         self._footnote_num_fmt: str = ""
         self._doc_props: dict[str, str] = {
             "doc_title": "",
@@ -282,6 +470,21 @@ class WerdMainWindow(OfficeAppMainWindow):
         self._lan_broadcast_timer_pending = False
 
         self._cur_style = "Normal"
+        self._stats_timer = QTimer(self)
+        self._stats_timer.setSingleShot(True)
+        self._stats_timer.setInterval(300)
+        self._stats_timer.timeout.connect(self._refresh_stats)
+        # Where the pages start, or nothing while that is not known
+        self._page_starts: list[int] = []
+        self._page_count: PageCount | None = None
+        self._pages_timer = QTimer(self)
+        self._pages_timer.setSingleShot(True)
+        self._pages_timer.timeout.connect(self._count_pages_aside)
+        # What a file cannot keep is said once for each document
+        self._loss_accepted = False
+        self._save_elsewhere = False
+        self._writing_recovery = False
+        self._rtf_losses: list[str] = []
         self._build_workspace()
         self._install_werd_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
@@ -877,7 +1080,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         self.editor.customContextMenuRequested.connect(self._show_editor_context_menu)
         self.editor.textChanged.connect(self._on_doc_modified)
         self.editor.cursorPositionChanged.connect(self._sync_toolbar_to_cursor)
-        self.editor.cursorPositionChanged.connect(self._refresh_stats)
+        self.editor.cursorPositionChanged.connect(self._stats_timer.start)
         self.editor.selectionChanged.connect(self._maybe_apply_format_painter)
         self.editor.viewport().setMouseTracking(True)
         self.editor.viewport().installEventFilter(self)
@@ -965,13 +1168,41 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.track_delete_selection()
             cur = self.editor.textCursor()
         cf = QTextCharFormat(cur.charFormat())
+        for prop in (COMMENT_IDS, FOOTNOTE_REF, ENDNOTE_REF):
+            cf.clearProperty(prop)
         if self._track_changes:
-            cf.setProperty(0x100000 + 2, "ins")
-            cf.setForeground(QColor("#185ABD"))
-            cf.setFontUnderline(True)
-            cf.setFontStrikeOut(False)
+            self._mark_revision(cf, "ins")
         cur.insertText(text, cf)
         self.editor.setTextCursor(cur)
+
+    @staticmethod
+    def _mark_revision(cf: QTextCharFormat, kind: str) -> None:
+        """Give ``cf`` the look of an insertion or deletion and remember its own look."""
+        if not cf.property(0x100000 + 2):
+            color = cf.foreground().color().name() if cf.foreground().style() != Qt.BrushStyle.NoBrush else ""
+            cf.setProperty(REVISION_LOOK, json.dumps([color, cf.fontUnderline(), cf.fontStrikeOut()]))
+        cf.setProperty(0x100000 + 2, kind)
+        cf.setProperty(0x100000 + 141, os.environ.get("USERNAME", "User"))
+        cf.setProperty(0x100000 + 142, _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        cf.setForeground(QColor("#185ABD" if kind == "ins" else "#C4314B"))
+        cf.setFontUnderline(kind == "ins")
+        cf.setFontStrikeOut(kind == "del")
+
+    def _selected_formats(self, cur: QTextCursor) -> list[tuple[int, int, QTextCharFormat]]:
+        """Return start, end and format of each piece of text in the selection of ``cur``."""
+        out = []
+        first, last = cur.selectionStart(), cur.selectionEnd()
+        blk = self.editor.document().findBlock(first)
+        while blk.isValid() and blk.position() < last:
+            it = blk.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                start, end = max(first, frag.position()), min(last, frag.position() + frag.length())
+                if start < end:
+                    out.append((start, end, frag.charFormat()))
+                it += 1
+            blk = blk.next()
+        return out
 
     def track_delete_selection(self, *, backward: bool = True) -> bool:
         """Mark selection (or adjacent char) as Word 16 Track Changes deletion instead of erasing."""
@@ -988,14 +1219,19 @@ class WerdMainWindow(OfficeAppMainWindow):
                 return True
         if not cur.hasSelection():
             return True
-        # Already deleted span? Just step past it like Word 16
+        cur.beginEditBlock()
+        for start, end, cf in reversed(self._selected_formats(cur)):
+            part = QTextCursor(cur)
+            part.setPosition(start)
+            part.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            rev = str(cf.property(0x100000 + 2) or "")
+            if rev == "ins" and str(cf.property(0x100000 + 141) or "") in ("", os.environ.get("USERNAME", "User")):
+                part.removeSelectedText()  # what the same person inserted is just taken back
+            elif rev not in ("del", "moveFrom"):
+                self._mark_revision(cf, "del")
+                part.setCharFormat(cf)
+        cur.endEditBlock()
         end_pos = cur.selectionStart() if backward else cur.selectionEnd()
-        cf = QTextCharFormat()
-        cf.setProperty(0x100000 + 2, "del")
-        cf.setForeground(QColor("#C4314B"))
-        cf.setFontStrikeOut(True)
-        cf.setFontUnderline(False)
-        cur.mergeCharFormat(cf)
         cur.setPosition(end_pos)
         self.editor.setTextCursor(cur)
         self._on_doc_modified()
@@ -1003,9 +1239,12 @@ class WerdMainWindow(OfficeAppMainWindow):
 
     def eventFilter(self, obj: object, event: QEvent) -> bool:
         if hasattr(self, "editor") and obj is self.editor and event.type() == QEvent.Type.KeyPress:
+            k = event.key()  # type: ignore[attr-defined]
+            mods = event.modifiers()  # type: ignore[attr-defined]
+            if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not self.editor.isReadOnly():
+                if not mods & ~Qt.KeyboardModifier.KeypadModifier:
+                    return self._new_paragraph()
             if self._track_changes and not self._read_only:
-                k = event.key()  # type: ignore[attr-defined]
-                mods = event.modifiers()  # type: ignore[attr-defined]
                 if k == Qt.Key.Key_Backspace:
                     return self.track_delete_selection(backward=True)
                 if k == Qt.Key.Key_Delete:
@@ -1038,11 +1277,91 @@ class WerdMainWindow(OfficeAppMainWindow):
                         return True
         return super().eventFilter(obj, event)
 
+    def _new_paragraph(self) -> bool:
+        """Handle Enter. False leaves it to the editor, which copies the whole format of the paragraph."""
+        cur = self.editor.textCursor()
+        if cur.hasSelection() and self._track_changes:
+            self.track_delete_selection()
+            cur = self.editor.textCursor()
+            cur.clearSelection()
+        blk = cur.block()
+        if cur.currentList() is not None and not blk.text():
+            return False
+        cur.beginEditBlock()
+        cur.removeSelectedText()
+        at_start, at_end = cur.atBlockStart(), cur.atBlockEnd()
+        old = QTextBlockFormat(cur.blockFormat())
+        new = QTextBlockFormat(old)
+        cf = QTextCharFormat(cur.charFormat())
+        for prop in (COMMENT_IDS, FOOTNOTE_REF, ENDNOTE_REF):
+            cf.clearProperty(prop)
+        new.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_Auto)
+        heading = str(old.property(0x100000 + 1) or "").startswith(("Heading", "Title", "Subtitle"))
+        if at_start and not at_end:
+            # The text goes down and takes with it what belongs to it
+            first = QTextBlockFormat(old)
+            _drop_props(first, (*ONE_PLACE, 196, *((1, 5, 38) if heading else ())))
+            cur.insertBlock(new, cf)
+            above = QTextCursor(cur)
+            above.movePosition(QTextCursor.MoveOperation.PreviousBlock)
+            above.setBlockFormat(first)
+        else:
+            # A section ends with the last of its paragraphs
+            stays = QTextBlockFormat(old)
+            _drop_props(stays, (145, 146, 147, 148, 149, 191))
+            _drop_props(new, (4, 16, 22, 34, 193))
+            cur.setBlockFormat(stays)
+            if heading and at_end:
+                new, cf = self._body_format()
+                for n in (145, 146, 147, 148, 149, 191):
+                    if old.hasProperty(0x100000 + n):
+                        new.setProperty(0x100000 + n, old.property(0x100000 + n))
+            cur.insertBlock(new, cf)
+        cur.endEditBlock()
+        self.editor.setTextCursor(cur)
+        self.editor.setCurrentCharFormat(cf)
+        self.editor.ensureCursorVisible()
+        return True
+
+    def _body_format(self) -> tuple[QTextBlockFormat, QTextCharFormat]:
+        """The format of the body text next to the cursor, for text that follows a heading."""
+        here = self.editor.textCursor().block()
+        for step in ("next", "previous"):
+            blk = getattr(here, step)()
+            while blk.isValid():
+                style = str(blk.blockFormat().property(0x100000 + 1) or "")
+                if style in ("", "Normal", "BodyText") and blk.text().strip() and blk.textList() is None:
+                    if QTextCursor(blk).currentTable() is None:
+                        bf = QTextBlockFormat(blk.blockFormat())
+                        _drop_props(bf, (*ONE_PLACE, 196, 18, 49))
+                        bf.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_Auto)
+                        cf = QTextCharFormat(blk.begin().fragment().charFormat())
+                        if cf.isImageFormat() or cf.property(0x100000 + 2):
+                            break
+                        for prop in (COMMENT_IDS, FOOTNOTE_REF, ENDNOTE_REF, 0x100000 + 132):
+                            cf.clearProperty(prop)
+                        cf.setAnchor(False)
+                        cf.setAnchorHref("")
+                        cf.setFontWeight(QFont.Weight.Normal)
+                        cf.setFontItalic(False)
+                        cf.setFontUnderline(False)
+                        return bf, cf
+                blk = getattr(blk, step)()
+        cf = QTextCharFormat()
+        cf.setFontFamilies(["Calibri"])
+        cf.setFontPointSize(11.0)
+        return QTextBlockFormat(), cf
+
+    def set_dirty(self, dirty: bool = True) -> None:
+        super().set_dirty(dirty)
+        if dirty:
+            self._pages_changed()
+
     def _on_doc_modified(self) -> None:
         if self._suppress_change_signal:
             return
         self.set_dirty(True)
-        self._refresh_stats()
+        self._stats_timer.start()
         self._refresh_nav_outline()
         if (self._lan_hub is not None or self._lan_client is not None) and not self._read_only:
             self.broadcast_lan_change({"type": "full_sync", "model": self.to_document_model()})
@@ -1051,18 +1370,65 @@ class WerdMainWindow(OfficeAppMainWindow):
         text = self.editor.toPlainText()
         words = len(text.split())
         chars = len(text)
-        paras = max(1, self.editor.document().blockCount())
-        pages = max(1, (paras + 34) // 35)
-        cur_blk = max(1, self.editor.textCursor().blockNumber() + 1)
-        cur_page = max(1, min(pages, (cur_blk + 34) // 35))
+        at, pages = "…", ""
+        if self._page_starts:
+            at, pages = str(self._page_at_cursor()), f"/{len(self._page_starts)}"
         self.status_metrics.setText(
             tr(
-                f"Trang {cur_page}/{pages}  |  {words} từ  |  {chars} ký tự",
-                f"Page {cur_page}/{pages}  |  {words} words  |  {chars} chars",
-                f"페이지 {cur_page}/{pages}  |  {words}단어  |  {chars}자",
+                f"Trang {at}{pages}  |  {words} từ  |  {chars} ký tự",
+                f"Page {at}{pages}  |  {words} words  |  {chars} chars",
+                f"페이지 {at}{pages}  |  {words}단어  |  {chars}자",
                 lang=self._lang,
             )
         )
+
+    def _page_at_cursor(self) -> int:
+        return max(1, bisect_right(self._page_starts, self.editor.textCursor().position()))
+
+    def _pages_changed(self) -> None:
+        """The page numbers are not true any more. They are counted again when the user pauses."""
+        known = bool(self._page_starts)
+        self._page_starts = []
+        if self._page_count is not None:
+            self._page_count.stop()
+        if known:
+            self._stats_timer.start()
+        self._pages_timer.start(1200)
+
+    def _count_pages_aside(self) -> None:
+        if self._page_count is None:
+            self._page_count = PageCount(self.editor.document(), self._model_parts(), self._original, self._original_model)
+        if not self._page_count.ready():
+            self._pages_timer.start(100)
+            return
+        count, self._page_count = self._page_count, None
+        if count.stopped:
+            self._pages_timer.start(1200)
+            return
+        self._page_starts = count.starts
+        self._refresh_stats()
+
+    def count_pages(self) -> int:
+        """The number of pages, counted now if it is not known."""
+        if not self._page_starts:
+            self._pages_timer.stop()
+            if self._page_count is not None:
+                self._page_count.stop(wait=True)
+                self._page_count = None
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self._page_starts = self._pages().starts(self.editor.document())
+            finally:
+                QApplication.restoreOverrideCursor()
+            self._refresh_stats()
+        return len(self._page_starts)
+
+    def on_window_closed(self) -> None:
+        super().on_window_closed()
+        self._pages_timer.stop()
+        if self._page_count is not None:
+            self._page_count.stop(wait=True)
+            self._page_count = None
 
     def _refresh_nav_outline(self) -> None:
         self.nav_list.clear()
@@ -1095,6 +1461,8 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.editor.setFocus()
 
     def _sync_toolbar_to_cursor(self) -> None:
+        if self._suppress_change_signal:
+            return
         cf = self.editor.textCursor().charFormat()
         bf = self.editor.textCursor().blockFormat()
         b = cf.fontWeight() >= QFont.Weight.Bold
@@ -1126,6 +1494,11 @@ class WerdMainWindow(OfficeAppMainWindow):
         sid = str(bf.property(0x100000 + 1) or "Normal")
         self._cur_style = sid
         self.style_lbl.setText(tr(f"Kiểu: {sid}", f"Style: {sid}", f"스타일: {sid}", lang=self._lang))
+        families = cf.fontFamilies() or [self.editor.font().family()]
+        for combo, text in ((self.font_combo, families[0]), (self.size_combo, f"{cf.fontPointSize() or 11.0:g}")):
+            combo.blockSignals(True)
+            combo.setCurrentText(text)
+            combo.blockSignals(False)
 
     def _toggle_fmt_btn(self, cmd_id: str) -> None:
         btn = self.ribbon.button(cmd_id)
@@ -2167,27 +2540,21 @@ class WerdMainWindow(OfficeAppMainWindow):
         return clean
 
     def go_to_page(self, page_num: int) -> int:
-        paras = max(1, self.editor.document().blockCount())
-        pages = max(1, (paras + 34) // 35)
-        target_page = max(1, min(pages, int(page_num)))
-        target_blk_idx = min(paras - 1, (target_page - 1) * 35)
-        blk = self.editor.document().findBlockByNumber(target_blk_idx)
-        if blk.isValid():
-            cur = self.editor.textCursor()
-            cur.setPosition(blk.position())
-            self.editor.setTextCursor(cur)
-            self.editor.ensureCursorVisible()
+        target_page = max(1, min(self.count_pages(), int(page_num)))
+        cur = self.editor.textCursor()
+        cur.setPosition(self._page_starts[target_page - 1])
+        self.editor.setTextCursor(cur)
+        self.editor.ensureCursorVisible()
         self._refresh_stats()
         return target_page
 
     def _go_to_page_prompt(self) -> None:
-        paras = max(1, self.editor.document().blockCount())
-        pages = max(1, (paras + 34) // 35)
+        pages = self.count_pages()
         p, ok = QInputDialog.getInt(
             self,
             tr("Đi tới trang", "Go To Page", "페이지 이동", lang=self._lang),
             tr(f"Số trang (1–{pages}):", f"Page number (1–{pages}):", f"페이지 번호 (1–{pages}):", lang=self._lang),
-            1,
+            self._page_at_cursor(),
             1,
             pages,
         )
@@ -2198,38 +2565,48 @@ class WerdMainWindow(OfficeAppMainWindow):
         """Sort selected paragraphs (or full document lines if none selected) A→Z or Z→A."""
         if self._read_only:
             return 0
+        doc = self.editor.document()
         cur = self.editor.textCursor()
-        if cur.hasSelection():
-            start_pos = cur.selectionStart()
-            end_pos = cur.selectionEnd()
-            cur.setPosition(start_pos)
-            cur.movePosition(QTextCursor.MoveOperation.StartOfBlock)
-            start_blk = cur.position()
-            cur.setPosition(end_pos)
-            cur.movePosition(QTextCursor.MoveOperation.EndOfBlock)
-            cur.setPosition(start_blk, QTextCursor.MoveMode.KeepAnchor)
-            raw = cur.selectedText().replace("\u2029", "\n")
-            lines = raw.split("\n")
-            if len(lines) > 1:
-                lines.sort(key=lambda s: s.casefold(), reverse=descending)
-                cur.beginEditBlock()
-                cur.insertText("\n".join(lines))
-                cur.endEditBlock()
-                self._on_doc_modified()
-                return len(lines)
-        full_lines = self.editor.toPlainText().split("\n")
-        if len(full_lines) <= 1:
-            return 0
-        non_empty = [ln for ln in full_lines if ln.strip()]
-        empty_tail = [ln for ln in full_lines if not ln.strip()]
-        non_empty.sort(key=lambda s: s.casefold(), reverse=descending)
-        cur = QTextCursor(self.editor.document())
+        frame = cur.currentFrame()
+        first, last = cur.selectionStart(), cur.selectionEnd()
+        whole = not cur.hasSelection()
+        if whole:
+            first, last = 0, doc.characterCount()
+            frame = doc.rootFrame()
+        # Paragraphs change places only with others of the same run of text: a table stays where it is
+        groups: list[list[QTextBlock]] = [[]]
+        blk = doc.findBlock(first)
+        while blk.isValid() and blk.position() <= last:
+            if QTextCursor(blk).currentFrame() == frame:
+                groups[-1].append(blk)
+            elif groups[-1]:
+                groups.append([])
+            blk = blk.next()
+        count = 0
+        cur = QTextCursor(doc)
         cur.beginEditBlock()
-        cur.select(QTextCursor.SelectionType.Document)
-        cur.insertText("\n".join(non_empty + empty_tail))
+        for group in reversed([g for g in groups if len(g) > 1]):
+            order = sorted((b for b in group if b.text().strip()), key=lambda b: b.text().casefold(), reverse=descending)
+            order += [b for b in group if not b.text().strip()]
+            count += sum(1 for b in group if b.text().strip())
+            if order == group:
+                continue
+            parts = []
+            for b in order:
+                cur.setPosition(b.position())
+                cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+                parts.append((QTextBlockFormat(b.blockFormat()), QTextDocumentFragment(cur)))
+            starts = [b.position() for b in group]
+            for start, (bf, content) in reversed(list(zip(starts, parts))):
+                cur.setPosition(start)
+                cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+                cur.removeSelectedText()
+                cur.insertFragment(content)
+                cur.setBlockFormat(bf)
         cur.endEditBlock()
-        self._on_doc_modified()
-        return len(non_empty)
+        if count:
+            self._on_doc_modified()
+        return count
 
     def _table_edit_action(self, op: str, shade_hex: str = "") -> bool:
         if self._read_only:
@@ -2401,10 +2778,16 @@ class WerdMainWindow(OfficeAppMainWindow):
         if not self._find_positions:
             return
         n = len(self._find_positions)
-        if self._find_cursor_idx < 0:
-            self._find_cursor_idx = 0
+        # From where the cursor is; a match that is already selected is left behind
+        cur = self.editor.textCursor()
+        here = (cur.selectionStart(), cur.selectionEnd())
+        if here in self._find_positions:
+            self._find_cursor_idx = (self._find_positions.index(here) + delta) % n
+        elif delta < 0:
+            before = [i for i, p in enumerate(self._find_positions) if p[0] < here[0]]
+            self._find_cursor_idx = before[-1] if before else n - 1
         else:
-            self._find_cursor_idx = (self._find_cursor_idx + delta) % n
+            self._find_cursor_idx = next((i for i, p in enumerate(self._find_positions) if p[0] >= here[0]), 0)
         start, end = self._find_positions[self._find_cursor_idx]
         cur = self.editor.textCursor()
         cur.setPosition(start)
@@ -2647,8 +3030,6 @@ class WerdMainWindow(OfficeAppMainWindow):
         cur = self.editor.textCursor()
         fmt = QTextCharFormat()
         fn(fmt)
-        if self._track_changes:
-            fmt.setProperty(0x100000 + 2, "ins")
         cur.mergeCharFormat(fmt)
         self.editor.mergeCurrentCharFormat(fmt)
         self.editor.setFocus()
@@ -2690,21 +3071,51 @@ class WerdMainWindow(OfficeAppMainWindow):
             if not cur.hasSelection():
                 cur.select(QTextCursor.SelectionType.BlockUnderCursor)
             cur.mergeCharFormat(cf)
+        if not cur.block().text():
+            self.editor.mergeCurrentCharFormat(cf)
         self._refresh_nav_outline()
 
     def _toggle_list(self, numbered: bool) -> None:
         if self._read_only:
             return
         cur = self.editor.textCursor()
-        if cur.currentList() is not None:
-            cur.currentList().remove(cur.block())
-            bf = QTextBlockFormat()
-            bf.setIndent(0)
-            cur.setBlockFormat(bf)
+        style = QTextListFormat.Style.ListDecimal if numbered else QTextListFormat.Style.ListDisc
+        found = cur.currentList()
+        bullets = (QTextListFormat.Style.ListDisc, QTextListFormat.Style.ListCircle, QTextListFormat.Style.ListSquare)
+        if found is not None and (found.format().style() in bullets) == numbered:
+            # The other kind of list
+            lf = QTextListFormat()
+            lf.setStyle(style)
+            lf.setIndent(found.format().indent())
+            cur.createList(lf)
+        elif found is not None:
+            cur.beginEditBlock()
+            blk = self.editor.document().findBlock(cur.selectionStart())
+            while blk.isValid() and blk.position() <= cur.selectionEnd():
+                if blk.textList() is not None:
+                    blk.textList().remove(blk)
+                    bf = QTextBlockFormat()
+                    bf.setIndent(0)
+                    QTextCursor(blk).mergeBlockFormat(bf)
+                blk = blk.next()
+            cur.endEditBlock()
         else:
             lf = QTextListFormat()
-            lf.setStyle(QTextListFormat.Style.ListDecimal if numbered else QTextListFormat.Style.ListDisc)
+            lf.setStyle(style)
             cur.createList(lf)
+
+    def _change_indent(self, fn: Callable[[int], int]) -> None:
+        cur = self.editor.textCursor()
+        blk = self.editor.document().findBlock(cur.selectionStart())
+        end = cur.selectionEnd()
+        cur.beginEditBlock()
+        while blk.isValid() and blk.position() <= end:
+            bf = QTextBlockFormat()
+            bf.setIndent(fn(blk.blockFormat().indent()))
+            QTextCursor(blk).mergeBlockFormat(bf)
+            blk = blk.next()
+        cur.endEditBlock()
+        self._on_doc_modified()
 
     def _insert_table_prompt(self) -> None:
         if self._read_only:
@@ -2727,7 +3138,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         fl.addRow(ok)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             tf = QTextTableFormat()
-            tf.setBorder(0.8)
+            tf.setBorder(1.0)
             tf.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
             tf.setBorderBrush(QColor("#94A3B8"))
             tf.setCellPadding(5.0)
@@ -2748,20 +3159,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         )
         if not p:
             return
-        img = QImage(p)
-        if img.isNull():
-            return
-        fname = Path(p).name
-        scaled_w = min(480.0, float(img.width()))
-        scaled_h = scaled_w * (img.height() / max(1, img.width()))
-        from PySide6.QtCore import QUrl
-
-        self.editor.document().addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"media/{fname}"), img)
-        fmt = QTextImageFormat()
-        fmt.setName(f"media/{fname}")
-        fmt.setWidth(scaled_w)
-        fmt.setHeight(scaled_h)
-        self.editor.textCursor().insertImage(fmt)
+        self.editor.insert_picture(QImage(p), Path(p).name)
 
     def _find_replace_dialog(self, show_replace: bool) -> None:
         l = self._lang
@@ -2821,20 +3219,76 @@ class WerdMainWindow(OfficeAppMainWindow):
         )
         if not ok or not txt.strip():
             return
-        blk_idx = self.editor.textCursor().blockNumber()
-        cid = max((c.get("id", 0) for c in self._comments), default=0) + 1
+        cid = max(self._new_note_id("comments"), 1)
         self._comments.append(
             {
                 "id": cid,
+                "anchored": self._mark_comment(cid),
                 "author": os.environ.get("USERNAME", "User"),
                 "date": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "text": txt.strip(),
-                "block_index": blk_idx,
+                "block_index": 0,
             }
         )
         self._refresh_comments_list()
         self.comments_pane.setVisible(True)
         self._on_doc_modified()
+
+    def _new_note_id(self, kind: str) -> int:
+        """Return a number that no comment or note has, not even a deleted one whose mark is still in the text."""
+        prop = {"comments": COMMENT_IDS, "footnotes": FOOTNOTE_REF, "endnotes": ENDNOTE_REF}[kind]
+        used = [int(n.get("id") or 0) for n in getattr(self, f"_{kind}")]
+        whole = QTextCursor(self.editor.document())
+        whole.select(QTextCursor.SelectionType.Document)
+        for _start, _end, cf in self._selected_formats(whole):
+            used += [int(v) for v in str(cf.property(prop) or "").split(",") if v]
+        return max(used, default=-1 if kind == "comments" else 0) + 1
+
+    def _mark_comment(self, cid: int, like: int | None = None, block: int | None = None) -> bool:
+        """Tie comment ``cid`` to the text of comment ``like``, of a block, or to the selection or paragraph."""
+        cur = self.editor.textCursor()
+        if like is not None:
+            cur.select(QTextCursor.SelectionType.Document)
+        elif block is not None or not cur.hasSelection():
+            blk = self.editor.document().findBlockByNumber(block) if block is not None else cur.block()
+            if not blk.isValid():
+                return False
+            cur.setPosition(blk.position())
+            cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            if not blk.text():
+                bf = QTextBlockFormat()
+                ids = str(blk.blockFormat().property(COMMENT_IDS) or "")
+                bf.setProperty(COMMENT_IDS, f"{ids},{cid}".strip(","))
+                cur.mergeBlockFormat(bf)
+                return True
+        marked = False
+        for start, end, cf in self._selected_formats(cur):
+            ids = str(cf.property(COMMENT_IDS) or "")
+            if like is not None and str(like) not in ids.split(","):
+                continue
+            part = QTextCursor(cur)
+            part.setPosition(start)
+            part.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            mark = QTextCharFormat()
+            mark.setProperty(COMMENT_IDS, f"{ids},{cid}".strip(","))
+            part.mergeCharFormat(mark)
+            marked = True
+        return marked
+
+    def _remove_note_marker(self, prop: int, note_id: int) -> None:
+        whole = QTextCursor(self.editor.document())
+        whole.select(QTextCursor.SelectionType.Document)
+        marker = note_marker(prop, note_id)
+        for start, end, cf in reversed(self._selected_formats(whole)):
+            if int(cf.property(prop) or 0) != note_id:
+                continue
+            whole.setPosition(start)
+            whole.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+            at = whole.selectedText().find(marker)
+            if at >= 0:
+                whole.setPosition(start + at)
+                whole.setPosition(start + at + len(marker), QTextCursor.MoveMode.KeepAnchor)
+                whole.removeSelectedText()
 
     def _refresh_comments_list(self) -> None:
         self.comments_list.clear()
@@ -2858,13 +3312,18 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.footnotes_list.addItem(it)
 
     def _jump_to_footnote(self, item: QListWidgetItem) -> None:
-        bidx = int(item.data(Qt.ItemDataRole.UserRole) or 0)
-        blk = self.editor.document().findBlockByNumber(max(0, bidx))
-        if blk.isValid():
-            cur = self.editor.textCursor()
-            cur.setPosition(blk.position())
-            self.editor.setTextCursor(cur)
-            self.editor.ensureCursorVisible()
+        self._jump_to_note(self.footnotes_list.row(item), self._footnotes, FOOTNOTE_REF)
+
+    def _jump_to_note(self, row: int, notes: list[dict[str, Any]], prop: int) -> None:
+        note_id = int(notes[row].get("id") or 0) if 0 <= row < len(notes) else 0
+        cur = QTextCursor(self.editor.document())
+        cur.select(QTextCursor.SelectionType.Document)
+        for start, _end, cf in self._selected_formats(cur):
+            if note_id and int(cf.property(prop) or 0) == note_id:
+                cur.setPosition(start)
+                self.editor.setTextCursor(cur)
+                self.editor.ensureCursorVisible()
+                return
 
     def _edit_selected_footnote(self) -> None:
         if self._read_only or not hasattr(self, "footnotes_list"):
@@ -2888,7 +3347,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         """Delete footnote at list index ``idx`` and refresh the Footnotes list."""
         if self._read_only or not (0 <= idx < len(self._footnotes)):
             return False
-        self._footnotes.pop(idx)
+        self._remove_note_marker(FOOTNOTE_REF, int(self._footnotes.pop(idx).get("id") or 0))
         self._refresh_footnotes_list()
         self._on_doc_modified()
         return True
@@ -2907,13 +3366,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.endnotes_list.addItem(it)
 
     def _jump_to_endnote(self, item: QListWidgetItem) -> None:
-        bidx = int(item.data(Qt.ItemDataRole.UserRole) or 0)
-        blk = self.editor.document().findBlockByNumber(max(0, bidx))
-        if blk.isValid():
-            cur = self.editor.textCursor()
-            cur.setPosition(blk.position())
-            self.editor.setTextCursor(cur)
-            self.editor.ensureCursorVisible()
+        self._jump_to_note(self.endnotes_list.row(item), self._endnotes, ENDNOTE_REF)
 
     def _edit_selected_endnote(self) -> None:
         if self._read_only or not hasattr(self, "endnotes_list"):
@@ -2937,7 +3390,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         """Delete endnote at list index ``idx`` and refresh the Endnotes list."""
         if self._read_only or not (0 <= idx < len(self._endnotes)):
             return False
-        self._endnotes.pop(idx)
+        self._remove_note_marker(ENDNOTE_REF, int(self._endnotes.pop(idx).get("id") or 0))
         self._refresh_endnotes_list()
         self._on_doc_modified()
         return True
@@ -2952,16 +3405,17 @@ class WerdMainWindow(OfficeAppMainWindow):
             return {}
         cur = self.editor.textCursor()
         blk_idx = max(0, cur.blockNumber())
-        en_id = (max((int(e.get("id", 0)) for e in self._endnotes), default=0) + 1)
-        sup = QTextCharFormat(cur.charFormat())
+        en_id = self._new_note_id("endnotes")
+        own = QTextCharFormat(cur.charFormat())
+        sup = QTextCharFormat(own)
         sup.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
         sup.setForeground(QColor("#7C3AED"))
+        sup.setProperty(ENDNOTE_REF, en_id)
         cur.insertText(f"[e{en_id}]", sup)
-        norm = QTextCharFormat(cur.charFormat())
-        norm.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        norm = own
         cur.setCharFormat(norm)
         self.editor.setTextCursor(cur)
-        entry = {"id": en_id, "text": text.strip(), "block_index": blk_idx}
+        entry = {"id": en_id, "text": text.strip(), "block_index": blk_idx, "anchored": True}
         self._endnotes.append(entry)
         self._refresh_endnotes_list()
         self.comments_pane.setVisible(True)
@@ -2994,9 +3448,11 @@ class WerdMainWindow(OfficeAppMainWindow):
         path = Path(p)
         rows: list[dict[str, str]] = []
         if path.suffix.lower() == ".csv":
-            with path.open("r", encoding="utf-8-sig", newline="") as fh:
-                reader = csv.DictReader(fh)
-                rows = [{str(k): str(v or "") for k, v in r.items()} for r in reader]
+            text, _encoding = read_text(path)
+            first = text.split("\n", 1)[0]
+            # Excel writes semicolons where the comma is the decimal sign, as in Vietnam
+            sep = max(",;\t", key=first.count)
+            rows = [{str(k): str(v or "") for k, v in r.items()} for r in csv.DictReader(io.StringIO(text), delimiter=sep)]
         elif path.suffix.lower() == ".xlsx":
             try:
                 import openpyxl
@@ -3067,15 +3523,16 @@ class WerdMainWindow(OfficeAppMainWindow):
         dest_root = Path(out_dir)
         for idx, rec in enumerate(self._merge_rows, start=1):
             m = json.loads(json.dumps(base_model))
-            for blk in m.get("blocks") or []:
-                if blk.get("kind") == "paragraph":
-                    for run in blk.get("runs") or []:
-                        t = str(run.get("text") or "")
-                        for k, v in rec.items():
-                            t = t.replace(f"{{{{{k}}}}}", v)
-                        run["text"] = t
+            for para in all_paragraphs(m["blocks"]):
+                fill_runs(para.get("runs") or [], rec)
+            for table in all_tables(m["blocks"]):
+                for cell in (cell for row in table["rows"] for cell in row):
+                    cell["text"] = blocks_text(cell.get("blocks") or [])
+            for key, value in m.items():
+                if key.endswith(("header_text", "footer_text")):
+                    m[key] = fill_text(value, rec)
             out_file = dest_root / f"Merged_{idx:03d}.docx"
-            hms_office_core.word_write_docx_json(json.dumps(m), str(out_file), False)
+            self._write_docx(m, out_file)
         QMessageBox.information(
             self,
             "HMS-EDOC",
@@ -3150,11 +3607,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         elif cmd_id == "werd.change_case":
             self._cycle_selection_case()
         elif cmd_id == "werd.indent_dec":
-            cur = self.editor.textCursor()
-            bf = QTextBlockFormat(cur.blockFormat())
-            bf.setIndent(max(0, bf.indent() - 1))
-            cur.setBlockFormat(bf)
-            self._on_doc_modified()
+            self._change_indent(lambda n: max(0, n - 1))
         elif cmd_id == "werd.page_number":
             self.footer_edit.setText(tr("Trang {PAGE}", "Page {PAGE}", "{PAGE} 페이지", lang=self._lang))
             self._on_doc_modified()
@@ -3181,6 +3634,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             self._on_doc_modified()
         elif cmd_id == "werd.page_break":
             bf = QTextBlockFormat(self.editor.textCursor().blockFormat())
+            _drop_props(bf, (*ONE_PLACE, 196))
             bf.setPageBreakPolicy(QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore)
             self.editor.textCursor().insertBlock(bf)
         elif cmd_id == "werd.insert_table":
@@ -3229,11 +3683,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             if ok:
                 self.set_paragraph_bookmark(name)
         elif cmd_id == "werd.indent_inc":
-            cur = self.editor.textCursor()
-            bf = QTextBlockFormat(cur.blockFormat())
-            bf.setIndent((bf.indent() + 1) % 5)
-            cur.setBlockFormat(bf)
-            self._on_doc_modified()
+            self._change_indent(lambda n: (n + 1) % 5)
         elif cmd_id == "werd.hyperlink":
             dlg = QDialog(self)
             dlg.setWindowTitle(tr("Chèn liên kết (Hyperlink)", "Insert Hyperlink", "하이퍼링크 삽입", lang=self._lang))
@@ -3424,36 +3874,39 @@ class WerdMainWindow(OfficeAppMainWindow):
 
     def _clear_revisions(self, *, accept: bool) -> None:
         m = self.to_document_model()
-        for blk in m.get("blocks") or []:
-            if blk.get("kind") != "paragraph":
-                continue
-            new_runs = []
-            for r in blk.get("runs") or []:
-                rev = r.get("revision", "")
-                if rev == "del" and accept:
-                    continue
-                if rev == "ins" and not accept:
-                    continue
-                r["revision"] = ""
-                new_runs.append(r)
-            blk["runs"] = new_runs or [{"text": ""}]
+        gone = ("del", "moveFrom") if accept else ("ins", "moveTo")
+        for para in all_paragraphs(m["blocks"]):
+            runs = [r for r in para.get("runs") or [] if r.get("revision", "") not in gone]
+            for r in runs:
+                for key in ("revision", "revision_author", "revision_date", "move_group_name", "rpr_change_author", "rpr_change_date"):
+                    if key in r:
+                        r[key] = ""
+            para["runs"] = runs or [{"text": ""}]
+        for table in all_tables(m["blocks"]):
+            rows = {r["row_index"] for r in table.get("row_revisions") or [] if r.get("kind") in gone}
+            if len(rows) < len(table["rows"]):
+                table["rows"] = [row for i, row in enumerate(table["rows"]) if i not in rows]
+            table["row_revisions"] = []
+            for cell in (cell for row in table["rows"] for cell in row):
+                cell["text"] = blocks_text(cell.get("blocks") or [])
         self.load_document_model(m)
         self._on_doc_modified()
 
     def add_footnote(self, text: str) -> dict[str, Any]:
         """Insert a sequential superscript footnote marker and register a real OOXML footnote."""
         cur = self.editor.textCursor()
-        fn_id = max((int(f.get("id", 0)) for f in self._footnotes), default=0) + 1
+        fn_id = self._new_note_id("footnotes")
         blk_idx = max(0, cur.blockNumber())
-        sup = QTextCharFormat(cur.charFormat())
+        own = QTextCharFormat(cur.charFormat())
+        sup = QTextCharFormat(own)
         sup.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
         sup.setForeground(QColor("#185ABD"))
+        sup.setProperty(FOOTNOTE_REF, fn_id)
         cur.insertText(f"[{fn_id}]", sup)
-        norm = QTextCharFormat(cur.charFormat())
-        norm.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        norm = own
         cur.setCharFormat(norm)
         self.editor.setTextCursor(cur)
-        entry = {"id": fn_id, "text": text.strip(), "block_index": blk_idx}
+        entry = {"id": fn_id, "text": text.strip(), "block_index": blk_idx, "anchored": True}
         self._footnotes.append(entry)
         self._refresh_footnotes_list()
         self.comments_pane.setVisible(True)
@@ -3475,8 +3928,11 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.add_footnote(txt.strip())
 
     def to_document_model(self) -> dict[str, Any]:
-        return qtextdocument_to_model(
-            self.editor.document(),
+        return qtextdocument_to_model(self.editor.document(), **self._model_parts())
+
+    def _model_parts(self) -> dict[str, Any]:
+        """What the model has besides the text."""
+        return dict(
             header_text=self.header_edit.text(),
             footer_text=self.footer_edit.text(),
             different_first_page=self._different_first_page,
@@ -4279,7 +4735,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             return {}
         from datetime import datetime, timezone
 
-        next_id = max((int(c.get("id", -1)) for c in self._comments), default=-1) + 1
+        next_id = self._new_note_id("comments")
         para_id = f"55F9{next_id + 1:04X}"
         parent_pid = ""
         target_block = int(block_index) if block_index is not None else self.editor.textCursor().blockNumber()
@@ -4293,6 +4749,7 @@ class WerdMainWindow(OfficeAppMainWindow):
                     break
         entry: dict[str, Any] = {
             "id": next_id,
+            "anchored": self._mark_comment(next_id, parent_comment_id, block_index),
             "author": str(author or "HMS Reviewer").strip() or "HMS Reviewer",
             "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "text": body,
@@ -6292,9 +6749,8 @@ class WerdMainWindow(OfficeAppMainWindow):
             }
             raw_cp = model.get("custom_props") or {}
             self._custom_props = {str(k): str(v) for k, v in raw_cp.items() if str(k).strip()} if isinstance(raw_cp, dict) else {}
-            ps = model.get("page_setup") or {}
-            if ps:
-                self._page_setup.update(ps)
+            self._page_setup.clear()
+            self._page_setup.update({**DEFAULT_PAGE_SETUP, **(model.get("page_setup") or {})})
             self.editor.line_numbering = bool(self._page_setup.get("line_numbering", False))
             self.editor.line_num_count_by = max(1, int(self._page_setup.get("line_num_count_by") or 1))
             self.editor.document().setDocumentMargin(32.0 if self.editor.line_numbering else 4.0)
@@ -6316,6 +6772,7 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.paper_frame.watermark_text = str(model.get("watermark") or "")
             self.paper_frame.update()
             model_to_qtextdocument(model, self.editor.document())
+            self._pages_changed()
             self._refresh_comments_list()
             self._refresh_footnotes_list()
             self._refresh_endnotes_list()
@@ -6323,11 +6780,14 @@ class WerdMainWindow(OfficeAppMainWindow):
             self._refresh_stats()
         finally:
             self._suppress_change_signal = False
+        self._sync_toolbar_to_cursor()
 
     def serialize_lan_snapshot(self) -> dict[str, Any]:
         return self.to_document_model()
 
     def apply_lan_snapshot(self, payload: dict[str, Any]) -> None:
+        # It is the file this window has opened, changed by somebody else: what only the file itself holds
+        # (formulas, shapes, styles, macros) is still taken from ``_original`` when saving.
         if payload:
             self.load_document_model(payload)
 
@@ -6336,6 +6796,8 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.load_document_model(payload["model"])
 
     def on_new_template(self, template_id: str) -> None:
+        self._original = None
+        self._rtf_losses, self._loss_accepted = [], False
         if template_id == "report":
             model = {
                 "header_text": "Báo cáo nội bộ — HMS-EDOC",
@@ -6361,60 +6823,174 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.load_document_model({"blocks": [{"kind": "paragraph", "runs": [{"text": ""}]}]})
 
     def on_load_file(self, path: Path) -> None:
-        ext = path.suffix.lower()
-        if ext in (".docx", ".dotx"):
-            raw = hms_office_core.word_read_docx_json(str(path))
-            self.load_document_model(json.loads(raw))
-        elif ext == ".rtf":
-            raw = hms_office_core.word_read_rtf_json(str(path))
-            self.load_document_model(json.loads(raw))
-        elif ext == ".doc":
-            raw = hms_office_core.word_read_legacy_doc_json(str(path))
-            self.load_document_model(json.loads(raw))
-        elif ext == ".pdf":
-            self.import_pdf_to_doc(path)
-        elif ext in (".html", ".htm"):
-            self._suppress_change_signal = True
-            self.editor.setHtml(path.read_text(encoding="utf-8", errors="replace"))
-            self._suppress_change_signal = False
-        else:
-            self._suppress_change_signal = True
-            self.editor.setPlainText(path.read_text(encoding="utf-8", errors="replace"))
-            self._suppress_change_signal = False
-        self._refresh_stats()
+        loaded = self._load_file(path)
+        self._loss_accepted = False
+        return loaded
 
-    def on_save_file(self, path: Path) -> None:
+    def _load_file(self, path: Path) -> None:
         ext = path.suffix.lower()
-        if ext in (".docx", ".dotx"):
-            model_json = json.dumps(self.to_document_model(), ensure_ascii=False)
-            hms_office_core.word_write_docx_json(model_json, str(path), ext == ".dotx")
+        data = path.read_bytes()
+        original = None
+        encoding = "utf-8"
+        # Files often have the name of another Word format
+        if ext in (*WORD_FILES, ".doc", ".rtf"):
+            for start, kind in ((b"PK\x03\x04", ".docx"), (b"{\\rtf", ".rtf"), (b"\xd0\xcf\x11\xe0", ".doc")):
+                if data.startswith(start) and not (kind == ".docx" and ext in WORD_FILES):
+                    ext = kind
+        if ext in WORD_FILES:
+            model = json.loads(hms_office_core.word_read_docx_bytes_json(data))
+            original = data
         elif ext == ".rtf":
-            model_json = json.dumps(self.to_document_model(), ensure_ascii=False)
-            hms_office_core.word_write_rtf_json(model_json, str(path))
+            model = json.loads(hms_office_core.word_read_rtf_bytes_json(data))
+        elif ext == ".doc":
+            model = json.loads(hms_office_core.word_read_legacy_doc_json(str(path)))
+        elif ext == ".pdf":
+            if not self.import_pdf_to_doc(path):
+                raise ValueError(f"cannot read {path.name}")
+            self._original = None
+            self._rtf_losses, self._loss_accepted = [], False
+            return
+        else:
+            text, encoding = read_text(path)
+            if ext in (".html", ".htm"):
+                shown = QTextDocument()
+                shown.setBaseUrl(QUrl.fromLocalFile(str(path)))
+                shown.setHtml(text)
+                _adopt_pictures(shown, 0, shown.characterCount())
+                shown.setBaseUrl(QUrl())
+                model = qtextdocument_to_model(shown)
+            else:
+                model = {"blocks": [{"kind": "paragraph", "runs": [{"text": line}]} for line in text.split("\n")]}
+        self.load_document_model(model)
+        self.editor.moveCursor(QTextCursor.MoveOperation.Start)
+        self._text_encoding = encoding
+        self._original = original
+        self._rtf_losses = rtf_file_losses(data) if ext == ".rtf" else []
+        if original is not None:
+            self._original_model = self.to_document_model()
+
+    def _write_docx(self, model: dict[str, Any], path: Path, *, anew: bool = False) -> None:
+        is_template = path.suffix.lower() in (".dotx", ".dotm")
+        if self._original is None:
+            hms_office_core.word_write_docx_json(json.dumps(model, ensure_ascii=False), str(path), is_template)
+            return
+        # Only pictures that are new have to go to the core
+        before = self._original_model
+        media = {name: data for name, data in model["media"].items() if before["media"].get(name) != data}
+        changed = {name: f"changed_{name}" for name in media if name in before["media"]}
+        for para in all_paragraphs(model["blocks"]) if changed else ():
+            for run in para["runs"]:
+                run["image_name"] = changed.get(run.get("image_name") or "", run.get("image_name") or "")
+        kept = {name: before["media"][name] for name in model["media"] if name in before["media"] and name not in media}
+        new = {**model, "media": {**kept, **{changed.get(name, name): data for name, data in media.items()}}}
+        hms_office_core.word_write_docx_keeping(
+            json.dumps(new, ensure_ascii=False),
+            json.dumps({**before, "media": {}}, ensure_ascii=False),
+            self._original,
+            str(path),
+            is_template,
+            anew,
+        )
+
+    def _may_lose(self, path: Path, what: list[str]) -> bool:
+        """Ask once for each document before ``what`` is lost. ``False``: do not write this file."""
+        if self._loss_accepted or self._writing_recovery:
+            return True
+        l = self._lang
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(self._spec.name)
+        box.setText(tr(f"Lưu tệp này sẽ làm MẤT một phần nội dung:\n{path}", f"Saving this file will LOSE some of its content:\n{path}", f"이 파일을 저장하면 일부 내용이 손실됩니다:\n{path}", lang=l))
+        box.setInformativeText(
+            "\n".join(f"• {w}" for w in what)
+            + "\n\n"
+            + tr("Hãy lưu với tên khác để giữ nguyên tệp cũ.", "Save under another name to keep the old file as it is.", "기존 파일을 그대로 유지하려면 다른 이름으로 저장하세요.", lang=l)
+        )
+        other = box.addButton(tr("Lưu tên khác...", "Save under another name...", "다른 이름으로 저장...", lang=l), QMessageBox.ButtonRole.AcceptRole)
+        write = box.addButton(tr("Vẫn lưu", "Save anyway", "그래도 저장", lang=l), QMessageBox.ButtonRole.DestructiveRole)
+        cancel = box.addButton(tr("Hủy", "Cancel", "취소", lang=l), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(other)
+        box.setEscapeButton(cancel)
+        box.exec()
+        pressed = box.clickedButton()
+        self._save_elsewhere = pressed is other
+        self._loss_accepted = pressed in (other, write)
+        return pressed is write
+
+    def _or_elsewhere(self, saved: bool) -> bool:
+        if not self._save_elsewhere:
+            return saved
+        self._save_elsewhere = False
+        saved = self.save_document_as()
+        # Without a new name the old file is still in danger
+        self._loss_accepted = saved
+        return saved
+
+    def save_document(self) -> bool:
+        self._save_elsewhere = False
+        return self._or_elsewhere(super().save_document())
+
+    def save_document_as(self) -> bool:
+        self._save_elsewhere = False
+        return self._or_elsewhere(super().save_document_as())
+
+    def write_recovery_copy(self, path: Path) -> None:
+        # A copy that lacks something is better than none, and nobody is asked
+        self._writing_recovery = True
+        try:
+            super().write_recovery_copy(path)
+        finally:
+            self._writing_recovery = False
+
+    def on_save_file(self, path: Path) -> bool | None:
+        ext = path.suffix.lower()
+        if ext == ".rtf":
+            what = self._rtf_losses + [w for w in rtf_losses(self.to_document_model(), self._original) if w not in self._rtf_losses]
+            if what and self._is_interactive() and not self._may_lose(path, [LOSSES[w](self._lang) for w in what]):
+                return False
+            hms_office_core.word_write_rtf_json(json.dumps(self.to_document_model(), ensure_ascii=False), str(path))
         elif ext in (".html", ".htm"):
-            path.write_text(self.editor.toHtml(), encoding="utf-8")
+            write_text_file(path, self.editor.with_pictures(self.editor.toHtml()), "utf-8")
         elif ext == ".pdf":
             self.on_export_pdf(path)
+        elif ext in WORD_FILES:
+            model = self.to_document_model()
+            try:
+                self._write_docx(model, path, anew=self._loss_accepted or self._writing_recovery)
+            except ValueError as exc:
+                if not str(exc).startswith("cannot keep"):
+                    raise
+                what = tr("Những phần HMS-EDOC không hiển thị được: kiểu, phông chủ đề, hình vẽ, công thức, thiết kế đầu trang...", "Parts that HMS-EDOC cannot show: styles, theme, drawings, formulas, header design...", "HMS-EDOC에서 표시할 수 없는 부분: 스타일, 테마, 도형, 수식, 머리글 디자인 등", lang=self._lang)
+                if not self._is_interactive():
+                    raise UserFileError(what) from exc
+                if not self._may_lose(path, [what]):
+                    return False
+                self._write_docx(model, path, anew=True)
         else:
-            path.write_text(self.editor.toPlainText(), encoding="utf-8")
+            self._text_encoding = write_text(path, self.editor.toPlainText(), self._text_encoding)
+
+    def _pages(self, **changes: Any) -> Pages:
+        return Pages(self.to_document_model(), self._original, self._original_model, **changes)
 
     def on_export_pdf(self, path: Path) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(str(path))
-        self.apply_backstage_print_settings(printer)
-        if self._page_setup.get("width_twips") == 12240:
-            printer.setPageSize(QPageSize(QPageSize.PageSizeId.Letter))
-        if self._page_setup.get("landscape"):
-            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
-        self.editor.document().print_(printer)
+        self._pages().print_to(printer)
 
     def on_print_document(self) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
+        cfg = self.apply_backstage_print_settings(printer)
         dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.editor.document().print_(printer)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        # Direction and margins that the user chose on the print page win over those of the document
+        width, height = int(self._page_setup["width_twips"]), int(self._page_setup["height_twips"])
+        turn = (str(cfg.get("orientation")) == "landscape") != (width > height)
+        margin = {"narrow": 48.0, "wide": 120.0}.get(str(cfg.get("margins")), 0.0)
+        paper = printer.pageLayout().pageSize().size(QPageSize.Unit.Point)
+        same = [abs(a - b / 20) < 6 for a, b in zip(sorted((paper.width(), paper.height())), sorted((width, height)))]
+        self._pages(turn=turn, margin=margin).print_to(printer, own_paper=all(same))
 
     def on_zoom_changed(self, pct: int) -> None:
         base_w = 1040 if self._page_setup.get("landscape") else 794
@@ -7176,7 +7752,7 @@ class WerdMainWindow(OfficeAppMainWindow):
 
         cur.insertBlock()
         tfmt = QTextTableFormat()
-        tfmt.setBorder(0.8)
+        tfmt.setBorder(1.0)
         tfmt.setCellPadding(5.0)
         tfmt.setHeaderRowCount(1)
         tfmt.setProperty(0x100000 + 171, auth)
@@ -7403,7 +7979,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         if not cur.atBlockStart():
             cur.insertBlock()
         tfmt = QTextTableFormat()
-        tfmt.setBorder(0.8)
+        tfmt.setBorder(1.0)
         tfmt.setCellPadding(5.0)
         tfmt.setHeaderRowCount(1)
         tfmt.setProperty(0x100000 + 15, ",".join(str(v) for v in cur_w))

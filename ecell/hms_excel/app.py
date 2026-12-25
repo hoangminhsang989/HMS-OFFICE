@@ -52,6 +52,7 @@ from hms_excel.collab.lan_share import (
     read_sidecar_lock,
 )
 from hms_excel.spec_loader import ExcelUiSpec, SpecLoader
+from hms_excel.format_loss import describe, lost_content
 from hms_excel.i18n import get_language, normalize_language, set_language, t, tr
 from hms_excel.ui.accessibility import install_ui_accessibility, notify_ui_accessibility
 from hms_excel.ui.formula_bar import MODERN_FORMULA_FUNCTIONS, FormulaBar
@@ -61,6 +62,7 @@ from hms_excel.ui.ribbon import ExcelRibbon
 from hms_excel.ui.sheet_tabs import SheetTabBar
 from hms_excel.ui.status_bar import ExcelStatusBar, ZoomDialog
 from hms_excel.ui.theme import get_palette, normalize_theme_name, set_theme
+from hms_excel.ui.user_entry import date_to_serial, entry_locale, format_date, formula_from_user
 from hms_excel.ui.window_chrome import handle_win32_nchittest
 
 if TYPE_CHECKING:
@@ -148,6 +150,10 @@ def _adjust_decimal_places(fmt: str, delta: int) -> str:
         if "0" in fmt:
             return re.sub(r"0", "0.0", fmt, count=1)
     return fmt
+
+WRITABLE_SUFFIXES = (
+    ".xlsx", ".xlsm", ".xltx", ".xltm", ".xlsb", ".xls", ".ods", ".csv", ".tsv", ".txt",
+)
 
 
 class ExcelMainWindow(QMainWindow):
@@ -242,6 +248,7 @@ class ExcelMainWindow(QMainWindow):
             lang=self._lang,
         )
         self.sheet_tabs = SheetTabBar(self.bridge, parent=self, lang=self._lang)
+        self.sheet_tabs.before_switch = self._dismiss_inline_editor
         self.status_bar = ExcelStatusBar(
             bridge=self.bridge,
             grid_canvas=self.grid_canvas,
@@ -323,6 +330,8 @@ class ExcelMainWindow(QMainWindow):
         self._lan_watch_timer.setInterval(3000)
         self._lan_watch_timer.timeout.connect(self._on_lan_watch_tick)
         self._bypass_unsaved_prompt: bool = False
+        self._format_loss_handler: Callable[[str, list[str]], str] | None = None
+        self._accepted_loss: tuple[str, tuple[str, ...]] | None = None
         self._active_fill_rgb: int | None = 0xFFE699
         self._active_font_rgb: int | None = 0xC00000
         self._active_border_preset: str = "all"
@@ -1956,18 +1965,29 @@ class ExcelMainWindow(QMainWindow):
             return "deferred"
         else:
             msg = QMessageBox(self)
-            msg.setWindowTitle("Document Recovery - HMS-ECELL")
+            msg.setWindowTitle(
+                tr("Khôi phục tài liệu - HMS-ECELL", "Document Recovery - HMS-ECELL", "문서 복구 - HMS-ECELL", lang=self._lang)
+            )
             msg.setIcon(QMessageBox.Icon.Question)
             msg.setText(
-                f"HMS-ECELL found {len(orphans)} AutoRecover workbook(s) from an unexpected shutdown."
+                tr(
+                    f"HMS-ECELL đã giữ lại {len(orphans)} sổ tính của lần làm việc bị ngắt.\n"
+                    f"Mới nhất: {latest.title} ({latest.saved_at_utc}).\nMở lại sổ tính này?",
+                    f"HMS-ECELL kept {len(orphans)} workbook(s) from a session that ended unexpectedly.\n"
+                    f"Latest: {latest.title} ({latest.saved_at_utc}).\nOpen it again?",
+                    f"비정상 종료된 작업에서 통합 문서 {len(orphans)}개를 보관했습니다.\n"
+                    f"최신: {latest.title} ({latest.saved_at_utc}).\n다시 여시겠습니까?",
+                    lang=self._lang,
+                )
             )
-            msg.setInformativeText(
-                f"Latest snapshot: {latest.title} ({latest.saved_at_utc or 'recent'}). "
-                "Do you want to recover it now?"
+            recover_btn = msg.addButton(
+                tr("Khôi phục", "Recover", "복구", lang=self._lang), QMessageBox.ButtonRole.AcceptRole
             )
-            recover_btn = msg.addButton("Recover", QMessageBox.ButtonRole.AcceptRole)
-            discard_btn = msg.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
-            msg.addButton("Later", QMessageBox.ButtonRole.RejectRole)
+            discard_btn = msg.addButton(
+                tr("Xóa tất cả", "Discard all", "모두 삭제", lang=self._lang),
+                QMessageBox.ButtonRole.DestructiveRole,
+            )
+            msg.addButton(tr("Để sau", "Later", "나중에", lang=self._lang), QMessageBox.ButtonRole.RejectRole)
             msg.setDefaultButton(recover_btn)
             msg.exec()
             clicked = msg.clickedButton()
@@ -1984,8 +2004,16 @@ class ExcelMainWindow(QMainWindow):
             except ValueError as exc:
                 self.status_bar.set_notice(f"Recovery deferred: {exc}")
                 return "deferred"
-            for extra in orphans[1:]:
-                self.dismiss_autorecover_snapshot(extra)
+            if len(orphans) > 1:
+                # The others stay on disk and are offered at the next start.
+                self.status_bar.set_notice(
+                    tr(
+                        f"Còn {len(orphans) - 1} sổ tính khác được giữ lại; HMS-ECELL sẽ hỏi lại ở lần mở sau.",
+                        f"{len(orphans) - 1} more recovered workbook(s) kept; HMS-ECELL asks again next time.",
+                        f"복구할 통합 문서가 {len(orphans) - 1}개 더 있습니다. 다음 실행 시 다시 묻습니다.",
+                        lang=self._lang,
+                    )
+                )
             return "recovered"
         if choice == "discard":
             for snap in orphans:
@@ -2278,6 +2306,7 @@ class ExcelMainWindow(QMainWindow):
         self._unsaved_prompt_handler = handler
 
     def _confirm_unsaved_changes(self, action_desc: str = "close") -> bool:
+        self._dismiss_inline_editor()
         if self._bypass_unsaved_prompt or not self.bridge.is_dirty:
             return True
         ctrl = self._collab_controller
@@ -2315,10 +2344,25 @@ class ExcelMainWindow(QMainWindow):
                     "Bỏ thay đổi của tôi", QMessageBox.ButtonRole.DestructiveRole
                 )
             else:
-                box.setText(f"Want to save your changes before you {action_desc}?")
-                save_btn = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
-                discard_btn = box.addButton("Don't Save", QMessageBox.ButtonRole.DestructiveRole)
-            cancel_btn = box.addButton(QMessageBox.StandardButton.Cancel)
+                lang = self._lang
+                box.setText(
+                    tr(
+                        "Bạn có muốn lưu các thay đổi trước khi tiếp tục không?",
+                        f"Want to save your changes before you {action_desc}?",
+                        "계속하기 전에 변경 내용을 저장하시겠습니까?",
+                        lang=lang,
+                    )
+                )
+                save_btn = box.addButton(
+                    tr("Lưu", "Save", "저장", lang=lang), QMessageBox.ButtonRole.AcceptRole
+                )
+                discard_btn = box.addButton(
+                    tr("Không lưu", "Don't Save", "저장 안 함", lang=lang),
+                    QMessageBox.ButtonRole.DestructiveRole,
+                )
+            cancel_btn = box.addButton(
+                tr("Hủy", "Cancel", "취소", lang=self._lang), QMessageBox.ButtonRole.RejectRole
+            )
             box.setDefaultButton(save_btn)
             box.exec()
             clicked = box.clickedButton()
@@ -2554,6 +2598,7 @@ class ExcelMainWindow(QMainWindow):
         return text if ok else None
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self._dismiss_inline_editor()
         siblings = [w for w in self._alive_window_group() if w is not self]
         is_last = len(siblings) == 0
         if is_last and not self.bridge.fire_workbook_before_close():
@@ -3419,6 +3464,76 @@ class ExcelMainWindow(QMainWindow):
         self._sync_lan_state_to_siblings()
         self.status_bar.set_notice(f"Opened {p.name}")
 
+    def set_format_loss_handler(self, handler: Callable[[str, list[str]], str] | None) -> None:
+        """Install a non-blocking answer to the format question: 'xlsx', 'keep' or 'cancel'."""
+        self._format_loss_handler = handler
+
+    def _accept_format_loss(self, target: Path) -> bool:
+        """Ask before writing a format that would drop content. False: do not write ``target``."""
+        lost = lost_content(self.bridge, target)
+        if not lost or self._accepted_loss == (canonical_path_key(target), tuple(lost)):
+            return True
+        if self._format_loss_handler is not None:
+            choice = self._format_loss_handler(str(target), lost)
+        elif "pytest" in sys.modules or QApplication.platformName() == "offscreen":
+            return True
+        else:
+            lang = self._lang
+            ext = target.suffix.lower()
+            names = describe(lost, lang)
+            box = QMessageBox(self)
+            box.setWindowTitle("HMS-ECELL")
+            box.setIcon(QMessageBox.Icon.Warning)
+            box.setText(
+                tr(
+                    f"Lưu dạng {ext} sẽ mất: {names}.\nLưu thành .xlsx để giữ lại nội dung.",
+                    f"Saving as {ext} loses: {names}.\nSave as .xlsx to keep this content.",
+                    f"{ext} 형식으로 저장하면 다음 내용이 사라집니다: {names}.\n내용을 유지하려면 .xlsx로 저장하세요.",
+                    lang=lang,
+                )
+            )
+            xlsx_btn = box.addButton(
+                tr("Lưu thành .xlsx", "Save as .xlsx", ".xlsx로 저장", lang=lang),
+                QMessageBox.ButtonRole.AcceptRole,
+            )
+            keep_btn = box.addButton(
+                tr(f"Vẫn lưu {ext}", f"Keep {ext}", f"{ext} 유지", lang=lang),
+                QMessageBox.ButtonRole.DestructiveRole,
+            )
+            box.addButton(tr("Hủy", "Cancel", "취소", lang=lang), QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(xlsx_btn)
+            box.exec()
+            clicked = box.clickedButton()
+            choice = "xlsx" if clicked is xlsx_btn else "keep" if clicked is keep_btn else "cancel"
+        if choice == "keep":
+            self._accepted_loss = (canonical_path_key(target), tuple(lost))
+            return True
+        if choice == "xlsx":
+            better = target.with_suffix(".xlsx")
+            if better.exists():
+                self.save_file_as_dialog(str(better))
+            else:
+                self.save_file(better)
+        return False
+
+    def report_open_error(self, path: str | Path, exc: Exception) -> None:
+        """Tell the user why a file did not open; the window stays usable."""
+        try:
+            from hms_office.common.safe_files import explain_file_error
+
+            reason = explain_file_error(exc, self._lang)
+        except ImportError:
+            reason = str(exc)
+        name = Path(path).name
+        text = tr(
+            f"Không mở được {name}.", f"Cannot open {name}.", f"{name} 파일을 열 수 없습니다.", lang=self._lang
+        )
+        self.status_bar.set_notice(f"{text} {reason}")
+        if "pytest" not in sys.modules and QApplication.platformName() != "offscreen":
+            box = QMessageBox(QMessageBox.Icon.Warning, "HMS-ECELL", f"{text}\n{reason}", parent=self)
+            box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            box.open()
+
     def save_file(
         self,
         path: str | Path | None = None,
@@ -3504,9 +3619,12 @@ class ExcelMainWindow(QMainWindow):
                     f"Không thể ghi đè '{p.name}' vì máy '{target_lock.host_name}' đang mở làm Máy chủ. Hãy chọn tên file khác."
                 )
 
+        if not self._accept_format_loss(p):
+            return None
+
         host_save_shared = bool(is_host and (same_shared or path is None))
         try:
-            if host_save_shared and p.suffix.lower() not in (".csv", ".tsv"):
+            if host_save_shared and p.suffix.lower() not in (".csv", ".tsv", ".txt"):
                 self.bridge.save_file_atomic(p, **save_kwargs)
             else:
                 self.bridge.save_file(p, **save_kwargs)
@@ -3599,9 +3717,9 @@ class ExcelMainWindow(QMainWindow):
                 return
             self.open_csv_import_dialog(chosen)
 
-    def save_file_as_dialog(self) -> None:
-        default_dir = self.bridge.current_file_path or "Book1.xlsx"
-        chosen, _ = QFileDialog.getSaveFileName(
+    def save_file_as_dialog(self, default_path: str | None = None) -> None:
+        default_dir = default_path or self.bridge.current_file_path or "Book1.xlsx"
+        chosen, picked = QFileDialog.getSaveFileName(
             self,
             "Save Workbook As",
             default_dir,
@@ -3613,6 +3731,20 @@ class ExcelMainWindow(QMainWindow):
         )
         if not chosen:
             return
+        if Path(chosen).suffix.lower() not in WRITABLE_SUFFIXES:
+            # "Report 25.12" or "report.pdf": the picked type decides, as in Excel.
+            ext = re.search(r"\*(\.\w+)\)", picked or "")
+            chosen += ext.group(1) if ext else ".xlsx"
+            if Path(chosen).exists():
+                self.status_bar.set_notice(
+                    tr(
+                        f"{Path(chosen).name} đã có sẵn. Hãy chọn tên khác.",
+                        f"{Path(chosen).name} already exists. Choose another name.",
+                        f"{Path(chosen).name} 파일이 이미 있습니다. 다른 이름을 선택하세요.",
+                        lang=self._lang,
+                    )
+                )
+                return
         try:
             self.save_file(chosen)
         except (OSError, ValueError) as exc:
@@ -4206,6 +4338,19 @@ class ExcelMainWindow(QMainWindow):
         r, c = self.bridge.active_cell()
         return self.bridge.get_table_at(r, c)
 
+    def _has_header_row(self, r0: int, c0: int, r1: int, c1: int) -> bool:
+        """Guess whether the first row holds titles: a number there is data unless it looks different."""
+        info = self.bridge.get_auto_filter_info()
+        if (info and info["range"][0] == r0) or self.bridge.get_table_at(r0, c0) is not None:
+            return True
+        if r1 <= r0:
+            return False
+        for c in range(c0, c1 + 1):
+            if isinstance(self.bridge.get_cell_value(r0, c), (int, float)):
+                top, below = (self.bridge.get_cell_style(r, c) for r in (r0, r0 + 1))
+                return any(top[k] != below[k] for k in ("font", "fill"))
+        return True
+
     def _cmd_quick_sort(self, order: str) -> None:
         self._dismiss_inline_editor()
         r0, c0, r1, c1 = self.bridge.effective_data_range()
@@ -4213,7 +4358,8 @@ class ExcelMainWindow(QMainWindow):
         col_off = max(0, min(c1 - c0, ac - c0))
         try:
             self.bridge.sort_range(
-                r0, c0, r1, c1, [{"col_offset": col_off, "order": order}], has_header=True
+                r0, c0, r1, c1, [{"col_offset": col_off, "order": order}],
+                has_header=self._has_header_row(r0, c0, r1, c1),
             )
             self.status_bar.set_notice(f"Sorted selection ({order})")
         except Exception as exc:  # noqa: BLE001
@@ -5052,8 +5198,19 @@ class ExcelMainWindow(QMainWindow):
     # ---- Editing & Clipboard commands ----
 
     def _dismiss_inline_editor(self) -> None:
-        if self.grid_canvas.is_editing():
-            self.grid_canvas.cancel_edit()
+        """Enter the text still being typed before a command runs, as Excel does."""
+        self.formula_bar.commit_pending()
+        grid = self.grid_canvas
+        if not grid.is_editing():
+            return
+        text = grid.editor.text()
+        cell = grid._edit_cell if grid._edit_cell is not None else grid.editor.editing_coord()
+        unfinished = is_formula_point_position(text, len(text)) is not None
+        if unfinished or text == self.formula_bar._visible_cell_raw(*cell):
+            grid.cancel_edit()
+        else:
+            grid.commit_edit(text)
+            grid.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _cmd_undo(self) -> None:
         self._dismiss_inline_editor()
@@ -5139,38 +5296,33 @@ class ExcelMainWindow(QMainWindow):
             self.status_bar.set_notice("Pasted from clipboard")
 
     def _cmd_insert_current_date(self) -> None:
-        today_str = date.today().isoformat()
-        if self.grid_canvas.is_editing():
-            self.grid_canvas.editor.insert(today_str)
-            self.grid_canvas.editor.textEdited.emit(self.grid_canvas.editor.text())
-            return
-        r, c = self.bridge.active_cell()
-        try:
-            with self.bridge.undo_group("Insert Date"):
-                self.bridge.set_cell_input(r, c, today_str)
-                cur_fmt = self.bridge.get_cell_style(r, c).get("num_format", "General")
-                if cur_fmt in ("General", ""):
-                    self.bridge.apply_style_range(r, c, r, c, {"num_format": "yyyy-mm-dd"})
-            self.grid_canvas.update()
-            self.status_bar.set_notice(f"Inserted date {today_str}")
-        except ValueError as exc:
-            self.status_bar.set_notice(str(exc))
+        today = date.today()
+        loc = entry_locale()
+        num_format = loc.date_format if loc.date_order == "dmy" else "yyyy-mm-dd"
+        serial = date_to_serial(today, self.bridge.get_date_1904())
+        self._insert_date_or_time("Insert Date", format_date(today, loc), str(serial), num_format)
 
     def _cmd_insert_current_time(self) -> None:
-        time_str = datetime.now().strftime("%H:%M:%S")
+        now = datetime.now()
+        seconds = now.hour * 3600 + now.minute * 60 + now.second
+        self._insert_date_or_time(
+            "Insert Time", now.strftime("%H:%M:%S"), repr(seconds / 86400), "hh:mm:ss"
+        )
+
+    def _insert_date_or_time(self, label: str, text: str, raw: str, num_format: str) -> None:
         if self.grid_canvas.is_editing():
-            self.grid_canvas.editor.insert(time_str)
+            self.grid_canvas.editor.insert(text)
             self.grid_canvas.editor.textEdited.emit(self.grid_canvas.editor.text())
             return
         r, c = self.bridge.active_cell()
         try:
-            with self.bridge.undo_group("Insert Time"):
-                self.bridge.set_cell_input(r, c, time_str)
-                cur_fmt = self.bridge.get_cell_style(r, c).get("num_format", "General")
-                if cur_fmt in ("General", ""):
-                    self.bridge.apply_style_range(r, c, r, c, {"num_format": "hh:mm:ss"})
+            with self.bridge.undo_group(label):
+                self.bridge.set_cell_input(r, c, raw)
+                if self.bridge.get_cell_style(r, c).get("num_format", "General") in ("General", ""):
+                    self.bridge.apply_style_range(r, c, r, c, {"num_format": num_format})
+                self.grid_canvas._widen_for_number(r, c)
             self.grid_canvas.update()
-            self.status_bar.set_notice(f"Inserted time {time_str}")
+            self.status_bar.set_notice(f"{label}: {text}")
         except ValueError as exc:
             self.status_bar.set_notice(str(exc))
 
@@ -5237,6 +5389,7 @@ class ExcelMainWindow(QMainWindow):
         fx._point_ref_span = (s, new_end)
         fx._formula_edit_active = True
         fx.setPlainText(new_txt)
+        fx.document().setModified(True)
         next_cur = fx.textCursor()
         next_cur.setPosition(new_end)
         fx.setTextCursor(next_cur)
@@ -5446,11 +5599,12 @@ class ExcelMainWindow(QMainWindow):
         target_sheet = self.bridge.active_sheet()
         target_r, target_c = self.bridge.active_cell()
         initial = (
-            self.grid_canvas.editor.text()
+            formula_from_user(self.grid_canvas.editor.text())
             if self.grid_canvas.is_editing()
             else self.bridge.get_cell_raw(target_r, target_c, sheet=target_sheet)
         )
-        self._dismiss_inline_editor()
+        # The function takes the place of what was being typed.
+        self.grid_canvas.cancel_edit()
         self._close_stale_widget("_insert_fn_dialog")
         dlg = _dialogs().InsertFunctionDialog(
             self.spec.worksheet_functions,

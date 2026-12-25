@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import datetime as _dt
+import html
 import json
 from pathlib import Path
 from typing import Any
 import unicodedata
 
-from PySide6.QtCore import QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut, QTextCharFormat, QTextListFormat
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextListFormat
+from PySide6.QtGui import Qt as GuiQt  # has the functions for rich text, the one of QtCore does not
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCalendarWidget,
     QCheckBox,
@@ -47,7 +52,72 @@ from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.icons import render_command_icon
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import explain_file_error
+from hms_office.outlok.mime import file_name, reply_all_addresses, unique_file_names
 from hms_office.outlok.store import OutlokStore
+
+
+def _nothing(kind: int) -> object:
+    """Stands for everything a mail wants to load. Without a picture Qt would open the address itself."""
+    if kind == QTextDocument.ResourceType.ImageResource.value:
+        image = QImage(1, 1, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        return image
+    return ""
+
+
+class _MailView(QTextBrowser):
+    """Shows a mail and never loads files, network folders or web pictures it names."""
+
+    def loadResource(self, kind: int, _name: QUrl) -> object:
+        return _nothing(kind)
+
+
+class _MailEdit(QTextEdit):
+    """Mail being written, which may quote one that was received."""
+
+    on_rich_paste: Callable[[], None] | None = None
+
+    def loadResource(self, kind: int, _name: QUrl) -> object:
+        return _nothing(kind)
+
+    def insertFromMimeData(self, source: QMimeData) -> None:
+        if source.hasHtml() and self.on_rich_paste is not None:
+            self.on_rich_paste()
+        super().insertFromMimeData(source)
+
+
+class _MailDocument(QTextDocument):
+    def loadResource(self, kind: int, _name: QUrl) -> object:
+        return _nothing(kind)
+
+
+def _html_to_text(source: str) -> str:
+    doc = _MailDocument()
+    doc.setHtml(source)
+    return doc.toPlainText()
+
+
+def _box_text(text: str) -> str:
+    """Text from a mail or a server for a message box, which would show tags in it as HTML."""
+    return GuiQt.convertFromPlainText(text) if GuiQt.mightBeRichText(text) else text
+
+
+def _attachment_names(msg: dict[str, Any]) -> list[str]:
+    try:
+        return [str(x) for x in json.loads(str(msg.get("attachments_json") or "[]"))]
+    except ValueError:
+        return []
+
+
+class _ComposeDialog(QDialog):
+    """Closing it in any way first asks ``may_close``."""
+
+    may_close: Callable[[], bool] | None = None
+
+    def reject(self) -> None:
+        if self.may_close is None or self.may_close():
+            super().reject()
 
 
 class OutlokMainWindow(OfficeAppMainWindow):
@@ -72,6 +142,10 @@ class OutlokMainWindow(OfficeAppMainWindow):
         self._refresh_calendar()
         self._refresh_contacts()
         self._refresh_tasks()
+        self._reminder_dialogs: dict[str, QDialog] = {}
+        self._reminder_timer = QTimer(self)
+        self._reminder_timer.timeout.connect(self._check_reminders)
+        self._reminder_timer.start(30_000)
 
     def build_ribbon_defs(self, lang: str) -> tuple[tuple[RibbonTabDef, ...], tuple[RibbonCommandDef, ...]]:
         tabs = (
@@ -121,6 +195,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
                         tr("Máy chủ IMAP / SMTP", "IMAP / SMTP", "IMAP / SMTP", lang=lang),
                         (
                             RibbonCommandDef("ol.sync", tr("Đồng bộ tất cả", "Send/Receive All", "모두 보내기/받기", lang=lang), "sync_mail", large=True),
+                            RibbonCommandDef("ol.load_older", tr("Tải thư cũ hơn", "Load Older Mail", "이전 메일 받기", lang=lang), "sync_mail", large=True),
                             RibbonCommandDef("ol.account", tr("Tài khoản IMAP", "Account Setup", "계정 설정", lang=lang), "contacts", large=True),
                             RibbonCommandDef("ol.new_mail", tr("Soạn thư", "Compose", "새 메일", lang=lang), "new_mail", large=True),
                         ),
@@ -289,7 +364,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         self._rp_edit_draft_btn = QPushButton(tr("Sửa thư nháp", "Edit Draft", "임시 보관 편집", lang=self._lang), right)
         self._rp_edit_draft_btn.setProperty("accent", True)
         self._rp_edit_draft_btn.setVisible(False)
-        self._rp_edit_draft_btn.clicked.connect(self.open_draft_for_edit)
+        self._rp_edit_draft_btn.clicked.connect(lambda: self.open_draft_for_edit())
         self._rp_reply_btn = QPushButton(tr("Trả lời", "Reply", "답장", lang=self._lang), right)
         self._rp_reply_btn.clicked.connect(lambda: self._on_command("ol.reply"))
         self._rp_replyall_btn = QPushButton(tr("Trả lời tất cả", "Reply All", "전체 답장", lang=self._lang), right)
@@ -318,6 +393,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         att_bar.setContentsMargins(0, 0, 0, 0)
         att_bar.setSpacing(6)
         self.msg_att_lbl = QLabel("", right)
+        self.msg_att_lbl.setTextFormat(Qt.TextFormat.PlainText)
         self.msg_att_lbl.setWordWrap(True)
         self.msg_att_lbl.setVisible(False)
         self._save_att_btn = QPushButton(tr("Lưu đính kèm...", "Save Attachment...", "첨부 저장...", lang=self._lang), right)
@@ -325,7 +401,9 @@ class OutlokMainWindow(OfficeAppMainWindow):
         self._save_att_btn.clicked.connect(self._save_selected_attachment_dialog)
         att_bar.addWidget(self.msg_att_lbl, 1)
         att_bar.addWidget(self._save_att_btn)
-        self.msg_body = QTextBrowser(right)
+        self.msg_body = _MailView(right)
+        self.msg_body.setOpenLinks(False)
+        self.msg_body.anchorClicked.connect(self._open_mail_link)
         rl.addWidget(self.msg_hdr)
         rl.addLayout(att_bar)
         rl.addWidget(self.msg_body, 1)
@@ -400,6 +478,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         self.events_table.cellDoubleClicked.connect(lambda r, _c: self._edit_event_dialog(r))
         cal_right.addLayout(cal_btns)
         self.cal_reminder_banner = QLabel("", cal_page)
+        self.cal_reminder_banner.setTextFormat(Qt.TextFormat.PlainText)
         self.cal_reminder_banner.setWordWrap(True)
         self.cal_reminder_banner.setStyleSheet(
             "QLabel { background: #FEF9C3; color: #713F12; border: 1px solid #FDE047; border-radius: 4px; padding: 5px 8px; font-size: 8.5pt; }"
@@ -821,8 +900,12 @@ class OutlokMainWindow(OfficeAppMainWindow):
         else:
             self._cur_msgs = all_msgs
         sort_mode = str(self.mail_sort_cb.currentData() or "newest") if hasattr(self, "mail_sort_cb") else "newest"
-        if sort_mode == "oldest":
-            self._cur_msgs = sorted(self._cur_msgs, key=lambda m: int(m.get("id", 0)))
+        if sort_mode in ("newest", "oldest"):
+            self._cur_msgs = sorted(
+                self._cur_msgs,
+                key=lambda m: (str(m.get("sent_at") or "").replace("T", " ")[:16], int(m.get("id", 0))),
+                reverse=sort_mode == "newest",
+            )
         elif sort_mode == "sender":
             self._cur_msgs = sorted(self._cur_msgs, key=lambda m: self._fold_vi(str(m.get("sender") or "")))
         elif sort_mode == "subject":
@@ -878,11 +961,12 @@ class OutlokMainWindow(OfficeAppMainWindow):
         m["is_read"] = 1
         if was_unread:
             self._populate_folders(self._lang)
-        cc_part = f" &nbsp;|&nbsp; CC: {m['cc']}" if m.get("cc") else ""
+        shown = {k: html.escape(str(m.get(k) or "")) for k in ("subject", "sender", "recipients", "cc", "sent_at")}
+        cc_part = f" &nbsp;|&nbsp; CC: {shown['cc']}" if shown["cc"] else ""
         imp_badge = f" <span style='color:#C4314B;'>[{tr('Quan trọng cao', 'High Importance', '높은 중요도', lang=self._lang)}]</span>" if str(m.get("importance") or "") == "High" else ""
         cat_val = str(m.get("category") or "").strip()
         cat_col = self._CATEGORY_COLORS.get(cat_val, "#0F6CBD")
-        cat_badge = f" <span style='background:{cat_col}; color:#FFFFFF; padding:1px 6px; border-radius:3px; font-size:8pt;'>{cat_val}</span>" if cat_val else ""
+        cat_badge = f" <span style='background:{cat_col}; color:#FFFFFF; padding:1px 6px; border-radius:3px; font-size:8pt;'>{html.escape(cat_val)}</span>" if cat_val else ""
         thread_msgs = self.store.list_thread_messages(str(m.get("subject") or ""))
         thread_badge = (
             f" <span style='background:#EFF6FF; color:#0F6CBD; border:1px solid #BFDBFE; padding:1px 6px; border-radius:3px; font-size:8pt;'>💬 {len(thread_msgs)}</span>"
@@ -890,19 +974,15 @@ class OutlokMainWindow(OfficeAppMainWindow):
             else ""
         )
         self.msg_hdr.setText(
-            f"<b>{m['subject']}</b>{imp_badge}{cat_badge}{thread_badge}<br>"
+            f"<b>{shown['subject']}</b>{imp_badge}{cat_badge}{thread_badge}<br>"
             + tr(
-                f"Từ: {m['sender']} &nbsp;|&nbsp; Tới: {m['recipients']}{cc_part} &nbsp;|&nbsp; {m['sent_at']}",
-                f"From: {m['sender']} &nbsp;|&nbsp; To: {m['recipients']}{cc_part} &nbsp;|&nbsp; {m['sent_at']}",
-                f"보낸 사람: {m['sender']} &nbsp;|&nbsp; 받는 사람: {m['recipients']}{cc_part} &nbsp;|&nbsp; {m['sent_at']}",
+                f"Từ: {shown['sender']} &nbsp;|&nbsp; Tới: {shown['recipients']}{cc_part} &nbsp;|&nbsp; {shown['sent_at']}",
+                f"From: {shown['sender']} &nbsp;|&nbsp; To: {shown['recipients']}{cc_part} &nbsp;|&nbsp; {shown['sent_at']}",
+                f"보낸 사람: {shown['sender']} &nbsp;|&nbsp; 받는 사람: {shown['recipients']}{cc_part} &nbsp;|&nbsp; {shown['sent_at']}",
                 lang=self._lang,
             )
         )
-        atts: list[str] = []
-        try:
-            atts = [str(x) for x in json.loads(str(m.get("attachments_json") or "[]"))]
-        except ValueError:
-            atts = []
+        atts = _attachment_names(m)
         if atts:
             self.msg_att_lbl.setText(tr("Đính kèm: ", "Attachments: ", "첨부 파일: ", lang=self._lang) + "  •  ".join(atts))
             self.msg_att_lbl.setVisible(True)
@@ -1010,7 +1090,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         dlg.exec()
 
     def send_quick_reply(self, reply_text: str | None = None) -> int:
-        """Send an Outlook 16-style inline quick reply for the active message into Sent."""
+        """Answer the active message and return the id of the copy kept: in Sent, or without an account in Drafts."""
         if self._cur_msg_id is None:
             return 0
         txt = (self.quick_reply_in.text() if reply_text is None else str(reply_text)).strip()
@@ -1022,18 +1102,31 @@ class OutlokMainWindow(OfficeAppMainWindow):
         orig_subj = str(cur.get("subject") or "(No Subject)")
         subj = orig_subj if orig_subj.lower().startswith("re:") else f"Re: {orig_subj}"
         acc = self.store.get_account() or {}
-        sender = str(acc.get("email") or "user@hms.local")
         sig = self.store.get_default_signature()
         body = f"{txt}\n\n--\n{sig}" if sig else txt
-        body = f"{body}\n\n--- {cur.get('sender', '')} ({cur.get('sent_at', '')}) ---\n{cur.get('body', '')}"
-        new_id = self.store.add_message(
-            folder="Sent",
-            subject=subj,
-            sender=sender,
-            recipients=str(cur.get("sender") or ""),
-            body=body,
-            is_read=1,
-        )
+        body = f"{body}\n\n--- {cur.get('sender', '')} ({cur.get('sent_at', '')}) ---\n{self._body_text(cur)}"
+        receiver = str(cur.get("sender") or "")
+        if acc.get("smtp_host"):
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                sent = self.store.send_smtp(receiver, subj, body, in_reply_to=self._message_id(cur))
+            except Exception as exc:
+                QApplication.restoreOverrideCursor()
+                self._warn(
+                    tr(f"CHƯA GỬI được trả lời: {exc}", f"The reply was NOT sent: {exc}", f"답장을 보내지 못했습니다: {exc}", lang=self._lang)
+                )
+                return 0
+            QApplication.restoreOverrideCursor()
+            new_id = sent.msg_id
+            note = tr("Đã gửi trả lời nhanh", "Quick reply sent", "빠른 답장을 보냈습니다", lang=self._lang)
+        else:
+            new_id = self.store.add_message(folder="Drafts", subject=subj, sender="user@hms.local", recipients=receiver, body=body)
+            note = tr(
+                "CHƯA GỬI: chưa có tài khoản thư. Trả lời được giữ trong Thư nháp",
+                "NOT SENT: no mail account is set up. The reply is kept in Drafts",
+                "보내지 않음: 메일 계정이 없습니다. 답장은 임시 보관함에 있습니다",
+                lang=self._lang,
+            )
         if hasattr(self, "quick_reply_in"):
             self.quick_reply_in.clear()
         self._populate_folders(self._lang)
@@ -1041,8 +1134,50 @@ class OutlokMainWindow(OfficeAppMainWindow):
         cur_row = self.msg_list.currentRow()
         if 0 <= cur_row < len(self._cur_msgs):
             self._on_msg_selected(cur_row)
-        self.status_left.setText(tr("Đã gửi trả lời nhanh vào Đã gửi", "Quick reply saved to Sent", "빠른 답장이 보낸 편지함에 저장됨", lang=self._lang))
+        self.status_left.setText(note)
         return new_id
+
+    def _warn(self, text: str, parent: QWidget | None = None) -> None:
+        QMessageBox.warning(parent or self, "HMS-EMAIL", _box_text(text))
+
+    @staticmethod
+    def _body_text(msg: dict[str, Any]) -> str:
+        body = str(msg.get("body") or "")
+        return _html_to_text(body) if msg.get("is_html") else body
+
+    @staticmethod
+    def _message_id(msg: dict[str, Any]) -> str:
+        """Older versions kept the Message-ID only as the identity of the stored mail."""
+        uid = str(msg.get("uid") or "")
+        return str(msg.get("message_id") or "") or (uid if uid.startswith("<") else "")
+
+    def _open_mail_link(self, url: QUrl) -> None:
+        """Show where a link of a mail really leads before the browser opens it."""
+        address = url.toString()
+        if url.scheme().lower() == "mailto":
+            self._compose_dialog(to_prefill=url.path())
+            return
+        if address.startswith("#"):
+            self.msg_body.scrollToAnchor(url.fragment())
+            return
+        if url.scheme().lower() not in ("http", "https"):
+            if address:
+                self._warn(
+                    tr(
+                        f"Liên kết này không dẫn đến trang web nên không được mở:\n{address}",
+                        f"This link does not lead to a web page and was not opened:\n{address}",
+                        f"웹 페이지가 아닌 링크라서 열지 않았습니다:\n{address}",
+                        lang=self._lang,
+                    )
+                )
+            return
+        ans = QMessageBox.question(
+            self,
+            "HMS-EMAIL",
+            _box_text(tr(f"Mở địa chỉ này trong trình duyệt?\n{address}", f"Open this address in the browser?\n{address}", f"브라우저에서 이 주소를 여시겠습니까?\n{address}", lang=self._lang)),
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(url)
 
     def _save_selected_attachment_dialog(self) -> None:
         if self._cur_msg_id is None:
@@ -1050,10 +1185,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         cur = next((m for m in self._cur_msgs if m["id"] == self._cur_msg_id), None)
         if cur is None:
             return
-        try:
-            atts = [str(x) for x in json.loads(str(cur.get("attachments_json") or "[]"))]
-        except ValueError:
-            atts = []
+        atts = _attachment_names(cur)
         avail = [a for a in atts if self.store.get_attachment_path(self._cur_msg_id, a) is not None]
         if not avail:
             return
@@ -1073,9 +1205,16 @@ class OutlokMainWindow(OfficeAppMainWindow):
         dest, _ = QFileDialog.getSaveFileName(
             self,
             tr("Lưu tệp đính kèm", "Save Attachment", "첨부 파일 저장", lang=self._lang),
-            chosen_name,
+            file_name(chosen_name),
         )
-        if dest and self.store.save_attachment_to(self._cur_msg_id, chosen_name, Path(dest)):
+        if not dest:
+            return
+        try:
+            saved = self.store.save_attachment_to(self._cur_msg_id, chosen_name, Path(dest))
+        except OSError as exc:
+            self._report_file_error(tr("CHƯA LƯU ĐƯỢC tệp", "The file was NOT SAVED", "파일이 저장되지 않았습니다", lang=self._lang), Path(dest), exc)
+            return
+        if saved:
             self.status_left.setText(
                 tr(f"Đã lưu tệp đính kèm: {Path(dest).name}", f"Saved attachment: {Path(dest).name}", f"첨부 파일 저장됨: {Path(dest).name}", lang=self._lang)
             )
@@ -1144,10 +1283,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         cur = next((m for m in drafts if int(m["id"]) == int(msg_id)), None)
         if cur is None:
             return False
-        try:
-            atts = [str(x) for x in json.loads(str(cur.get("attachments_json") or "[]"))]
-        except ValueError:
-            atts = []
+        atts = _attachment_names(cur)
         self.store.update_message(
             int(msg_id),
             folder="Sent",
@@ -1174,7 +1310,12 @@ class OutlokMainWindow(OfficeAppMainWindow):
         body_prefill: str = "",
         *,
         draft_msg: dict[str, Any] | None = None,
+        cc_prefill: str = "",
+        html_prefill: str = "",
+        attached: list[tuple[str, Path | None]] | None = None,
+        in_reply_to: str = "",
     ) -> None:
+        """Write a mail. ``attached`` are names and files to begin with, None for a file that is gone."""
         l = self._lang
         acc = self.store.get_account() or {}
         sig = self.store.get_default_signature()
@@ -1185,19 +1326,18 @@ class OutlokMainWindow(OfficeAppMainWindow):
             cc_prefill = str(draft_msg.get("cc") or "")
             bcc_prefill = str(draft_msg.get("bcc") or "")
             imp_prefill = str(draft_msg.get("importance") or "Normal")
-            try:
-                existing_att_names = [str(x) for x in json.loads(str(draft_msg.get("attachments_json") or "[]"))]
-            except ValueError:
-                existing_att_names = []
+            initial_is_html = bool(draft_msg.get("is_html"))
+            attached = self._stored_attachments(draft_msg)
         else:
-            initial_body = body_prefill
-            if sig and sig not in initial_body:
+            initial_is_html = bool(html_prefill)
+            initial_body = html_prefill or body_prefill
+            if sig and initial_is_html:
+                initial_body += "<p>--<br>" + html.escape(sig).replace("\n", "<br>") + "</p>"
+            elif sig and sig not in initial_body:
                 initial_body = (initial_body + "\n\n--\n" + sig) if initial_body else ("\n\n--\n" + sig)
-            cc_prefill = ""
             bcc_prefill = ""
             imp_prefill = "Normal"
-            existing_att_names = []
-        dlg = QDialog(self)
+        dlg = _ComposeDialog(self)
         dlg.setWindowTitle(
             tr("Sửa Thư nháp — HMS-EMAIL", "Edit Draft — HMS-EMAIL", "임시 보관함 편집 — HMS-EMAIL", lang=l)
             if draft_msg is not None
@@ -1229,13 +1369,20 @@ class OutlokMainWindow(OfficeAppMainWindow):
         fl.addRow(tr("Mẫu nhanh:", "Template:", "서식:", lang=l), tpl_cb)
         vl.addLayout(fl)
 
-        att_paths: list[Path] = []
-        att_names_state: list[str] = list(existing_att_names)
+        att_paths: list[Path] = [p for _, p in attached or [] if p is not None]
+        att_missing: list[str] = [name for name, p in attached or [] if p is None]
         att_row = QHBoxLayout()
         att_btn = QPushButton(tr("Đính kèm tệp...", "Attach File...", "파일 첨부...", lang=l), dlg)
-        att_lbl = QLabel(", ".join(att_names_state) or tr("Chưa có tệp đính kèm", "No attachments", "첨부 파일 없음", lang=l), dlg)
+        att_lbl = QLabel(dlg)
+        att_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        att_lbl.setWordWrap(True)
         att_clear = QPushButton(tr("Xóa", "Clear", "지우기", lang=l), dlg)
         att_clear.setFixedWidth(56)
+
+        def _show_atts() -> None:
+            gone = tr("không còn tệp", "file is gone", "파일 없음", lang=l)
+            names = [p.name for p in att_paths] + [f"{name} ({gone})" for name in att_missing]
+            att_lbl.setText(", ".join(names) or tr("Chưa có tệp đính kèm", "No attachments", "첨부 파일 없음", lang=l))
 
         def _pick_atts() -> None:
             files, _ = QFileDialog.getOpenFileNames(dlg, tr("Chọn tệp đính kèm", "Select Attachments", "첨부 파일 선택", lang=l))
@@ -1243,15 +1390,14 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 p = Path(fp)
                 if p.is_file() and p not in att_paths:
                     att_paths.append(p)
-                    if p.name not in att_names_state:
-                        att_names_state.append(p.name)
-            att_lbl.setText(", ".join(att_names_state) or tr("Chưa có tệp đính kèm", "No attachments", "첨부 파일 없음", lang=l))
+            _show_atts()
 
         def _clear_atts() -> None:
             att_paths.clear()
-            att_names_state.clear()
-            att_lbl.setText(tr("Chưa có tệp đính kèm", "No attachments", "첨부 파일 없음", lang=l))
+            att_missing.clear()
+            _show_atts()
 
+        _show_atts()
         att_btn.clicked.connect(_pick_atts)
         att_clear.clicked.connect(_clear_atts)
         att_row.addWidget(att_btn)
@@ -1262,13 +1408,26 @@ class OutlokMainWindow(OfficeAppMainWindow):
         fmt_bar = QHBoxLayout()
         fmt_bar.setSpacing(4)
         html_mode_chk = QCheckBox(tr("Định dạng HTML", "Rich HTML", "HTML 서식", lang=l), dlg)
-        initial_is_html = bool(draft_msg.get("is_html")) if draft_msg is not None else False
         html_mode_chk.setChecked(initial_is_html)
-        body_in = QTextEdit(dlg)
+        body_in = _MailEdit(dlg)
         if initial_is_html:
             body_in.setHtml(initial_body)
         else:
             body_in.setPlainText(initial_body)
+
+        def _html_mode_changed(on: bool) -> None:
+            if not on:  # what is seen is what is sent
+                cur = QTextCursor(body_in.document())
+                text = body_in.toPlainText()
+                cur.beginEditBlock()
+                cur.select(QTextCursor.SelectionType.Document)
+                cur.removeSelectedText()
+                cur.setBlockFormat(QTextBlockFormat())
+                cur.insertText(text, QTextCharFormat())
+                cur.endEditBlock()
+
+        html_mode_chk.toggled.connect(_html_mode_changed)
+        body_in.on_rich_paste = lambda: html_mode_chk.setChecked(True)
 
         def _toggle_fmt(kind: str) -> None:
             html_mode_chk.setChecked(True)
@@ -1301,7 +1460,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 url, ok_u = QInputDialog.getText(dlg, tr("Chèn liên kết", "Insert Link", "링크 삽입", lang=l), "URL:", text="https://")
                 if ok_u and url.strip():
                     label = cur.selectedText().strip() or url.strip()
-                    cur.insertHtml(f'<a href="{url.strip()}">{label}</a>')
+                    cur.insertHtml(f'<a href="{html.escape(url.strip())}">{html.escape(label)}</a>')
 
         for lbl_b, k_b, tip_b in (
             ("B", "bold", "Bold"),
@@ -1313,6 +1472,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         ):
             tb = QPushButton(lbl_b, dlg)
             tb.setFixedWidth(28)
+            tb.setStyleSheet("QPushButton { padding: 2px 0px; }")
             tb.setToolTip(tip_b)
             tb.clicked.connect(lambda _c=False, k=k_b: _toggle_fmt(k))
             fmt_bar.addWidget(tb)
@@ -1345,91 +1505,133 @@ class OutlokMainWindow(OfficeAppMainWindow):
         save_draft_btn = QPushButton(tr("Lưu Thư nháp", "Save Draft", "임시 저장", lang=l), dlg)
         save_sent_btn = QPushButton(tr("Lưu vào Đã gửi (Offline)", "Save to Sent (Offline)", "보낸 편지함에 저장", lang=l), dlg)
 
-        def _do_send(mode: str) -> None:
-            imp_val = str(imp_cb.currentData() or "Normal")
-            att_names = list(att_names_state)
-            sender = acc.get("email") or "user@hms.local"
-            draft_id = int(draft_msg["id"]) if draft_msg is not None and draft_msg.get("id") is not None else None
+        draft_id = int(draft_msg["id"]) if draft_msg is not None and draft_msg.get("id") is not None else None
+        auto_id: int | None = None  # copy in Drafts for the case that the program stops
+        auto_atts: list[Path] | None = None
+
+        def _state() -> tuple[Any, ...]:
+            fields = tuple(w.text() for w in (to_in, cc_in, bcc_in, sub_in))
+            return (*fields, imp_cb.currentData(), html_mode_chk.isChecked(), body_in.toHtml(), tuple(att_paths), tuple(att_missing))
+
+        def _keep(folder: str, msg_id: int | None, with_files: bool = True) -> int:
+            """Write the mail into the mailbox, over ``msg_id`` if given."""
             use_html = html_mode_chk.isChecked()
-            body_payload = body_in.toHtml() if use_html else body_in.toPlainText()
-            if mode == "smtp":
-                try:
-                    self.store.send_smtp(
+            fields: dict[str, Any] = {
+                "folder": folder,
+                "subject": sub_in.text().strip() or "(No Subject)",
+                "sender": acc.get("email") or "user@hms.local",
+                "recipients": to_in.text().strip(),
+                "cc": cc_in.text().strip(),
+                "bcc": bcc_in.text().strip(),
+                "importance": str(imp_cb.currentData() or "Normal"),
+                "body": body_in.toHtml() if use_html else body_in.toPlainText(),
+                "is_html": use_html,
+                "attachments": [*unique_file_names([p.name for p in att_paths]), *att_missing],
+            }
+            files = [(p.name, p.read_bytes()) for p in att_paths] if with_files else []
+            if msg_id is None:
+                msg_id = self.store.add_message(**fields)
+            else:
+                self.store.update_message(msg_id, **fields)
+            if with_files:
+                self.store.set_attachments(msg_id, files, missing=att_missing)
+            return msg_id
+
+        def _drop_autosaved() -> None:
+            nonlocal auto_id
+            if auto_id is not None:
+                self.store.purge_message(auto_id)
+                auto_id = None
+
+        def _autosave() -> None:
+            nonlocal auto_id, auto_atts, saved_state
+            now = _state()
+            if now == saved_state:
+                return
+            try:
+                auto_id = _keep("Drafts", auto_id, with_files=auto_atts != att_paths)
+            except OSError:
+                return  # an attachment was moved away; the user is told when sending or saving
+            auto_atts = list(att_paths)
+            saved_state = now
+
+        def _do_send(mode: str) -> bool:
+            after = ""
+            try:
+                if mode == "smtp":
+                    if att_missing:
+                        gone = ", ".join(att_missing)
+                        raise FileNotFoundError(
+                            tr(
+                                f"Không còn tệp đính kèm: {gone}. Hãy bấm 'Xóa' rồi đính kèm lại.",
+                                f"The attachment is gone: {gone}. Press 'Clear' and attach it again.",
+                                f"첨부 파일이 없습니다: {gone}. '지우기'를 누른 후 다시 첨부하세요.",
+                                lang=l,
+                            )
+                        )
+                    sent = self.store.send_smtp(
                         to_in.text().strip(),
                         sub_in.text().strip(),
                         body_in.toPlainText(),
                         attachment_paths=att_paths,
                         cc_addr=cc_in.text().strip(),
                         bcc_addr=bcc_in.text().strip(),
-                        importance=imp_val,
+                        importance=str(imp_cb.currentData() or "Normal"),
+                        body_html=body_in.toHtml() if html_mode_chk.isChecked() else "",
+                        in_reply_to=in_reply_to,
                     )
-                    if draft_id is not None:
+                    if sent.refused:
+                        names = ", ".join(sent.refused)
+                        after = tr(
+                            f"Máy chủ KHÔNG nhận thư cho: {names}\nNhững người còn lại đã được gửi.",
+                            f"The server did NOT accept the mail for: {names}\nIt was sent to the others.",
+                            f"서버가 다음 수신자를 거부했습니다: {names}\n나머지 수신자에게는 보냈습니다.",
+                            lang=l,
+                        )
+                    if not sent.files_kept:
+                        after += "\n" + tr(
+                            "Thư đã được gửi, nhưng chưa giữ được bản sao tệp đính kèm trong Đã gửi.",
+                            "The mail was sent, but its attachments could not be kept in Sent.",
+                            "메일은 보냈지만 첨부 파일 사본을 보낸 편지함에 저장하지 못했습니다.",
+                            lang=l,
+                        )
+                    elif draft_id is not None:
                         self.store.purge_message(draft_id)
-                except Exception as exc:
-                    QMessageBox.warning(dlg, "HMS-EMAIL", tr(f"Lỗi gửi SMTP: {exc}", f"SMTP error: {exc}", f"SMTP 전송 오류: {exc}", lang=self._lang))
-                    return
-            elif mode == "draft":
-                if draft_id is not None:
-                    self.store.update_message(
-                        draft_id,
-                        folder="Drafts",
-                        subject=sub_in.text().strip() or "(No Subject)",
-                        sender=sender,
-                        recipients=to_in.text().strip(),
-                        cc=cc_in.text().strip(),
-                        bcc=bcc_in.text().strip(),
-                        importance=imp_val,
-                        body=body_payload,
-                        is_html=use_html,
-                        attachments=att_names,
-                    )
-                    self.store.store_attachment_files(draft_id, att_paths)
                 else:
-                    new_id = self.store.add_message(
-                        folder="Drafts",
-                        subject=sub_in.text().strip() or "(No Subject)",
-                        sender=sender,
-                        recipients=to_in.text().strip(),
-                        cc=cc_in.text().strip(),
-                        bcc=bcc_in.text().strip(),
-                        importance=imp_val,
-                        body=body_payload,
-                        is_html=use_html,
-                        attachments=att_names,
-                    )
-                    self.store.store_attachment_files(new_id, att_paths)
-            else:
-                if draft_id is not None:
-                    self.store.update_message(
-                        draft_id,
-                        folder="Sent",
-                        subject=sub_in.text().strip() or "(No Subject)",
-                        sender=sender,
-                        recipients=to_in.text().strip(),
-                        cc=cc_in.text().strip(),
-                        bcc=bcc_in.text().strip(),
-                        importance=imp_val,
-                        body=body_payload,
-                        is_html=use_html,
-                        attachments=att_names,
-                    )
-                    self.store.store_attachment_files(draft_id, att_paths)
+                    _keep("Drafts" if mode == "draft" else "Sent", draft_id)
+            except Exception as exc:
+                if mode == "smtp":
+                    text = tr(f"Lỗi gửi SMTP: {exc}", f"SMTP error: {exc}", f"SMTP 전송 오류: {exc}", lang=l)
                 else:
-                    new_id = self.store.add_message(
-                        folder="Sent",
-                        subject=sub_in.text().strip() or "(No Subject)",
-                        sender=sender,
-                        recipients=to_in.text().strip(),
-                        cc=cc_in.text().strip(),
-                        bcc=bcc_in.text().strip(),
-                        importance=imp_val,
-                        body=body_payload,
-                        is_html=use_html,
-                        attachments=att_names,
-                    )
-                    self.store.store_attachment_files(new_id, att_paths)
+                    text = tr("CHƯA LƯU được thư: ", "The mail was NOT saved: ", "메일을 저장하지 못했습니다: ", lang=l) + explain_file_error(exc, l)
+                self._warn(text, dlg)
+                return False
+            _drop_autosaved()
             dlg.accept()
+            if after:
+                self._warn(after.strip())
             self._refresh_mail()
+            return True
+
+        def _may_close() -> bool:
+            if _state() != first_state:
+                box = QMessageBox(dlg)
+                box.setWindowTitle("HMS-EMAIL")
+                box.setIcon(QMessageBox.Icon.Warning)
+                box.setText(tr("Thư này chưa được gửi. Bạn có muốn giữ lại không?", "This mail was not sent. Do you want to keep it?", "이 메일은 아직 보내지 않았습니다. 보관하시겠습니까?", lang=l))
+                keep_b = box.addButton(tr("Lưu Thư nháp", "Save Draft", "임시 저장", lang=l), QMessageBox.ButtonRole.AcceptRole)
+                drop_b = box.addButton(tr("Bỏ thư", "Discard", "삭제", lang=l), QMessageBox.ButtonRole.DestructiveRole)
+                back_b = box.addButton(tr("Viết tiếp", "Continue Writing", "계속 작성", lang=l), QMessageBox.ButtonRole.RejectRole)
+                box.setDefaultButton(keep_b)
+                box.setEscapeButton(back_b)
+                box.exec()
+                if box.clickedButton() is keep_b:
+                    _do_send("draft")
+                    return False  # saved and closed, or still open because it failed
+                if box.clickedButton() is not drop_b:
+                    return False
+            _drop_autosaved()
+            return True
 
         send_smtp.clicked.connect(lambda: _do_send("smtp"))
         save_draft_btn.clicked.connect(lambda: _do_send("draft"))
@@ -1438,7 +1640,52 @@ class OutlokMainWindow(OfficeAppMainWindow):
         row.addWidget(save_draft_btn)
         row.addWidget(save_sent_btn)
         vl.addLayout(row)
+        first_state = saved_state = _state()
+        dlg.may_close = _may_close
+        autosave = QTimer(dlg)
+        autosave.timeout.connect(_autosave)
+        autosave.start(60_000)
         dlg.exec()
+        autosave.stop()
+
+    def _stored_attachments(self, msg: dict[str, Any]) -> list[tuple[str, Path | None]]:
+        return [(name, self.store.get_attachment_path(int(msg["id"]), name)) for name in _attachment_names(msg)]
+
+    def _answer_mail(self, cur: dict[str, Any], cmd_id: str) -> None:
+        """Open the compose window for a reply, a reply to everyone or a forward of ``cur``."""
+        forward = cmd_id == "ol.forward"
+        lines = [tr("--- Thư gốc ---", "--- Original Message ---", "--- 원본 메시지 ---", lang=self._lang)]
+        for label, key in (
+            (tr("Từ", "From", "보낸 사람", lang=self._lang), "sender"),
+            (tr("Tới", "To", "받는 사람", lang=self._lang), "recipients"),
+            ("CC", "cc"),
+            (tr("Ngày", "Date", "날짜", lang=self._lang), "sent_at"),
+            (tr("Tiêu đề", "Subject", "제목", lang=self._lang), "subject"),
+        ):
+            if cur.get(key):
+                lines.append(f"{label}: {cur[key]}")
+        body = str(cur.get("body") or "")
+        quoted = {"html_prefill": "<p><br></p><p>" + "<br>".join(map(html.escape, lines)) + "</p>" + body} if cur.get("is_html") else {}
+        text = "\n\n" + "\n".join(lines) + "\n\n" + body
+        subject = str(cur.get("subject") or "")
+        prefix = "Fwd: " if forward else "Re: "
+        if not subject.lower().startswith(prefix.lower()):
+            subject = prefix + subject
+        to = cc = ""
+        if cmd_id == "ol.reply_all":
+            own = str((self.store.get_account() or {}).get("email") or "")
+            to, cc = reply_all_addresses(str(cur.get("sender") or ""), str(cur.get("recipients") or ""), str(cur.get("cc") or ""), own)
+        elif not forward:
+            to = str(cur.get("sender") or "")
+        self._compose_dialog(
+            to,
+            subject,
+            text,
+            cc_prefill=cc,
+            attached=self._stored_attachments(cur) if forward else None,
+            in_reply_to="" if forward else self._message_id(cur),
+            **quoted,
+        )
 
     def _account_dialog(self) -> None:
         l = self._lang
@@ -1469,6 +1716,17 @@ class OutlokMainWindow(OfficeAppMainWindow):
         fl.addRow(tr("Mật khẩu (lưu DPAPI):", "Password (DPAPI encrypted):", "비밀번호 (DPAPI 암호화):", lang=l), pw_in)
         fl.addRow(tr("Chữ ký tự động:", "Auto-Signature:", "자동 서명:", lang=l), sig_in)
         fl.addRow("", ssl_chk)
+        own_cert_chk = QCheckBox(tr("Chấp nhận chứng chỉ tự ký", "Accept a self-signed certificate", "자체 서명 인증서 허용", lang=l), dlg)
+        own_cert_chk.setChecked(bool(acc.get("allow_own_cert", 0)))
+        own_cert_chk.setToolTip(
+            tr(
+                "Chỉ bật cho máy chủ riêng của công ty, sau khi đã hỏi người quản trị.\nChứng chỉ gặp ở lần kết nối đầu tiên sẽ được ghi nhớ; chứng chỉ khác sẽ bị từ chối.",
+                "Only for your company's own server, after asking its administrator.\nThe certificate of the first connection is remembered; any other is refused.",
+                "관리자에게 확인한 회사 자체 서버에만 사용하세요.\n첫 연결의 인증서를 기억하고 다른 인증서는 거부합니다.",
+                lang=l,
+            )
+        )
+        fl.addRow("", own_cert_chk)
         ok = QPushButton(tr("Lưu tài khoản", "Save Account", "계정 저장", lang=l), dlg)
         ok.setProperty("accent", True)
         ok.clicked.connect(dlg.accept)
@@ -1483,6 +1741,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 pw_in.text(),
                 use_ssl=ssl_chk.isChecked(),
                 signature=sig_in.toPlainText().strip(),
+                allow_own_cert=own_cert_chk.isChecked(),
             )
 
     def _add_rule_dialog(self) -> None:
@@ -1604,12 +1863,12 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 ans = QMessageBox.question(
                     self,
                     tr("Cảnh báo trùng lịch hẹn", "Schedule Conflict Warning", "일정 충돌 경고", lang=l),
-                    tr(
+                    _box_text(tr(
                         f"Khung giờ này bị trùng với: {c_titles}.\nBạn vẫn muốn lưu sự kiện?",
                         f"This time overlaps with: {c_titles}.\nSave event anyway?",
                         f"다음 일정과 겹칩니다: {c_titles}.\n그래도 저장할까요?",
                         lang=l,
-                    ),
+                    )),
                 )
                 if ans != QMessageBox.StandardButton.Yes:
                     return
@@ -1761,12 +2020,12 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 ans = QMessageBox.question(
                     self,
                     tr("Xoá lịch lặp", "Delete Repeating Event", "반복 일정 삭제", lang=self._lang),
-                    tr(
+                    _box_text(tr(
                         f"Xoá tất cả các lần lặp của “{name}”?",
                         f"Delete every occurrence of “{name}”?",
                         f"“{name}”의 모든 반복 일정을 삭제할까요?",
                         lang=self._lang,
-                    ),
+                    )),
                 )
                 if ans != QMessageBox.StandardButton.Yes:
                     return
@@ -1835,25 +2094,41 @@ class OutlokMainWindow(OfficeAppMainWindow):
         if it is None:
             return
         cid = it.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(cid, int):
+        contact = self.store.get_contact(cid) if isinstance(cid, int) else None
+        if contact is None:
             return
         l = self._lang
         dlg = QDialog(self)
         dlg.setWindowTitle(tr("Sửa Liên hệ", "Edit Contact", "연락처 편집", lang=l))
         fl = QFormLayout(dlg)
-        vals = [self.contacts_table.item(row, c).text() if self.contacts_table.item(row, c) else "" for c in range(5)]
-        n_in, e_in, p_in, o_in, t_in = (QLineEdit(v, dlg) for v in vals)
+        keys = ("full_name", "email", "phone", "org", "title", "address", "birthday")
+        n_in, e_in, p_in, o_in, t_in, a_in, b_in = (QLineEdit(str(contact[k] or ""), dlg) for k in keys)
+        nt_in = QPlainTextEdit(str(contact["notes"] or ""), dlg)
+        nt_in.setFixedHeight(64)
         fl.addRow(tr("Họ tên:", "Full name:", "이름:", lang=l), n_in)
         fl.addRow("Email:", e_in)
         fl.addRow(tr("SĐT:", "Phone:", "전화:", lang=l), p_in)
         fl.addRow(tr("Công ty:", "Company:", "회사:", lang=l), o_in)
         fl.addRow(tr("Chức danh:", "Title:", "직함:", lang=l), t_in)
+        fl.addRow(tr("Địa chỉ:", "Address:", "주소:", lang=l), a_in)
+        fl.addRow(tr("Ngày sinh:", "Birthday:", "생일:", lang=l), b_in)
+        fl.addRow(tr("Ghi chú:", "Notes:", "메모:", lang=l), nt_in)
         ok = QPushButton(tr("Cập nhật", "Update", "업데이트", lang=l), dlg)
         ok.setProperty("accent", True)
         ok.clicked.connect(dlg.accept)
         fl.addRow(ok)
         if dlg.exec() == QDialog.DialogCode.Accepted and n_in.text().strip():
-            self.store.update_contact(cid, n_in.text().strip(), e_in.text().strip(), p_in.text().strip(), o_in.text().strip(), t_in.text().strip())
+            self.store.update_contact(
+                cid,
+                n_in.text(),
+                e_in.text(),
+                p_in.text(),
+                o_in.text(),
+                t_in.text(),
+                address=a_in.text(),
+                notes=nt_in.toPlainText(),
+                birthday=b_in.text(),
+            )
             self._refresh_contacts()
 
     def _delete_selected_contact(self) -> None:
@@ -2236,14 +2511,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
             if self._cur_msg_id is not None:
                 cur = next((m for m in self._cur_msgs if m["id"] == self._cur_msg_id), None)
                 if cur:
-                    hdr = tr("--- Thư gốc ---", "--- Original Message ---", "--- 원본 메시지 ---", lang=self._lang)
-                    if cmd_id == "ol.forward":
-                        self._compose_dialog("", f"Fwd: {cur['subject']}", f"\n\n{hdr}\n{cur['body']}")
-                    elif cmd_id == "ol.reply_all":
-                        all_to = ", ".join(p for p in (cur.get("sender", ""), cur.get("recipients", "")) if p)
-                        self._compose_dialog(all_to, f"Re: {cur['subject']}", f"\n\n{hdr}\n{cur['body']}")
-                    else:
-                        self._compose_dialog(cur["sender"], f"Re: {cur['subject']}", f"\n\n{hdr}\n{cur['body']}")
+                    self._answer_mail(cur, cmd_id)
         elif cmd_id == "ol.mark_unread":
             mids = self.selected_message_ids()
             if mids:
@@ -2300,19 +2568,8 @@ class OutlokMainWindow(OfficeAppMainWindow):
             self.set_reading_pane_mode(nxt)
             lbl = {"right": tr("Phải", "Right", "오른쪽", lang=self._lang), "bottom": tr("Dưới", "Bottom", "아래쪽", lang=self._lang), "off": tr("Tắt", "Off", "끄기", lang=self._lang)}[nxt]
             self.status_left.setText(tr(f"Khung đọc thư: {lbl}", f"Reading Pane: {lbl}", f"읽기 창: {lbl}", lang=self._lang))
-        elif cmd_id == "ol.sync":
-            try:
-                cnt = self.store.sync_imap()
-                self._refresh_mail()
-                self.status_left.setText(
-                    tr(f"Đã tải {cnt} thư qua IMAP", f"Synced {cnt} IMAP message(s)", f"IMAP 메일 {cnt}개 동기화됨", lang=self._lang)
-                )
-            except Exception as exc:
-                QMessageBox.information(
-                    self,
-                    "HMS-EMAIL",
-                    tr(f"Đồng bộ IMAP: {exc}", f"IMAP Sync: {exc}", f"IMAP 동기화: {exc}", lang=self._lang),
-                )
+        elif cmd_id in ("ol.sync", "ol.load_older"):
+            self._receive_mail(older=cmd_id == "ol.load_older")
         elif cmd_id == "ol.delete":
             mids = self.selected_message_ids()
             if mids:
@@ -2351,6 +2608,72 @@ class OutlokMainWindow(OfficeAppMainWindow):
             self._add_rule_dialog()
         elif cmd_id == "ol.account":
             self._account_dialog()
+
+    def _receive_mail(self, *, older: bool = False) -> None:
+        def progress(done: int, total: int) -> None:
+            self.status_left.setText(tr(f"Đang tải thư {done + 1}/{total}...", f"Receiving mail {done + 1}/{total}...", f"메일 받는 중 {done + 1}/{total}...", lang=self._lang))
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            got = self.store.sync_imap(older=older, progress=progress)
+            problem = ""
+        except Exception as exc:
+            problem = tr(f"Đồng bộ IMAP: {exc}", f"IMAP Sync: {exc}", f"IMAP 동기화: {exc}", lang=self._lang)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._refresh_mail()  # also after a break: what came before it is there
+        if problem:
+            self.status_left.setText(tr("Nhận thư chưa xong", "Receiving mail did not finish", "메일 받기가 완료되지 않았습니다", lang=self._lang))
+            QMessageBox.information(self, "HMS-EMAIL", _box_text(problem))
+            return
+        text = tr(f"Đã tải {got.new} thư mới", f"{got.new} new message(s)", f"새 메일 {got.new}개", lang=self._lang)
+        if got.older_left:
+            text += tr(
+                " — trên máy chủ còn thư cũ hơn (Gửi / Nhận → Tải thư cũ hơn)",
+                " — older mail is still on the server (Send / Receive → Load Older Mail)",
+                " — 서버에 이전 메일이 더 있습니다 (보내기/받기 → 이전 메일 받기)",
+                lang=self._lang,
+            )
+        if got.missed:
+            text += tr(f" — {got.missed} thư chưa tải được, sẽ thử lại", f" — {got.missed} not received, will be tried again", f" — {got.missed}개는 받지 못해 다시 시도합니다", lang=self._lang)
+        self.status_left.setText(text)
+
+    def _check_reminders(self) -> None:
+        """Show a small window for each event whose reminder time has come."""
+        if not self.isVisible():
+            return
+        l = self._lang
+        for ev in self.store.due_reminders():
+            key = str(ev["reminder_key"])
+            if key in self._reminder_dialogs:
+                continue
+            dlg = QDialog(self)
+            dlg.setWindowTitle(tr("🔔 Nhắc lịch — HMS-EMAIL", "🔔 Reminder — HMS-EMAIL", "🔔 알림 — HMS-EMAIL", lang=l))
+            vl = QVBoxLayout(dlg)
+            place = f"\n{ev['location']}" if ev.get("location") else ""
+            lbl = QLabel(f"{ev['summary']}\n{str(ev['dtstart']).replace('T', ' ')[:16]}{place}", dlg)
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
+            vl.addWidget(lbl)
+            row = QHBoxLayout()
+            later_b = QPushButton(tr("Nhắc lại sau 5 phút", "Remind me in 5 minutes", "5분 후 다시 알림", lang=l), dlg)
+            close_b = QPushButton(tr("Đóng", "Close", "닫기", lang=l), dlg)
+            later_b.clicked.connect(lambda _c=False, d=dlg: d.done(2))
+            close_b.clicked.connect(dlg.reject)
+            row.addWidget(later_b)
+            row.addWidget(close_b)
+            vl.addLayout(row)
+            dlg.finished.connect(lambda result, k=key: self._reminder_answered(k, again=result == 2))
+            self._reminder_dialogs[key] = dlg
+            dlg.show()
+            QApplication.beep()
+            QApplication.alert(self)
+
+    def _reminder_answered(self, key: str, *, again: bool) -> None:
+        self.store.settle_reminder(key, _dt.datetime.now() + _dt.timedelta(minutes=5) if again else None)
+        dlg = self._reminder_dialogs.pop(key, None)
+        if dlg is not None:
+            dlg.deleteLater()
 
     def on_load_file(self, path: Path) -> None:
         ext = path.suffix.lower()
@@ -2391,7 +2714,11 @@ class OutlokMainWindow(OfficeAppMainWindow):
         )
         if not chosen:
             return False
-        self.store.export_eml_file(self._cur_msg_id, Path(chosen))
+        try:
+            self.store.export_eml_file(self._cur_msg_id, Path(chosen))
+        except OSError as exc:
+            self._report_file_error(tr("CHƯA LƯU ĐƯỢC tệp", "The file was NOT SAVED", "파일이 저장되지 않았습니다", lang=self._lang), Path(chosen), exc)
+            return False
         self.status_left.setText(tr(f"Đã lưu {Path(chosen).name}", f"Saved {Path(chosen).name}", f"{Path(chosen).name} 저장됨", lang=self._lang))
         self.close_backstage()
         return True
@@ -3720,6 +4047,8 @@ class OutlokMainWindow(OfficeAppMainWindow):
             org_filter=org_filter,
         )
 
-    def closeEvent(self, event: object) -> None:
+    def on_window_closed(self) -> None:
+        self._reminder_timer.stop()
+        for dlg in self._reminder_dialogs.values():
+            dlg.blockSignals(True)  # not answered, so it comes again next time
         self.store.close()
-        super().closeEvent(event)

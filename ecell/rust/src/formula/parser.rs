@@ -937,6 +937,160 @@ fn shift_formula_impl(formula: &str, dr: i32, dc: i32, opts: ShiftAxisOpts<'_>) 
     out
 }
 
+/// Cells cut from `src_sheet` (`rows`, `cols`, inclusive) and pasted `(dr, dc)` further on `dst_sheet`.
+#[derive(Debug, Clone, Copy)]
+pub struct MovedBlock<'a> {
+    pub src_sheet: &'a str,
+    pub rows: (u32, u32),
+    pub cols: (u16, u16),
+    pub dst_sheet: &'a str,
+    pub dr: i32,
+    pub dc: i32,
+}
+
+/// Makes a formula follow moved cells, as Excel does after Cut and Paste: a reference that lies
+/// wholly in the block points to its new place, `$` or not; every other one keeps its target.
+/// `sheet` is the sheet the formula was on and `new_sheet` the one it is on after the move.
+pub fn move_formula_refs(
+    formula: &str,
+    sheet: &str,
+    new_sheet: &str,
+    block: MovedBlock<'_>,
+) -> String {
+    let Some(body) = formula.strip_prefix('=') else {
+        return formula.to_string();
+    };
+    let Ok(tokens) = tokenize(body) else {
+        return formula.to_string();
+    };
+    let row_in = |r: u32| (block.rows.0..=block.rows.1).contains(&r);
+    let col_in = |c: u16| (block.cols.0..=block.cols.1).contains(&c);
+    let move_row = |r: u32| (r as i64 + block.dr as i64) as u32;
+    let move_col = |c: u16| (c as i64 + block.dc as i64) as u16;
+    let move_ref = |c: RefCoord| RefCoord {
+        row: move_row(c.row),
+        col: move_col(c.col),
+        ..c
+    };
+
+    let mut out = String::from("=");
+    let mut cursor = 0usize;
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        // `[Book]Sheet!A1` is in another file.
+        if matches!(tokens[idx].kind, TokenKind::BracketGroup(_)) {
+            idx += 1;
+            if tokens
+                .get(idx)
+                .is_some_and(|t| is_sheet_name_token(&t.kind))
+            {
+                if let Some(after) = match_sheet_prefix(&tokens, idx) {
+                    idx = after + 1;
+                }
+            }
+            continue;
+        }
+        let first = idx;
+        let mut at = idx;
+        let mut named = None;
+        if let Some(after) = match_sheet_prefix(&tokens, idx) {
+            named = (after == idx + 2)
+                .then(|| single_sheet_name_from_token(body, &tokens[idx]))
+                .flatten();
+            at = after;
+            if named.is_none() || at >= tokens.len() {
+                idx = after + 1;
+                continue;
+            }
+        }
+        let from = named.as_deref().unwrap_or(sheet);
+        let pair = match_colon_pair(&tokens, at).map(|(_, rhs)| rhs);
+        let on_src = from.eq_ignore_ascii_case(block.src_sheet);
+        // `(last token, first corner, second corner, moved)`
+        let mut found: Option<(usize, String, Option<String>, bool)> = None;
+        if let Some(rhs) = pair {
+            let (a, b) = (&tokens[at], &tokens[rhs]);
+            if let (Some(c1), Some(c2)) =
+                (parse_ref_coord_from_token(a), parse_ref_coord_from_token(b))
+            {
+                let moved =
+                    on_src && row_in(c1.row) && row_in(c2.row) && col_in(c1.col) && col_in(c2.col);
+                let (c1, c2) = if moved {
+                    (move_ref(c1), move_ref(c2))
+                } else {
+                    (c1, c2)
+                };
+                found = Some((rhs, format_ref_coord(c1), Some(format_ref_coord(c2)), moved));
+            } else if let (Some((c1, a1)), Some((c2, a2))) =
+                (parse_col_token(a), parse_col_token(b))
+            {
+                let moved = on_src && block.rows == (0, MAX_ROWS - 1) && col_in(c1) && col_in(c2);
+                let (c1, c2) = if moved {
+                    (move_col(c1), move_col(c2))
+                } else {
+                    (c1, c2)
+                };
+                found = Some((rhs, format_col(c1, a1), Some(format_col(c2, a2)), moved));
+            } else if let (Some((r1, a1)), Some((r2, a2))) =
+                (parse_row_token(a), parse_row_token(b))
+            {
+                let moved = on_src && block.cols == (0, MAX_COLS - 1) && row_in(r1) && row_in(r2);
+                let (r1, r2) = if moved {
+                    (move_row(r1), move_row(r2))
+                } else {
+                    (r1, r2)
+                };
+                found = Some((rhs, format_row(r1, a1), Some(format_row(r2, a2)), moved));
+            }
+        } else if let Some(c) = parse_ref_coord_from_token(&tokens[at]) {
+            let called = next_non_ws(&tokens, at + 1)
+                .is_some_and(|j| matches!(tokens[j].kind, TokenKind::LParen | TokenKind::Bang));
+            if !called {
+                let moved = on_src && row_in(c.row) && col_in(c.col);
+                let c = if moved { move_ref(c) } else { c };
+                found = Some((at, format_ref_coord(c), None, moved));
+            }
+        }
+        let Some((last, a, b, moved)) = found else {
+            idx = at + 1;
+            continue;
+        };
+        idx = last + 1;
+        let to = if moved { block.dst_sheet } else { from };
+        let same_place = named.is_some() || to.eq_ignore_ascii_case(new_sheet);
+        if !moved && same_place {
+            continue;
+        }
+        let (start, end) = (tokens[first].span.start, tokens[last].span.end);
+        out.push_str(&body[cursor..start]);
+        if named.is_some() || !to.eq_ignore_ascii_case(new_sheet) {
+            out.push_str(&quoted_sheet_name(to));
+            out.push('!');
+        }
+        out.push_str(&a);
+        if let Some(b) = b {
+            out.push(':');
+            out.push_str(&b);
+        }
+        cursor = end;
+    }
+    out.push_str(&body[cursor..]);
+    out
+}
+
+fn quoted_sheet_name(name: &str) -> String {
+    let letters = name.chars().take_while(char::is_ascii_alphabetic).count();
+    let rest_is_digits = name[letters..].bytes().all(|b| b.is_ascii_digit());
+    let plain = name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && !name.starts_with(|c: char| c.is_numeric())
+        && !(letters <= 3 && rest_is_digits);
+    if plain {
+        name.to_string()
+    } else {
+        format!("'{}'", name.replace('\'', "''"))
+    }
+}
+
 fn next_non_ws(tokens: &[Token], mut i: usize) -> Option<usize> {
     while i < tokens.len() {
         if !matches!(tokens[i].kind, TokenKind::Whitespace) {

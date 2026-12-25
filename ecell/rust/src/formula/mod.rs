@@ -32,11 +32,12 @@ pub use eval::{
 };
 pub use parser::{
     a1_formula_to_r1c1, decompile_r1c1_fallback_to_a1, escape_structured_ref_name,
-    expr_references_external_book, format_structured_ref, normalize_ooxml_xlpm_formula,
-    parse_defined_name_formula, parse_formula, parse_ooxml_formula, qualify_ooxml_future_functions,
-    qualify_structured_refs_for_ooxml, r1c1_formula_to_a1, rewrite_external_workbook_refs,
-    rewrite_structured_ref_column_name, rewrite_structured_ref_table_name, shift_formula,
-    shift_formula_cols_ge, shift_formula_rows_ge, shift_formula_structural,
+    expr_references_external_book, format_structured_ref, move_formula_refs,
+    normalize_ooxml_xlpm_formula, parse_defined_name_formula, parse_formula, parse_ooxml_formula,
+    qualify_ooxml_future_functions, qualify_structured_refs_for_ooxml, r1c1_formula_to_a1,
+    rewrite_external_workbook_refs, rewrite_structured_ref_column_name,
+    rewrite_structured_ref_table_name, shift_formula, shift_formula_cols_ge, shift_formula_rows_ge,
+    shift_formula_structural, MovedBlock,
 };
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

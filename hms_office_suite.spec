@@ -20,6 +20,12 @@ from PyInstaller.utils.win32.versioninfo import (
 
 SPEC_ROOT = Path(SPECPATH).resolve()
 
+# HMS-EDATA calculates with the core of HMS-ECELL: take the one just built, not whatever this Python has installed.
+ECELL_STAGE = SPEC_ROOT / "ecell" / "build" / "wheel_stage"
+if not (ECELL_STAGE / "hms_excel_core").is_dir():
+    raise SystemExit(f"HMS-ECELL core missing at {ECELL_STAGE}; run scripts\\package_suite.bat without SKIP_ECELL_BUILD")
+sys.path.insert(0, str(ECELL_STAGE))
+
 _SUITE_APPS = [
     ("hms-esuite", SPEC_ROOT / "hms_office" / "hub" / "__main__.py", "hms_esuite.ico", "HMS-ESUITE Productivity Suite Hub"),
     ("hms-edoc", SPEC_ROOT / "hms_office" / "werd" / "__main__.py", "hms_edoc.ico", "HMS-EDOC Word Processor"),
@@ -36,8 +42,8 @@ def _make_version_info(exe_stem: str, description: str) -> VSVersionInfo:
     """Build native Windows RT_VERSION (VS_VERSION_INFO) resource matching Office 16 binaries."""
     return VSVersionInfo(
         ffi=FixedFileInfo(
-            filevers=(0, 1, 1, 0),
-            prodvers=(0, 1, 1, 0),
+            filevers=(0, 1, 2, 0),
+            prodvers=(0, 1, 2, 0),
             mask=0x3F,
             flags=0x0,
             OS=0x40004,
@@ -53,12 +59,12 @@ def _make_version_info(exe_stem: str, description: str) -> VSVersionInfo:
                         [
                             StringStruct("CompanyName", "HMS Engineering"),
                             StringStruct("FileDescription", description),
-                            StringStruct("FileVersion", "0.1.1.0"),
+                            StringStruct("FileVersion", "0.1.2.0"),
                             StringStruct("InternalName", exe_stem),
                             StringStruct("LegalCopyright", "Copyright (C) 2026 HMS Engineering"),
                             StringStruct("OriginalFilename", f"{exe_stem}.exe"),
                             StringStruct("ProductName", "HMS-ESUITE"),
-                            StringStruct("ProductVersion", "0.1.1.0"),
+                            StringStruct("ProductVersion", "0.1.2.0"),
                         ],
                     )
                 ]
@@ -157,7 +163,7 @@ _PRIMARY_ENTRY = _SUITE_APPS[0][1].resolve()
 
 a = Analysis(
     [str(_PRIMARY_ENTRY)],
-    pathex=[str(SPEC_ROOT)],
+    pathex=[str(ECELL_STAGE), str(SPEC_ROOT)],
     binaries=binaries,
     datas=datas,
     hiddenimports=sorted(set(hiddenimports)),

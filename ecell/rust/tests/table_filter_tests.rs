@@ -2919,15 +2919,33 @@ fn test_shift_rows_below_table_and_sheet_autofilter_and_remove_duplicates_shrink
         .is_row_filter_hidden(10)
         .unwrap());
 
-    // Straddling ExcelTable (start_row=9 inside 8..=10) rejects cleanly
-    assert!(matches!(
-        hist.execute(
-            Box::new(ShiftRowsBelowCommand::new("Sheet1", 9, 2)),
-            &mut wb
-        ),
-        Err(GridError::InvalidDataTool(_))
-    ));
-    // Overlapping deleted zone (start_row=12, delta=-3 => del_start=9..12 overlaps 8..=10) rejects cleanly
+    // Rows inserted among the data rows stretch the table, as in Excel; undo brings it back
+    hist.execute(
+        Box::new(ShiftRowsBelowCommand::new("Sheet1", 9, 2)),
+        &mut wb,
+    )
+    .unwrap();
+    let lower = |wb: &Workbook| {
+        let tbl = wb.sheet("Sheet1").unwrap().table_by_name("LowerTbl");
+        let tbl = tbl.unwrap().clone();
+        assert_eq!(tbl.auto_filter.unwrap().range, tbl.range);
+        (tbl.range.0.row, tbl.range.1.row)
+    };
+    let hidden = |wb: &Workbook| {
+        let mut rows: Vec<u32> = wb
+            .sheet("Sheet1")
+            .unwrap()
+            .filter_hidden_rows()
+            .iter()
+            .copied()
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
+    assert_eq!((lower(&wb), hidden(&wb)), ((8, 12), vec![12]));
+    assert!(hist.undo(&mut wb).unwrap());
+    assert_eq!((lower(&wb), hidden(&wb)), ((8, 10), vec![10]));
+    // Deleting every data row (start_row=12, delta=-3 => del_start=9..12 of 8..=10) rejects cleanly
     assert!(matches!(
         hist.execute(
             Box::new(ShiftRowsBelowCommand::new("Sheet1", 12, -3)),
@@ -3084,21 +3102,45 @@ fn test_shift_rows_below_table_and_sheet_autofilter_and_remove_duplicates_shrink
         )
         .unwrap();
 
-    // Straddling & deleted-zone sheet AutoFilter reject cleanly
-    assert!(matches!(
-        hist_af.execute(
+    // Rows inserted or deleted inside a filtered range stretch or shrink it, as in Excel
+    let af_rows = |wb: &Workbook| {
+        let af = wb.sheet("Sheet1").unwrap().auto_filter().unwrap().clone();
+        let sort = af.sort_state.unwrap().range;
+        (af.range.0.row, af.range.1.row, sort.0.row, sort.1.row)
+    };
+    let hidden_before = hidden(&wb_af);
+    hist_af
+        .execute(
             Box::new(ShiftRowsBelowCommand::new("Sheet1", 7, 2)),
-            &mut wb_af
-        ),
-        Err(GridError::InvalidDataTool(_))
-    ));
-    assert!(matches!(
-        hist_af.execute(
+            &mut wb_af,
+        )
+        .unwrap();
+    assert_eq!(af_rows(&wb_af), (5, 11, 6, 11));
+    assert!(!hidden(&wb_af).contains(&7) && !hidden(&wb_af).contains(&8));
+    assert!(hist_af.undo(&mut wb_af).unwrap());
+    assert_eq!(af_rows(&wb_af), (5, 9, 6, 9));
+    assert_eq!(hidden(&wb_af), hidden_before);
+    hist_af
+        .execute(
             Box::new(ShiftRowsBelowCommand::new("Sheet1", 11, -3)),
-            &mut wb_af
-        ),
-        Err(GridError::InvalidDataTool(_))
-    ));
+            &mut wb_af,
+        )
+        .unwrap();
+    assert_eq!(af_rows(&wb_af), (5, 7, 6, 7));
+    assert!(hist_af.undo(&mut wb_af).unwrap());
+    assert_eq!(af_rows(&wb_af), (5, 9, 6, 9));
+    assert_eq!(hidden(&wb_af), hidden_before);
+    // Without its header row the filter is gone
+    hist_af
+        .execute(
+            Box::new(ShiftRowsBelowCommand::new("Sheet1", 6, -1)),
+            &mut wb_af,
+        )
+        .unwrap();
+    assert!(wb_af.sheet("Sheet1").unwrap().auto_filter().is_none());
+    assert!(hidden(&wb_af).is_empty());
+    assert!(hist_af.undo(&mut wb_af).unwrap());
+    assert_eq!(hidden(&wb_af), hidden_before);
 
     // Shift sheet AutoFilter from 5..=9 -> 7..=11
     hist_af

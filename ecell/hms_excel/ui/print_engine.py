@@ -589,7 +589,7 @@ def render_print_page_to_painter(
 
     r_min, r_max = min(rows), max(rows)
     c_min, c_max = min(cols), max(cols)
-    styled_entries = bridge.iter_styled_cells(r_min, c_min, r_max, c_max, sheet=sheet)
+    styled_entries = bridge.iter_shown_cells(r_min, c_min, r_max, c_max, sheet=sheet)
     styled_map = {
         (int(r), int(c)): (disp, num_v, int(sid), crgb, vkind)
         for r, c, disp, num_v, sid, crgb, vkind in styled_entries

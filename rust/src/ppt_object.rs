@@ -11,6 +11,7 @@ use std::io::Cursor;
 use serde::{Deserialize, Serialize};
 use zip::ZipArchive;
 
+use crate::ppt_inherit::clean;
 use crate::ppt_keep::{self, PptTemplatePart};
 use crate::ppt_ooxml::PptElement;
 use crate::xml_util::{escape, Item, Node};
@@ -52,13 +53,13 @@ pub struct PptObjectRel {
 type Files = Vec<(String, Vec<u8>)>;
 
 /// Position, size, rotation and flips of an element.
-fn frame(el: &PptElement) -> [f64; 7] {
+pub fn frame(el: &PptElement) -> [f64; 7] {
     let flip = |on| if on { 1.0 } else { 0.0 };
     let [h, v] = [flip(el.flip_h), flip(el.flip_v)];
     [el.x_pt, el.y_pt, el.w_pt, el.h_pt, el.rotation_deg, h, v]
 }
 
-fn graphic_uri(shape: &Node) -> &str {
+pub fn graphic_uri(shape: &Node) -> &str {
     shape
         .at(&["a:graphic", "a:graphicData"])
         .and_then(|d| d.attr("uri"))
@@ -560,10 +561,10 @@ impl PptObject {
             if let Some(c_nv) = c_nv_pr(shape) {
                 c_nv.set_attr("id", &shape_id.to_string());
                 if !el.name.trim().is_empty() {
-                    c_nv.set_attr("name", el.name.trim());
+                    c_nv.set_attr("name", &clean(el.name.trim()));
                 }
                 if !el.alt_text.is_empty() {
-                    c_nv.set_attr("descr", &el.alt_text);
+                    c_nv.set_attr("descr", &clean(&el.alt_text));
                 }
                 c_nv.attrs.retain(|(name, _)| name != "hidden");
                 if el.hidden {

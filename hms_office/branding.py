@@ -9,8 +9,10 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from hms_office.common.runtime_paths import portable_data_root, write_small_json
+
 SUITE_BRAND_NAME = "HMS-ESUITE"
-SUITE_VERSION = "0.1.1"
+SUITE_VERSION = "0.1.2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +34,7 @@ class AppBrandSpec:
     module_entry: str
     prog_id: str
     default_doc_title: str
+    refused_extensions: tuple[str, ...] = ()  # only opened to say why the program cannot read them
 
 
 APP_SPECS: tuple[AppBrandSpec, ...] = (
@@ -132,7 +135,8 @@ APP_SPECS: tuple[AppBrandSpec, ...] = (
         accent_tint="#F9EAEB",
         exe_name="hms-edata.exe",
         icon_filename="hms_edata.ico",
-        extensions=(".hdb", ".sqlite", ".db", ".accdb", ".mdb"),
+        extensions=(".hdb", ".sqlite", ".db"),
+        refused_extensions=(".accdb", ".mdb"),
         module_entry="hms_office.axess",
         prog_id="HMSEdata.Database.1",
         default_doc_title="Database1.hdb",
@@ -321,7 +325,7 @@ def resolve_app_for_extension(path: str | Path) -> AppBrandSpec | None:
     if not ext:
         return None
     for spec in APP_SPECS:
-        if ext in spec.extensions:
+        if ext in spec.extensions or ext in spec.refused_extensions:
             return spec
     return None
 
@@ -369,6 +373,9 @@ def resolve_launch_command(
 
 def suite_data_dir() -> Path:
     """Return user roaming data directory for HMS-ESUITE shared preferences."""
+    portable = portable_data_root()
+    if portable is not None:
+        return portable
     appdata = os.environ.get("APPDATA")
     if appdata:
         return Path(appdata) / "HMS-ESUITE"
@@ -376,13 +383,8 @@ def suite_data_dir() -> Path:
 
 
 def _write_suite_recent_items(items: list[dict[str, Any]]) -> None:
-    data_dir = suite_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    mru_file = data_dir / "recent_suite.json"
     ordered = sorted(items, key=lambda x: (0 if x.get("pinned") else 1))
-    tmp = data_dir / f".recent_suite.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(ordered[:30], indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, mru_file)
+    write_small_json(suite_data_dir() / "recent_suite.json", ordered[:30])
 
 
 def record_suite_recent_file(app_key: str, file_path: str | Path, title: str | None = None) -> None:

@@ -84,7 +84,7 @@ pub fn write_ods_bytes(wb: &Workbook) -> Result<Vec<u8>, GridError> {
 /// Writes a `Workbook` to disk as an ODF 1.3 OpenDocument Spreadsheet (`.ods`).
 pub fn write_ods_path(wb: &Workbook, path: &Path) -> Result<(), GridError> {
     let bytes = write_ods_bytes(wb)?;
-    fs::write(path, bytes)?;
+    crate::safe_write::write_file(path, &bytes)?;
     Ok(())
 }
 
@@ -225,8 +225,8 @@ struct StyleParseState {
     cur_cell_style: CellStyle,
     cur_num_kind: Option<&'static str>,
     cur_num_style_name: String,
-    cur_num_min_dec: usize,
-    cur_num_has_currency: bool,
+    cur_num_format: String,
+    cur_num_text: Option<String>,
 }
 
 impl StyleParseState {
@@ -360,31 +360,118 @@ impl StyleParseState {
                     self.cur_cell_style.font.color_rgb = Some(c);
                 }
             }
-            "number-style" | "currency-style" | "percentage-style" | "date-style" => {
+            "number-style" | "currency-style" | "percentage-style" | "date-style"
+            | "time-style" | "text-style" => {
                 self.cur_num_kind = Some(match local {
-                    "currency-style" => "currency",
-                    "percentage-style" => "percent",
                     "date-style" => "date",
+                    "time-style" => "time",
+                    "text-style" => "text",
                     _ => "number",
                 });
                 self.cur_num_style_name = attr_local(e, "name")?.unwrap_or_default();
-                self.cur_num_min_dec = 0;
-                self.cur_num_has_currency = local == "currency-style";
+                self.cur_num_format.clear();
             }
-            "number" if self.cur_num_kind.is_some() => {
-                if let Some(dp) =
-                    attr_local(e, "decimal-places")?.and_then(|s| s.parse::<usize>().ok())
-                {
-                    self.cur_num_min_dec = dp.min(10);
-                }
+            _ if self.cur_num_kind.is_some() => {
+                let long = attr_local(e, "style")?.is_some_and(|v| v == "long");
+                let count = |name: &str| -> Result<Option<usize>, GridError> {
+                    Ok(attr_local(e, name)?.and_then(|v| v.parse::<usize>().ok()))
+                };
+                let pick =
+                    |short: &'static str, full: &'static str| if long { full } else { short };
+                let piece = match local {
+                    "number" | "scientific-number" => {
+                        let dec = count("decimal-places")?;
+                        let whole = count("min-integer-digits")?.unwrap_or(1);
+                        let grouped = attr_local(e, "grouping")?.is_some_and(|v| v == "true");
+                        if local == "number" && dec.is_none() && !grouped && whole <= 1 {
+                            "General".to_string()
+                        } else {
+                            let mut f = "0".repeat(whole.min(15));
+                            if grouped {
+                                while f.len() < 4 {
+                                    f.insert(0, '#');
+                                }
+                                let cut = f.len() - 3;
+                                f.insert(cut, ',');
+                            } else if f.is_empty() {
+                                f.push('#');
+                            }
+                            let dec = dec.unwrap_or(0).min(10);
+                            if dec > 0 {
+                                f.push('.');
+                                let fixed = count("min-decimal-places")?.unwrap_or(dec).min(dec);
+                                f.push_str(&"0".repeat(fixed));
+                                f.push_str(&"#".repeat(dec - fixed));
+                            }
+                            if local == "scientific-number" {
+                                let exp = count("min-exponent-digits")?.unwrap_or(2).clamp(1, 4);
+                                f.push_str("E+");
+                                f.push_str(&"0".repeat(exp));
+                            }
+                            f
+                        }
+                    }
+                    "fraction" => {
+                        let den = count("min-denominator-digits")?.unwrap_or(1).clamp(1, 3);
+                        format!("# ?/{}", "?".repeat(den))
+                    }
+                    "day" => pick("d", "dd").to_string(),
+                    "month" => {
+                        if attr_local(e, "textual")?.is_some_and(|v| v == "true") {
+                            pick("mmm", "mmmm").to_string()
+                        } else {
+                            pick("m", "mm").to_string()
+                        }
+                    }
+                    "year" => pick("yy", "yyyy").to_string(),
+                    "day-of-week" => pick("ddd", "dddd").to_string(),
+                    "hours" => pick("h", "hh").to_string(),
+                    "minutes" => pick("m", "mm").to_string(),
+                    "seconds" => {
+                        let mut f = pick("s", "ss").to_string();
+                        if let Some(dec) = count("decimal-places")?.filter(|&d| d > 0) {
+                            f.push('.');
+                            f.push_str(&"0".repeat(dec.min(3)));
+                        }
+                        f
+                    }
+                    "am-pm" => "AM/PM".to_string(),
+                    "text-content" => "@".to_string(),
+                    "text" | "currency-symbol" => {
+                        self.cur_num_text = Some(String::new());
+                        String::new()
+                    }
+                    _ => String::new(),
+                };
+                self.cur_num_format.push_str(&piece);
             }
             _ => {}
         }
         Ok(())
     }
 
+    fn handle_text(&mut self, ev: &Event<'_>) -> Result<(), GridError> {
+        match self.cur_num_text.as_mut() {
+            Some(text) => push_xml_text_or_ref(text, ev),
+            None => Ok(()),
+        }
+    }
+
     fn handle_end(&mut self, local: &str, ctx: &mut OdsReadStyleContext) {
         match local {
+            "text" | "currency-symbol" if self.cur_num_text.is_some() => {
+                let text = self.cur_num_text.take().unwrap_or_default();
+                let bare = match self.cur_num_kind {
+                    Some("number") => "%-+() $",
+                    _ => " /-:.,",
+                };
+                if text.chars().all(|c| bare.contains(c)) {
+                    self.cur_num_format.push_str(&text);
+                } else {
+                    let text = text.replace('"', "");
+                    self.cur_num_format.push_str(&format!("\"{text}\""));
+                }
+            }
             "style" if self.in_style => {
                 if self.cur_family == "table-cell" && !self.cur_name.is_empty() {
                     let mut st = self.cur_cell_style.clone();
@@ -396,26 +483,11 @@ impl StyleParseState {
                 self.cur_name.clear();
                 self.cur_family.clear();
             }
-            "number-style" | "currency-style" | "percentage-style" | "date-style" => {
-                if let Some(kind) = self.cur_num_kind.take() {
-                    if !self.cur_num_style_name.is_empty() {
-                        let dec_suffix = if self.cur_num_min_dec > 0 {
-                            format!(".{}", "0".repeat(self.cur_num_min_dec))
-                        } else {
-                            String::new()
-                        };
-                        let fmt = match kind {
-                            "percent" => format!("0{dec_suffix}%"),
-                            "currency" => format!("$#,##0{dec_suffix}"),
-                            "date" => "yyyy-mm-dd".to_string(),
-                            _ => {
-                                if self.cur_num_min_dec > 0 {
-                                    format!("#,##0{dec_suffix}")
-                                } else {
-                                    "General".to_string()
-                                }
-                            }
-                        };
+            "number-style" | "currency-style" | "percentage-style" | "date-style"
+            | "time-style" | "text-style" => {
+                if self.cur_num_kind.take().is_some() && !self.cur_num_style_name.is_empty() {
+                    let fmt = std::mem::take(&mut self.cur_num_format);
+                    if !fmt.is_empty() {
                         ctx.data_styles.insert(self.cur_num_style_name.clone(), fmt);
                     }
                 }
@@ -450,6 +522,7 @@ fn parse_ods_styles_doc(
                 let local = ln.as_ref();
                 state.handle_end(local, ctx);
             }
+            Event::Text(_) | Event::GeneralRef(_) | Event::CData(_) => state.handle_text(&ev)?,
             _ => {}
         }
         Ok(())
@@ -977,6 +1050,9 @@ fn parse_ods_content(
                 }
             }
             Event::Text(_) | Event::GeneralRef(_) | Event::CData(_) => {
+                if in_auto_styles {
+                    return auto_styles.handle_text(&ev);
+                }
                 if let Some(cell) = cur_cell.as_mut().filter(|c| c.in_p) {
                     push_xml_text_or_ref(&mut cell.cur_p, &ev)?;
                 }
@@ -1228,7 +1304,7 @@ fn write_meta_xml<W: Write>(w: &mut W) -> Result<(), GridError> {
     let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
 xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.3\">\
-<office:meta><meta:generator>HMS-ECELL/0.1.1</meta:generator></office:meta>\
+<office:meta><meta:generator>HMS-ECELL/0.1.2</meta:generator></office:meta>\
 </office:document-meta>";
     w.write_all(xml.as_bytes())
         .map_err(|e| GridError::Io(e.to_string()))
@@ -1250,35 +1326,222 @@ fo:page-width=\"8.5in\" fo:page-height=\"11in\"/></style:page-layout></office:au
         .map_err(|e| GridError::Io(e.to_string()))
 }
 
-fn classify_ods_numfmt(nf: &str) -> (&'static str, usize) {
-    let trimmed = nf.trim();
-    if trimmed.contains('%') {
-        let dec = trimmed
-            .split('.')
-            .nth(1)
-            .map(|p| p.chars().filter(|&c| c == '0' || c == '#').count())
-            .unwrap_or(0);
-        return ("percentage", dec.min(8));
+/// One element of an ODF number style: `(element, attributes, text)`.
+type OdsFormatPart = (&'static str, Vec<(&'static str, String)>, String);
+
+/// Splits an Excel number format into the kind of ODF style it needs and the style's elements.
+/// Only the first section is used: ODF has no direct form for the others.
+fn split_ods_numfmt(nf: &str) -> (&'static str, Vec<OdsFormatPart>) {
+    let ch: Vec<char> = nf.trim().chars().collect();
+    let mut parts: Vec<OdsFormatPart> = Vec::new();
+    let mut kind = "float";
+    let mut clock = false;
+    fn text(parts: &mut Vec<OdsFormatPart>, t: &str) {
+        match parts.last_mut() {
+            Some(last) if last.0 == "text" => last.2.push_str(t),
+            _ => parts.push(("text", Vec::new(), t.to_string())),
+        }
     }
-    if trimmed.contains('$')
-        || trimmed.contains('€')
-        || trimmed.contains('£')
-        || trimmed.contains('₫')
-    {
-        let dec = trimmed
-            .split('.')
-            .nth(1)
-            .map(|p| p.chars().filter(|&c| c == '0').count())
-            .unwrap_or(2);
-        return ("currency", dec.min(8));
+    let long = |on: bool| -> Vec<(&'static str, String)> {
+        if on {
+            vec![("number:style", "long".to_string())]
+        } else {
+            Vec::new()
+        }
+    };
+    let mut i = 0;
+    while i < ch.len() {
+        let c = ch[i];
+        let low = c.to_ascii_lowercase();
+        match low {
+            ';' => break,
+            '"' => {
+                let end = (i + 1..ch.len())
+                    .find(|&k| ch[k] == '"')
+                    .unwrap_or(ch.len());
+                text(&mut parts, &ch[i + 1..end].iter().collect::<String>());
+                i = end;
+            }
+            '\\' => {
+                i += 1;
+                if let Some(&next) = ch.get(i) {
+                    text(&mut parts, &next.to_string());
+                }
+            }
+            '_' => {
+                i += 1;
+                text(&mut parts, " ");
+            }
+            '*' => i += 1,
+            '[' => {
+                let end = (i + 1..ch.len())
+                    .find(|&k| ch[k] == ']')
+                    .unwrap_or(ch.len());
+                let inner: String = ch[i + 1..end].iter().collect();
+                if let Some(cur) = inner.strip_prefix('$') {
+                    let symbol = cur.split('-').next().unwrap_or("");
+                    if !symbol.is_empty() {
+                        kind = "currency";
+                        parts.push(("currency-symbol", Vec::new(), symbol.to_string()));
+                    }
+                } else {
+                    let unit = match inner.to_ascii_lowercase().chars().next() {
+                        Some('h') => "hours",
+                        Some('m') if inner.len() <= 2 => "minutes",
+                        Some('s') => "seconds",
+                        _ => "",
+                    };
+                    if !unit.is_empty() {
+                        if kind == "float" {
+                            kind = "time";
+                        }
+                        clock = true;
+                        parts.push((unit, long(inner.len() > 1), String::new()));
+                    }
+                }
+                i = end;
+            }
+            '$' | '€' | '£' | '₫' => {
+                kind = "currency";
+                parts.push(("currency-symbol", Vec::new(), c.to_string()));
+            }
+            '%' => {
+                kind = "percentage";
+                text(&mut parts, "%");
+            }
+            '@' => {
+                kind = "text";
+                parts.push(("text-content", Vec::new(), String::new()));
+            }
+            '0' | '#' | '?' => {
+                let end = (i..ch.len())
+                    .find(|&k| !matches!(ch[k], '0' | '#' | '?' | '.' | ','))
+                    .unwrap_or(ch.len());
+                let run: String = ch[i..end].iter().collect();
+                let (whole, dec) = run.split_once('.').unwrap_or((run.as_str(), ""));
+                let mut attrs = vec![
+                    ("number:decimal-places", dec.len().to_string()),
+                    (
+                        "number:min-integer-digits",
+                        whole.matches('0').count().to_string(),
+                    ),
+                ];
+                let fixed = dec.matches('0').count();
+                if fixed < dec.len() {
+                    attrs.push(("number:min-decimal-places", fixed.to_string()));
+                }
+                if whole.trim_end_matches(',').contains(',') {
+                    attrs.push(("number:grouping", "true".to_string()));
+                }
+                let mut name = "number";
+                i = end;
+                if ch.get(i).is_some_and(|c| c.eq_ignore_ascii_case(&'e')) {
+                    let digits = ch[i + 1..].iter().skip_while(|c| matches!(c, '+' | '-'));
+                    let n = digits.take_while(|c| **c == '0').count();
+                    attrs.push(("number:min-exponent-digits", n.max(1).to_string()));
+                    name = "scientific-number";
+                    i = (i + 2 + n).min(ch.len());
+                }
+                parts.push((name, attrs, String::new()));
+                continue;
+            }
+            'g' if nf.trim().to_ascii_lowercase().contains("general") => {
+                parts.push((
+                    "number",
+                    vec![("number:min-integer-digits", "1".into())],
+                    String::new(),
+                ));
+                i += 6;
+            }
+            'a' if ch[i..]
+                .iter()
+                .collect::<String>()
+                .to_ascii_lowercase()
+                .starts_with("am/pm") =>
+            {
+                parts.push(("am-pm", Vec::new(), String::new()));
+                i += 4;
+            }
+            'y' | 'm' | 'd' | 'h' | 's' => {
+                let end = (i..ch.len())
+                    .find(|&k| ch[k].to_ascii_lowercase() != low)
+                    .unwrap_or(ch.len());
+                let n = end - i;
+                let seconds_follow = ch[end..]
+                    .iter()
+                    .find(|c| c.is_ascii_alphabetic())
+                    .is_some_and(|c| c.eq_ignore_ascii_case(&'s'));
+                let minute = low == 'm' && n <= 2 && (clock || seconds_follow);
+                let is_clock = minute || matches!(low, 'h' | 's');
+                clock = matches!(low, 'h');
+                if !is_clock {
+                    kind = "date";
+                } else if kind == "float" {
+                    kind = "time";
+                }
+                match low {
+                    'y' => parts.push(("year", long(n > 2), String::new())),
+                    'd' if n > 2 => parts.push(("day-of-week", long(n > 3), String::new())),
+                    'd' => parts.push(("day", long(n > 1), String::new())),
+                    'h' => parts.push(("hours", long(n > 1), String::new())),
+                    's' => parts.push(("seconds", long(n > 1), String::new())),
+                    _ if minute => parts.push(("minutes", long(n > 1), String::new())),
+                    _ => {
+                        let mut attrs = long(n == 2 || n > 3);
+                        if n > 2 {
+                            attrs.push(("number:textual", "true".to_string()));
+                        }
+                        parts.push(("month", attrs, String::new()));
+                    }
+                }
+                i = end;
+                continue;
+            }
+            _ => text(&mut parts, &c.to_string()),
+        }
+        i += 1;
     }
-    let low = trimmed.to_ascii_lowercase();
-    if low != "general"
-        && (low.contains("yyyy") || low.contains("yy") || low.contains("dd") || low.contains("mm/"))
-    {
-        return ("date", 0);
+    (kind, parts)
+}
+
+fn write_ods_data_style<W: Write>(
+    xml: &mut Writer<W>,
+    name: &str,
+    nf: &str,
+) -> Result<(), GridError> {
+    let (kind, parts) = split_ods_numfmt(nf);
+    let tag = match kind {
+        "percentage" => "number:percentage-style",
+        "currency" => "number:currency-style",
+        "date" => "number:date-style",
+        "time" => "number:time-style",
+        "text" => "number:text-style",
+        _ => "number:number-style",
+    };
+    let io = |e: std::io::Error| GridError::Io(e.to_string());
+    let mut el = BytesStart::new(tag);
+    el.push_attribute(("style:name", name));
+    if nf.contains("[h") || nf.contains("[m") || nf.contains("[s") {
+        el.push_attribute(("number:truncate-on-overflow", "false"));
     }
-    ("float", 0)
+    xml.write_event(Event::Start(el)).map_err(io)?;
+    for (part, attrs, text) in &parts {
+        let part = format!("number:{part}");
+        let mut el = BytesStart::new(part.as_str());
+        for (k, v) in attrs {
+            el.push_attribute((*k, v.as_str()));
+        }
+        if text.is_empty() {
+            xml.write_event(Event::Empty(el)).map_err(io)?;
+        } else {
+            xml.write_event(Event::Start(el)).map_err(io)?;
+            xml.write_event(Event::Text(BytesText::new(text)))
+                .map_err(io)?;
+            xml.write_event(Event::End(BytesEnd::new(part.as_str())))
+                .map_err(io)?;
+        }
+    }
+    xml.write_event(Event::End(BytesEnd::new(tag))).map_err(io)
 }
 
 fn write_ods_content_xml<W: Write>(w: &mut W, wb: &Workbook) -> Result<(), GridError> {
@@ -1404,105 +1667,19 @@ fn write_ods_content_xml<W: Write>(w: &mut W, wb: &Workbook) -> Result<(), GridE
     }
 
     // Data styles & cell styles
-    let mut data_style_written: HashSet<String> = HashSet::new();
+    let mut data_style_names: HashMap<String, String> = HashMap::new();
     for (sname, sid) in &cell_styles_list {
         let cst = wb.styles().get(*sid);
-        let (kind, dec) = classify_ods_numfmt(&cst.num_format);
-        let ds_name = if cst.num_format != "General" {
-            let tag = format!("N_{kind}_{dec}");
-            if data_style_written.insert(tag.clone()) {
-                match kind {
-                    "percentage" => {
-                        let mut el = BytesStart::new("number:percentage-style");
-                        el.push_attribute(("style:name", tag.as_str()));
-                        xml.write_event(Event::Start(el))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut num = BytesStart::new("number:number");
-                        let ds = dec.to_string();
-                        num.push_attribute(("number:decimal-places", ds.as_str()));
-                        num.push_attribute(("number:min-integer-digits", "1"));
-                        xml.write_event(Event::Empty(num))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Start(BytesStart::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Text(BytesText::new("%")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:percentage-style")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                    }
-                    "currency" => {
-                        let mut el = BytesStart::new("number:currency-style");
-                        el.push_attribute(("style:name", tag.as_str()));
-                        xml.write_event(Event::Start(el))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Start(BytesStart::new("number:currency-symbol")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Text(BytesText::new("$")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:currency-symbol")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut num = BytesStart::new("number:number");
-                        let ds = dec.to_string();
-                        num.push_attribute(("number:decimal-places", ds.as_str()));
-                        num.push_attribute(("number:min-integer-digits", "1"));
-                        xml.write_event(Event::Empty(num))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:currency-style")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                    }
-                    "date" => {
-                        let mut el = BytesStart::new("number:date-style");
-                        el.push_attribute(("style:name", tag.as_str()));
-                        xml.write_event(Event::Start(el))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut y = BytesStart::new("number:year");
-                        y.push_attribute(("number:style", "long"));
-                        xml.write_event(Event::Empty(y))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Start(BytesStart::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Text(BytesText::new("-")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut m = BytesStart::new("number:month");
-                        m.push_attribute(("number:style", "long"));
-                        xml.write_event(Event::Empty(m))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Start(BytesStart::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::Text(BytesText::new("-")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:text")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut d = BytesStart::new("number:day");
-                        d.push_attribute(("number:style", "long"));
-                        xml.write_event(Event::Empty(d))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:date-style")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                    }
-                    _ => {
-                        let mut el = BytesStart::new("number:number-style");
-                        el.push_attribute(("style:name", tag.as_str()));
-                        xml.write_event(Event::Start(el))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        let mut num = BytesStart::new("number:number");
-                        let ds = dec.to_string();
-                        num.push_attribute(("number:decimal-places", ds.as_str()));
-                        num.push_attribute(("number:min-integer-digits", "1"));
-                        xml.write_event(Event::Empty(num))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                        xml.write_event(Event::End(BytesEnd::new("number:number-style")))
-                            .map_err(|e| GridError::Io(e.to_string()))?;
-                    }
-                }
-            }
-            Some(tag)
-        } else {
+        let nf = cst.num_format.as_str();
+        let ds_name = if nf.is_empty() || nf.eq_ignore_ascii_case("general") {
             None
+        } else if let Some(name) = data_style_names.get(nf) {
+            Some(name.clone())
+        } else {
+            let name = format!("N{}", data_style_names.len() + 1);
+            write_ods_data_style(&mut xml, &name, nf)?;
+            data_style_names.insert(nf.to_string(), name.clone());
+            Some(name)
         };
 
         let mut st = BytesStart::new("style:style");
@@ -1781,7 +1958,7 @@ fn write_ods_content_xml<W: Write>(w: &mut W, wb: &Workbook) -> Result<(), GridE
                     }
 
                     let cst = wb.styles().get(rec.style_id);
-                    let (fmt_kind, _) = classify_ods_numfmt(&cst.num_format);
+                    let (fmt_kind, _) = split_ods_numfmt(&cst.num_format);
                     let mut p_text: Option<String> = None;
 
                     match &rec.value {

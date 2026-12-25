@@ -125,6 +125,7 @@ def register_suite_file_associations(
             winreg.SetValueEx(ak, _MANAGED_MARKER_VALUE, 0, winreg.REG_SZ, "1")
         with winreg.CreateKey(root_hive, f"{base_subkey}\\Applications\\{spec.exe_name}\\shell\\open\\command") as ac:
             winreg.SetValueEx(ac, "", 0, winreg.REG_SZ, open_cmd)
+        _delete_tree_safe(root_hive, f"{base_subkey}\\Applications\\{spec.exe_name}\\SupportedTypes")
         with winreg.CreateKey(root_hive, f"{base_subkey}\\Applications\\{spec.exe_name}\\SupportedTypes") as st:
             for ext in spec.extensions:
                 winreg.SetValueEx(st, ext, 0, winreg.REG_SZ, "")
@@ -137,6 +138,7 @@ def register_suite_file_associations(
                 winreg.SetValueEx(capk, "ApplicationDescription", 0, winreg.REG_SZ, spec.tagline)
                 winreg.SetValueEx(capk, "ApplicationIcon", 0, winreg.REG_SZ, app_ico_path)
                 winreg.SetValueEx(capk, _MANAGED_MARKER_VALUE, 0, winreg.REG_SZ, "1")
+            _delete_tree_safe(sw_hive, f"{cap_subkey}\\FileAssociations")
             with winreg.CreateKey(sw_hive, f"{cap_subkey}\\FileAssociations") as fak:
                 for ext in spec.extensions:
                     ext_prog_id = f"{spec.prog_id}.{ext.lstrip('.').upper()}"
@@ -145,6 +147,8 @@ def register_suite_file_associations(
                 winreg.SetValueEx(rak, spec.name, 0, winreg.REG_SZ, cap_subkey)
             capabilities_count += 1
 
+        for ext in spec.refused_extensions:  # version 0.1.1 took them although it could not read them
+            _remove_extension(root_hive, base_subkey, spec, ext)
         for ext in spec.extensions:
             ext_prog_id = f"{spec.prog_id}.{ext.lstrip('.').upper()}"
             ft_icon = resolve_filetype_icon_path(spec, ext)
@@ -191,6 +195,38 @@ def _delete_tree_safe(root_hive: Any, subkey: str) -> None:
         pass
 
 
+def _remove_extension(root_hive: Any, base_subkey: str, spec: AppBrandSpec, ext: str) -> None:
+    assert winreg is not None
+    ext_prog_id = f"{spec.prog_id}.{ext.lstrip('.').upper()}"
+    _delete_tree_safe(root_hive, f"{base_subkey}\\{ext_prog_id}")
+    try:
+        with winreg.OpenKey(root_hive, f"{base_subkey}\\{ext}\\OpenWithProgids", 0, winreg.KEY_SET_VALUE) as owp:
+            try:
+                winreg.DeleteValue(owp, ext_prog_id)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    try:
+        with winreg.OpenKey(root_hive, f"{base_subkey}\\{ext}", 0, winreg.KEY_ALL_ACCESS) as ek:
+            try:
+                cur_val, _ = winreg.QueryValueEx(ek, "")
+            except OSError:
+                cur_val = ""
+            if cur_val == ext_prog_id:
+                try:
+                    prev_val, _ = winreg.QueryValueEx(ek, "HMSEsuitePrevDefault")
+                    winreg.SetValueEx(ek, "", 0, winreg.REG_SZ, str(prev_val))
+                    winreg.DeleteValue(ek, "HMSEsuitePrevDefault")
+                except OSError:
+                    try:
+                        winreg.DeleteValue(ek, "")
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+
+
 def unregister_suite_file_associations(
     *,
     all_users: bool = False,
@@ -219,35 +255,10 @@ def unregister_suite_file_associations(
                     pass
         except OSError:
             pass
+        for ext in spec.refused_extensions:
+            _remove_extension(root_hive, base_subkey, spec, ext)
         for ext in spec.extensions:
-            ext_prog_id = f"{spec.prog_id}.{ext.lstrip('.').upper()}"
-            _delete_tree_safe(root_hive, f"{base_subkey}\\{ext_prog_id}")
-            try:
-                with winreg.OpenKey(root_hive, f"{base_subkey}\\{ext}\\OpenWithProgids", 0, winreg.KEY_SET_VALUE) as owp:
-                    try:
-                        winreg.DeleteValue(owp, ext_prog_id)
-                    except OSError:
-                        pass
-            except OSError:
-                pass
-            try:
-                with winreg.OpenKey(root_hive, f"{base_subkey}\\{ext}", 0, winreg.KEY_ALL_ACCESS) as ek:
-                    try:
-                        cur_val, _ = winreg.QueryValueEx(ek, "")
-                    except OSError:
-                        cur_val = ""
-                    if cur_val == ext_prog_id:
-                        try:
-                            prev_val, _ = winreg.QueryValueEx(ek, "HMSEsuitePrevDefault")
-                            winreg.SetValueEx(ek, "", 0, winreg.REG_SZ, str(prev_val))
-                            winreg.DeleteValue(ek, "HMSEsuitePrevDefault")
-                        except OSError:
-                            try:
-                                winreg.DeleteValue(ek, "")
-                            except OSError:
-                                pass
-            except OSError:
-                pass
+            _remove_extension(root_hive, base_subkey, spec, ext)
             exts_count += 1
         apps_count += 1
 

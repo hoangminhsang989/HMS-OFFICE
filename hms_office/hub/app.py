@@ -59,6 +59,38 @@ class HubMainWindow(OfficeAppMainWindow):
         self._cards: list[tuple[QFrame, AppBrandSpec]] = []
         self._card_widgets: dict[str, tuple[QLabel, QLabel, QPushButton]] = {}
         self._build_hub_ui()
+        # The hub starts the other programs and has no document that could be made, saved or printed
+        self.backstage.hide_sections("new", "save", "save_as", "print")
+        for shortcut in (self._shortcut_new, self._shortcut_save, self._shortcut_save_as, self._shortcut_print):
+            shortcut.setEnabled(False)
+
+    def save_document(self) -> bool:
+        return False
+
+    def save_document_as(self) -> bool:
+        return False
+
+    def export_pdf_dialog(self) -> None:
+        pass
+
+    def print_document(self) -> None:
+        pass
+
+    def prompt_open_file(self) -> None:
+        self.open_any_file_dialog()
+
+    def open_document_path(self, path_str: str | Path) -> None:
+        """Files open in the program they belong to."""
+        path = Path(path_str)
+        if not path.is_file():
+            QMessageBox.warning(
+                self,
+                "HMS-ESUITE",
+                tr(f"Không tìm thấy tệp:\n{path}", f"File not found:\n{path}", f"파일을 찾을 수 없습니다:\n{path}", lang=self._lang),
+            )
+            return
+        self._open_with_matching_app(str(path))
+        self.close_backstage()
 
     def build_ribbon_defs(self, lang: str) -> tuple[tuple[RibbonTabDef, ...], tuple[RibbonCommandDef, ...]]:
         tabs = (
@@ -383,8 +415,10 @@ class HubMainWindow(OfficeAppMainWindow):
             "",
             tr("Tất cả tệp (*.*)", "All Files (*.*)", "모든 파일 (*.*)", lang=self._lang),
         )
-        if not p:
-            return
+        if p:
+            self._open_with_matching_app(p)
+
+    def _open_with_matching_app(self, p: str) -> None:
         spec = resolve_app_for_extension(p)
         if spec is None:
             QMessageBox.information(
@@ -401,6 +435,9 @@ class HubMainWindow(OfficeAppMainWindow):
         self.launch_app(spec.key, p)
 
     def launch_app(self, app_key: str, file_path: str | None = None) -> subprocess.Popen[bytes] | None:
+        if app_key == "esuite" and file_path:  # lists written by older versions
+            self._open_with_matching_app(file_path)
+            return None
         argv, cwd = resolve_launch_command(app_key, file_path, lang=self._lang)
         self.status_left.setText(
             tr(

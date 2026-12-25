@@ -4,18 +4,34 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::fs::{self, File};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::word_keep;
 use crate::word_styles;
-use crate::xml_util::{media_types, parse_attr, Reader};
+use crate::xml_util::{media_types, parse_attr, Node, Reader};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+/// Lists made in the editor are numbered from here
+pub const NEW_LIST: u32 = 1_000_000;
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WordRun {
+    /// The run is the mark of this footnote; its text is only what the editor shows
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub footnote_ref: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub endnote_ref: u32,
+    /// Comments on this text
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comment_ids: Vec<u32>,
     pub text: String,
     #[serde(default)]
     pub bold: bool,
@@ -291,8 +307,22 @@ pub struct WordTabStop {
     pub leader: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WordParagraph {
+    /// Place in the file it was read from, counted from 1 (see `word_keep`); 0 = new
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src: u32,
+    /// Items with the same number belong to one list; below `NEW_LIST` it is the `w:numId` of the file
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub list_id: u32,
+    /// `w:numFmt` of the level, such as `lowerLetter`; empty = the usual one of the level
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub list_fmt: String,
+    /// `w:lvlText` of the level, such as `Chapter %1.`
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub list_text: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub list_start: u32,
     #[serde(default)]
     pub style_id: String,
     #[serde(default)]
@@ -536,8 +566,11 @@ pub struct WordParagraph {
     pub runs: Vec<WordRun>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WordTableCell {
+    /// Full content. Used unless its text differs from `text`, which then was changed alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<WordBlock>,
     /// Cell text. Each line is a paragraph.
     #[serde(default)]
     pub text: String,
@@ -604,7 +637,7 @@ pub struct WordTableCell {
 }
 
 /// Word 16 Tracked Table Row Revision (`<w:trPr><w:ins .../>|<w:del .../>|<w:trPrChange .../></w:trPr>`)
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WordTableRowRevision {
     #[serde(default)]
     pub row_index: usize,
@@ -617,8 +650,13 @@ pub struct WordTableRowRevision {
     pub date: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct WordTable {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub src: u32,
+    /// The table has no lines, as in a letterhead
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_borders: bool,
     #[serde(default)]
     pub rows: Vec<Vec<WordTableCell>>,
     /// Repeat first row as header row across page breaks (<w:trPr><w:tblHeader/></w:trPr>)
@@ -719,7 +757,7 @@ pub struct WordTable {
     pub tbl_grid_change_widths_twips: Vec<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind")]
 #[allow(clippy::large_enum_variant)]
 pub enum WordBlock {
@@ -735,7 +773,10 @@ pub struct WordComment {
     pub author: String,
     pub date: String,
     pub text: String,
+    #[serde(default)]
     pub block_index: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
     /// Word 16 Comment Paragraph ID (`w14:paraId`, linked with `word/commentsExtended.xml`)
     #[serde(default)]
     pub para_id: String,
@@ -752,6 +793,9 @@ pub struct WordComment {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WordTextBox {
+    /// It is in a part of the file that the editor does not show and stays there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
     #[serde(default)]
     pub id: u32,
     #[serde(default)]
@@ -776,6 +820,9 @@ pub struct WordTextBox {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WordFootnote {
+    /// It is in a part of the file that the editor does not show and stays there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
     pub id: u32,
     pub text: String,
     #[serde(default)]
@@ -784,6 +831,9 @@ pub struct WordFootnote {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WordEndnote {
+    /// It is in a part of the file that the editor does not show and stays there
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elsewhere: bool,
     pub id: u32,
     pub text: String,
     #[serde(default)]
@@ -1533,7 +1583,7 @@ fn parse_vml_watermark(xml: &str) -> String {
     String::new()
 }
 
-fn build_watermark_vml_xml(text: &str) -> String {
+pub fn build_watermark_vml_xml(text: &str) -> String {
     let esc = xml_escape(text.trim());
     format!(
         r##"<w:p><w:r><w:rPr><w:noProof/></w:rPr><w:pict><v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas><v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/><v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles><o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype><v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s1025" type="#_x0000_t136" style="position:absolute;margin-left:0;margin-top:0;width:468pt;height:117pt;rotation:315;z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin" fillcolor="#d0d0d0" stroked="f"><v:fill opacity=".5"/><v:textpath style="font-family:&quot;Calibri&quot;;font-size:1pt" trim="t" fitpath="t" string="{esc}"/></v:shape></w:pict></w:r></w:p>"##
@@ -1862,7 +1912,7 @@ impl OmFrame {
     }
 }
 
-fn parse_simple_hf_text(xml: &str) -> String {
+pub fn parse_simple_hf_text(xml: &str) -> String {
     let mut r = Reader::from_str(xml);
     let mut lines = Vec::new();
     let mut cur = String::new();
@@ -1974,7 +2024,7 @@ fn find_next_hf_token(rest: &str) -> Option<(usize, usize, &'static str)> {
     best
 }
 
-fn build_hf_runs_xml(text: &str) -> String {
+pub fn build_hf_runs_xml(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some((pos, token_len, instr)) = find_next_hf_token(rest) {
@@ -2016,6 +2066,7 @@ fn parse_endnotes_xml(xml: &str) -> Vec<WordEndnote> {
                         .unwrap_or(-1);
                     if id_i > 0 && etype.is_empty() {
                         cur = Some(WordEndnote {
+                            elsewhere: false,
                             id: id_i as u32,
                             text: String::new(),
                             block_index: 0,
@@ -2030,11 +2081,20 @@ fn parse_endnotes_xml(xml: &str) -> Vec<WordEndnote> {
                 let tag: &str = qn.as_ref();
                 if tag == "w:t" {
                     in_t = false;
+                } else if tag == "w:p" {
+                    if let Some(ref mut note) = cur {
+                        note.text.push('\n');
+                    }
                 } else if tag == "w:endnote" {
                     if let Some(mut en) = cur.take() {
                         en.text = en.text.trim().to_string();
                         out.push(en);
                     }
+                }
+            }
+            Ok(Event::Empty(ref e)) if e.name().as_ref() == "w:br" => {
+                if let Some(ref mut note) = cur {
+                    note.text.push('\n');
                 }
             }
             Ok(Event::Text(ref t)) => {
@@ -2068,6 +2128,7 @@ fn parse_footnotes_xml(xml: &str) -> Vec<WordFootnote> {
                         .unwrap_or(-1);
                     if id_i > 0 && ftype.is_empty() {
                         cur = Some(WordFootnote {
+                            elsewhere: false,
                             id: id_i as u32,
                             text: String::new(),
                             block_index: 0,
@@ -2082,11 +2143,20 @@ fn parse_footnotes_xml(xml: &str) -> Vec<WordFootnote> {
                 let tag: &str = qn.as_ref();
                 if tag == "w:t" {
                     in_t = false;
+                } else if tag == "w:p" {
+                    if let Some(ref mut note) = cur {
+                        note.text.push('\n');
+                    }
                 } else if tag == "w:footnote" {
                     if let Some(mut f) = cur.take() {
                         f.text = f.text.trim().to_string();
                         out.push(f);
                     }
+                }
+            }
+            Ok(Event::Empty(ref e)) if e.name().as_ref() == "w:br" => {
+                if let Some(ref mut note) = cur {
+                    note.text.push('\n');
                 }
             }
             Ok(Event::Text(ref t)) => {
@@ -2120,6 +2190,7 @@ fn parse_comments_xml(xml: &str) -> Vec<WordComment> {
                     let author = parse_attr(e, "author").unwrap_or_else(|| "User".to_string());
                     let date = parse_attr(e, "date").unwrap_or_default();
                     cur = Some(WordComment {
+                        elsewhere: false,
                         id,
                         author,
                         date,
@@ -3343,14 +3414,89 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
 
     let mut doc_xml = read_zip_text(&mut archive, "word/document.xml")
         .ok_or_else(|| "Missing word/document.xml".to_string())?;
-    if let Some(styles) = &styles_xml {
-        let theme = read_zip_text(&mut archive, "word/theme/theme1.xml");
-        if let Some(flat) = word_styles::flatten(&doc_xml, styles, theme.as_deref()) {
-            doc_xml = flat;
+    let mut tree = Node::parse(&doc_xml);
+    if let Some(tree) = &mut tree {
+        word_keep::number_blocks(tree);
+        if let Some(styles) = &styles_xml {
+            let theme = read_zip_text(&mut archive, "word/theme/theme1.xml");
+            word_styles::flatten(tree, styles, theme.as_deref());
+        }
+        doc_xml = tree.to_xml();
+    }
+    let refs = ReadRefs {
+        media: media_rids,
+        headers: header_rids,
+        footers: footer_rids,
+        hyperlinks: hyperlink_rids,
+        table_styles: table_style_bands,
+        numbering: read_zip_text(&mut archive, "word/numbering.xml")
+            .and_then(|x| word_keep::Numbering::parse(&x)),
+        cells: tree.as_ref().map(word_keep::cells).unwrap_or_default(),
+    };
+    read_body(&doc_xml, &mut doc, &refs, 0);
+    Ok(doc)
+}
+
+/// What the text refers to in other parts.
+struct ReadRefs<'a> {
+    media: HashMap<String, String>,
+    headers: HashMap<String, String>,
+    footers: HashMap<String, String>,
+    hyperlinks: HashMap<String, String>,
+    table_styles: HashMap<String, ParsedTableStyleMeta>,
+    numbering: Option<word_keep::Numbering>,
+    /// The table cells, in the order of `word_keep::cells`
+    cells: Vec<&'a Node>,
+}
+
+/// The text of `blocks`, one line for each paragraph, those of inner tables too.
+pub fn blocks_text(blocks: &[WordBlock]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for block in blocks {
+        match block {
+            WordBlock::Paragraph(p) => lines.push(p.runs.iter().map(|r| r.text.as_str()).collect()),
+            WordBlock::Table(t) => {
+                lines.extend(t.rows.iter().flatten().map(|c| blocks_text(&c.blocks)));
+            }
         }
     }
+    lines.join("\n")
+}
 
-    let mut r = Reader::from_str(&doc_xml);
+/// All paragraphs, also those in tables.
+pub fn all_paragraphs(blocks: &[WordBlock]) -> Vec<&WordParagraph> {
+    let mut out = Vec::new();
+    for block in blocks {
+        match block {
+            WordBlock::Paragraph(p) => out.push(p),
+            WordBlock::Table(t) => {
+                for cell in t.rows.iter().flatten() {
+                    out.extend(all_paragraphs(&cell.blocks));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Read the blocks of `doc_xml`, a whole document or the content of a table cell, into `doc`.
+fn read_body(doc_xml: &str, doc: &mut WordDocumentModel, refs: &ReadRefs, depth: usize) {
+    let ReadRefs {
+        media: media_rids,
+        headers: header_rids,
+        footers: footer_rids,
+        hyperlinks: hyperlink_rids,
+        table_styles: table_style_bands,
+        numbering,
+        cells,
+    } = refs;
+    let mut r = Reader::from_str(doc_xml);
+    // The cell and the number of tables inside it that are open
+    let mut cell_node: Option<&Node> = None;
+    let mut inner_tables = 0usize;
+    // An empty run with the format of the paragraph mark
+    let mut mark_format = WordRun::default();
+    let mut comments_open: Vec<u32> = Vec::new();
     let mut in_table = false;
     let mut in_tbl_pr = false;
     let mut in_tbl_borders = false;
@@ -3460,7 +3606,22 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
     let mut endnote_block_map: HashMap<u32, usize> = HashMap::new();
 
     loop {
-        match r.read_event() {
+        let event = r.read_event();
+        if in_cell {
+            // The content of an inner table is read with the content of the whole cell
+            match &event {
+                Ok(Event::Start(e)) if e.name().as_ref() == "w:tbl" => inner_tables += 1,
+                Ok(Event::End(e)) if e.name().as_ref() == "w:tbl" && inner_tables > 0 => {
+                    inner_tables -= 1;
+                    continue;
+                }
+                _ => {}
+            }
+            if inner_tables > 0 && !matches!(event, Ok(Event::Eof) | Err(_)) {
+                continue;
+            }
+        }
+        match event {
             Ok(Event::Start(ref e)) => {
                 let tag = e.name().as_ref().to_string();
                 match tag.as_str() {
@@ -3507,7 +3668,11 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                         in_tbl_grid_change = false;
                         in_tr_pr = false;
                         in_tr_pr_change = false;
-                        cur_table = WordTable::default();
+                        cur_table = WordTable {
+                            src: word_keep::src_of(e),
+                            no_borders: parse_attr(e, "openTable").is_some(),
+                            ..Default::default()
+                        };
                     }
                     "w:tblGridChange" if in_table && !in_cell => {
                         in_tbl_grid_change = true;
@@ -3562,6 +3727,8 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                     "w:tr" if in_table => cur_row = Vec::new(),
                     "w:tblHeader" if in_table => cur_table.header_row = true,
                     "w:tc" if in_table => {
+                        cell_node = parse_attr(e, "cellNo")
+                            .and_then(|v| cells.get(v.parse::<usize>().ok()?).copied());
                         in_cell = true;
                         cell_has_paragraph = false;
                         in_tc_mar = false;
@@ -3699,9 +3866,20 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                         }
                         cell_has_paragraph = true;
                     }
+                    "v:textbox" if in_p => in_wps_txbx = true,
                     "w:p" if !in_table && !in_wps_txbx && mc_fallback_depth == 0 => {
                         in_p = true;
-                        cur_p = WordParagraph::default();
+                        cur_p = WordParagraph {
+                            src: word_keep::src_of(e),
+                            ..Default::default()
+                        };
+                        mark_format = WordRun {
+                            font_family: parse_attr(e, "markFont").unwrap_or_default(),
+                            font_size_pt: parse_attr(e, "markSize")
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .map_or(0.0, |v| v / 2.0),
+                            ..Default::default()
+                        };
                         if in_sdt
                             && (!cur_sdt_kind.is_empty()
                                 || !cur_sdt_binding_xpath.is_empty()
@@ -3935,6 +4113,7 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                             ref_target: rref,
                             pageref_target: rpageref,
                             doc_field: rdocfield,
+                            comment_ids: comments_open.clone(),
                             ..Default::default()
                         };
                     }
@@ -4934,6 +5113,7 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                             } else if v != "0" {
                                 cur_p.list_kind = "numbered".to_string();
                             }
+                            cur_p.list_id = v.parse().unwrap_or(0);
                         }
                     }
                     "w:numberingChange" if in_ppr => {
@@ -5315,7 +5495,7 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                             }
                         }
                     }
-                    "w:shd" if in_cell && !in_tc_pr_change => {
+                    "w:shd" if in_cell && !in_tc_pr_change && !cell_has_paragraph => {
                         if let Some(v) = parse_attr(e, "fill") {
                             if v != "auto" {
                                 cur_cell.shading = format!("#{v}");
@@ -5632,19 +5812,41 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                             }
                         }
                     }
-                    "w:commentReference" | "w:commentRangeStart" => {
+                    "w:commentRangeStart" => {
                         if let Some(cid) = parse_attr(e, "id").and_then(|s| s.parse::<u32>().ok()) {
                             comment_block_map.insert(cid, doc.blocks.len());
+                            comments_open.push(cid);
+                        }
+                    }
+                    "w:commentRangeEnd" => {
+                        if let Some(cid) = parse_attr(e, "id").and_then(|s| s.parse::<u32>().ok()) {
+                            comments_open.retain(|c| *c != cid);
+                        }
+                    }
+                    "w:commentReference" => {
+                        if let Some(cid) = parse_attr(e, "id").and_then(|s| s.parse::<u32>().ok()) {
+                            // Without a range the comment is on the text before it
+                            if comment_block_map.insert(cid, doc.blocks.len()).is_none() {
+                                if let Some(run) = cur_p.runs.last_mut().filter(|_| in_p) {
+                                    run.comment_ids.push(cid);
+                                }
+                            }
                         }
                     }
                     "w:footnoteReference" => {
                         if let Some(fid) = parse_attr(e, "id").and_then(|s| s.parse::<u32>().ok()) {
                             footnote_block_map.insert(fid, doc.blocks.len());
+                            if in_r {
+                                cur_run.footnote_ref = fid;
+                            }
                         }
                     }
                     "w:endnoteReference" => {
                         if let Some(eid) = parse_attr(e, "id").and_then(|s| s.parse::<u32>().ok()) {
                             endnote_block_map.insert(eid, doc.blocks.len());
+                            if in_r {
+                                cur_run.endnote_ref = eid;
+                            }
                         }
                     }
                     "w:fldChar" if in_r && in_p => match parse_attr(e, "fldCharType").as_deref() {
@@ -5911,7 +6113,7 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                     "wp:posOffset" => in_pos_offset = false,
                     "wp:positionH" => in_pos_h = false,
                     "wp:positionV" => in_pos_v = false,
-                    "wps:txbx" => in_wps_txbx = false,
+                    "wps:txbx" | "v:textbox" => in_wps_txbx = false,
                     "wp:anchor" if mc_fallback_depth == 0 => {
                         if cur_txbx_has_wps {
                             doc.text_boxes.push(cur_txbx.clone());
@@ -5943,6 +6145,8 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                                 || !cur_run.ptab_alignment.is_empty()
                                 || cur_run.no_break_hyphen
                                 || !cur_run.break_type.is_empty()
+                                || cur_run.footnote_ref > 0
+                                || cur_run.endnote_ref > 0
                                 || cur_run.soft_hyphen)
                         {
                             if in_ruby_base && !cur_ruby_rt.is_empty() {
@@ -5984,6 +6188,9 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                         in_ppr = true;
                     }
                     "w:pPr" if !in_ppr_change => {
+                        if let Some(num) = numbering.as_ref().filter(|_| in_ppr) {
+                            num.describe(&mut cur_p);
+                        }
                         in_ppr = false;
                         in_pbdr = false;
                         in_tabs = false;
@@ -6009,6 +6216,9 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                         rev_date.clear();
                     }
                     "w:p" if !in_table && in_p && !in_wps_txbx && mc_fallback_depth == 0 => {
+                        if cur_p.runs.is_empty() && mark_format.font_size_pt > 0.0 {
+                            cur_p.runs.push(mark_format.clone());
+                        }
                         if in_repeating_section {
                             let item_txt: String =
                                 cur_p.runs.iter().map(|r| r.text.as_str()).collect();
@@ -6031,6 +6241,20 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
                     }
                     "w:tcPrChange" => in_tc_pr_change = false,
                     "w:tc" if in_table => {
+                        // The limit is far above what Word can show
+                        if let Some(cell) = cell_node.take().filter(|_| depth < 30) {
+                            let content = Node {
+                                name: "w:body".into(),
+                                attrs: Vec::new(),
+                                kids: cell.kids.clone(),
+                            };
+                            let mut inner = WordDocumentModel::default();
+                            read_body(&content.to_xml(), &mut inner, refs, depth + 1);
+                            if cell.child("w:tbl").is_some() {
+                                cur_cell.text = blocks_text(&inner.blocks);
+                            }
+                            cur_cell.blocks = inner.blocks;
+                        }
                         cur_row.push(cur_cell.clone());
                         in_cell = false;
                         in_tc_mar = false;
@@ -6196,10 +6420,49 @@ pub fn read_docx_bytes(bytes: &[u8]) -> Result<WordDocumentModel, String> {
             en.block_index = idx_remap.get(bidx).copied().unwrap_or(bidx);
         }
     }
-    Ok(doc)
 }
 
 pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Vec<u8>, String> {
+    // Marks whose comment or note is gone would damage the file
+    let comments: Vec<u32> = doc.comments.iter().map(|c| c.id).collect();
+    let feet: Vec<u32> = doc.footnotes.iter().map(|n| n.id).collect();
+    let ends: Vec<u32> = doc.endnotes.iter().map(|n| n.id).collect();
+    let mut doc = doc.clone();
+    clean_marks(&mut doc.blocks, &comments, &feet, &ends);
+    write_package(&doc, is_template, false)
+}
+
+fn clean_marks(blocks: &mut [WordBlock], comments: &[u32], feet: &[u32], ends: &[u32]) {
+    for block in blocks {
+        match block {
+            WordBlock::Paragraph(p) => {
+                for run in &mut p.runs {
+                    run.comment_ids.retain(|id| comments.contains(id));
+                    if run.footnote_ref > 0 && !feet.contains(&run.footnote_ref) {
+                        run.footnote_ref = 0;
+                    }
+                    if run.endnote_ref > 0 && !ends.contains(&run.endnote_ref) {
+                        run.endnote_ref = 0;
+                    }
+                }
+            }
+            WordBlock::Table(t) => {
+                for cell in t.rows.iter_mut().flatten() {
+                    clean_marks(&mut cell.blocks, comments, feet, ends);
+                }
+            }
+        }
+    }
+}
+
+/// Write the package. `pieces`: it is only made to take parts from it, see `word_keep`. Then an
+/// element in front of each block tells where it starts, and list numbers are those of the model.
+pub fn write_package(
+    doc: &WordDocumentModel,
+    is_template: bool,
+    pieces: bool,
+) -> Result<Vec<u8>, String> {
+    let paragraphs = all_paragraphs(&doc.blocks);
     let mut buf = Vec::new();
     {
         let mut zip = ZipWriter::new(Cursor::new(&mut buf));
@@ -6243,9 +6506,6 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
                 WordBlock::Paragraph(p) => {
                     push_person(&p.ppr_change_author);
                     push_person(&p.numbering_change_author);
-                    for r in &p.runs {
-                        push_person(&r.revision_author);
-                    }
                 }
                 WordBlock::Table(t) => {
                     push_person(&t.tbl_pr_change_author);
@@ -6259,6 +6519,9 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
                     }
                 }
             }
+        }
+        for r in paragraphs.iter().flat_map(|p| &p.runs) {
+            push_person(&r.revision_author);
         }
         let has_people = has_comments || !people_authors.is_empty();
 
@@ -6754,8 +7017,8 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
             }
         }
         let mut hyperlink_rids: HashMap<String, String> = HashMap::new();
-        for block in &doc.blocks {
-            if let WordBlock::Paragraph(p) = block {
+        for p in &paragraphs {
+            {
                 for run in &p.runs {
                     let url = run.hyperlink.trim();
                     if !url.is_empty() && !url.starts_with('#') && !hyperlink_rids.contains_key(url)
@@ -6788,6 +7051,7 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
         let mut seen_para_style_ids: Vec<&str> = Vec::new();
         for blk in &doc.blocks {
             match blk {
+                WordBlock::Paragraph(_) => {}
                 WordBlock::Table(tbl) => {
                     if let Some(sid) = table_style_id_for_table(tbl) {
                         if !seen_tbl_style_ids.contains(&sid) {
@@ -6848,51 +7112,53 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
                         }
                     }
                 }
-                WordBlock::Paragraph(p) => {
-                    let sid = p.style_id.trim();
-                    if !sid.is_empty()
-                        && !DEFAULT_STYLES_XML.contains(&format!(r#"w:styleId="{sid}""#))
-                        && !seen_para_style_ids.contains(&sid)
-                    {
-                        seen_para_style_ids.push(sid);
-                        let builtin = word_styles::builtin_name(sid);
-                        let custom = if builtin.is_none() {
-                            r#" w:customStyle="1""#
-                        } else {
-                            ""
-                        };
-                        let outline = sid
-                            .strip_prefix("Heading")
-                            .and_then(|n| n.parse::<u8>().ok())
-                            .filter(|n| (1..=9).contains(n))
-                            .map_or_else(String::new, |n| {
-                                format!(r#"<w:pPr><w:outlineLvl w:val="{}"/></w:pPr>"#, n - 1)
-                            });
-                        custom_styles_xml.push_str(&format!(
+            }
+        }
+        for p in &paragraphs {
+            {
+                let sid = p.style_id.trim();
+                if !sid.is_empty()
+                    && !DEFAULT_STYLES_XML.contains(&format!(r#"w:styleId="{sid}""#))
+                    && !seen_para_style_ids.contains(&sid)
+                {
+                    seen_para_style_ids.push(sid);
+                    let builtin = word_styles::builtin_name(sid);
+                    let custom = if builtin.is_none() {
+                        r#" w:customStyle="1""#
+                    } else {
+                        ""
+                    };
+                    let outline = sid
+                        .strip_prefix("Heading")
+                        .and_then(|n| n.parse::<u8>().ok())
+                        .filter(|n| (1..=9).contains(n))
+                        .map_or_else(String::new, |n| {
+                            format!(r#"<w:pPr><w:outlineLvl w:val="{}"/></w:pPr>"#, n - 1)
+                        });
+                    custom_styles_xml.push_str(&format!(
                             r#"  <w:style w:type="paragraph"{custom} w:styleId="{}"><w:name w:val="{}"/><w:basedOn w:val="Normal"/>{outline}</w:style>
 "#,
                             xml_escape(sid),
                             xml_escape(builtin.as_deref().unwrap_or(sid))
                         ));
-                    }
-                    for run in &p.runs {
-                        let csid = run.char_style_id.trim();
-                        if !csid.is_empty() && !seen_char_style_ids.iter().any(|s| s == csid) {
-                            seen_char_style_ids.push(csid.to_string());
-                            let esc = xml_escape(csid);
-                            // The runs of a style read from a file carry its format themselves
-                            let props = if csid == "Hyperlink" {
-                                r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr>"#
-                            } else if run.font_size_pt > 0.0 {
-                                ""
-                            } else {
-                                r#"<w:rPr><w:b/><w:color w:val="185ABD"/></w:rPr>"#
-                            };
-                            custom_styles_xml.push_str(&format!(
+                }
+                for run in &p.runs {
+                    let csid = run.char_style_id.trim();
+                    if !csid.is_empty() && !seen_char_style_ids.iter().any(|s| s == csid) {
+                        seen_char_style_ids.push(csid.to_string());
+                        let esc = xml_escape(csid);
+                        // The runs of a style read from a file carry its format themselves
+                        let props = if csid == "Hyperlink" {
+                            r#"<w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr>"#
+                        } else if run.font_size_pt > 0.0 {
+                            ""
+                        } else {
+                            r#"<w:rPr><w:b/><w:color w:val="185ABD"/></w:rPr>"#
+                        };
+                        custom_styles_xml.push_str(&format!(
                                 r#"  <w:style w:type="character" w:styleId="{esc}"><w:name w:val="{esc}"/>{props}</w:style>
 "#
                             ));
-                        }
                     }
                 }
             }
@@ -6922,7 +7188,9 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
         // numbering.xml
         zip.start_file("word/numbering.xml", opts)
             .map_err(|e| e.to_string())?;
-        zip.write_all(DEFAULT_NUMBERING_XML.as_bytes())
+        let (numbering_xml, list_nums) =
+            word_keep::write_numbering(&paragraphs, DEFAULT_NUMBERING_XML);
+        zip.write_all(numbering_xml.as_bytes())
             .map_err(|e| e.to_string())?;
 
         // settings.xml (Office 16 standard + page background + trackRevisions + mirrorMargins + documentProtection + evenAndOddHeaders + footnotePr + endnotePr)
@@ -7800,6 +8068,7 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
                 fnxml.push_str(&format!(
                     r#"<w:footnote w:id="{fid}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {}</w:t></w:r></w:p></w:footnote>"#,
                     xml_escape(&f.text)
+                        .replace('\n', r#"</w:t><w:br/><w:t xml:space="preserve">"#)
                 ));
             }
             fnxml.push_str("</w:footnotes>");
@@ -7819,6 +8088,7 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
                 enxml.push_str(&format!(
                     r#"<w:endnote w:id="{eid}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteRef/></w:r><w:r><w:t xml:space="preserve"> {}</w:t></w:r></w:p></w:endnote>"#,
                     xml_escape(&en.text)
+                        .replace('\n', r#"</w:t><w:br/><w:t xml:space="preserve">"#)
                 ));
             }
             enxml.push_str("</w:endnotes>");
@@ -7947,2001 +8217,39 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
             ));
         }
         body.push_str("<w:body>");
-        let mut img_id_seq = 1u32;
-        let mut rev_id_seq = 1u32;
-        let mut bm_id_seq = 0u32;
-        let mut fit_text_id_seq = 1001u32;
-        let mut caption_seqs: HashMap<String, u32> = HashMap::new();
-        for (bidx, block) in doc.blocks.iter().enumerate() {
-            match block {
-                WordBlock::Paragraph(p) => {
-                    // Word 16 Drop Cap: split leading character into a dedicated <w:framePr w:dropCap="drop" w:lines="N"/> paragraph
-                    let mut p_work_runs = p.runs.clone();
-                    let mut inline_drop_cap = 0u8;
-                    if p.drop_cap_lines >= 2 {
-                        let lines = p.drop_cap_lines.clamp(2, 6);
-                        let mut extracted: Option<(char, WordRun)> = None;
-                        for r in &mut p_work_runs {
-                            if let Some(first_ch) = r.text.chars().next() {
-                                let rest = r.text[first_ch.len_utf8()..].to_string();
-                                let mut dc_run = r.clone();
-                                dc_run.text = first_ch.to_string();
-                                r.text = rest;
-                                extracted = Some((first_ch, dc_run));
-                                break;
-                            }
-                        }
-                        if let Some((first_ch, dc_run)) = extracted {
-                            let has_remaining = p_work_runs.iter().any(|r| !r.text.is_empty());
-                            if has_remaining {
-                                let ff = if dc_run.font_family.is_empty() {
-                                    "Calibri"
-                                } else {
-                                    dc_run.font_family.as_str()
-                                };
-                                let dc_sz = ((if dc_run.font_size_pt > 0.0 {
-                                    dc_run.font_size_pt
-                                } else {
-                                    11.0
-                                }) * (lines as f64)
-                                    * 1.9
-                                    * 2.0)
-                                    .round() as u32;
-                                let color_xml = if !dc_run.color.is_empty() {
-                                    format!(
-                                        r#"<w:color w:val="{}"/>"#,
-                                        xml_escape(dc_run.color.trim_start_matches('#'))
-                                    )
-                                } else {
-                                    String::new()
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap="drop" w:lines="{lines}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="{}" w:hAnsi="{}"/>{color_xml}<w:sz w:val="{dc_sz}"/><w:szCs w:val="{dc_sz}"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
-                                    xml_escape(ff),
-                                    xml_escape(ff),
-                                    xml_escape(&first_ch.to_string())
-                                ));
-                            } else {
-                                p_work_runs = p.runs.clone();
-                                inline_drop_cap = lines;
-                            }
-                        }
-                    }
-                    let sdt_kind_norm = p.sdt_kind.trim().to_ascii_lowercase();
-                    let is_repeating_section = sdt_kind_norm == "repeating_section"
-                        || !p.sdt_repeating_section_title.trim().is_empty()
-                        || !p.sdt_repeating_items.is_empty();
-                    let wrap_sdt = matches!(
-                        sdt_kind_norm.as_str(),
-                        "text"
-                            | "richtext"
-                            | "dropdown"
-                            | "combobox"
-                            | "date"
-                            | "checkbox"
-                            | "repeating_section"
-                            | "picture"
-                            | "citation"
-                            | "bibliography"
-                    ) || is_repeating_section
-                        || !p.sdt_binding_xpath.trim().is_empty()
-                        || !p.sdt_lock.trim().is_empty()
-                        || !p.sdt_placeholder_doc_part.trim().is_empty()
-                        || p.sdt_showing_placeholder
-                        || !p.sdt_color.trim().is_empty()
-                        || !p.sdt_appearance.trim().is_empty();
-                    let mut rep_extra_items: Vec<String> = Vec::new();
-                    let mut sdt_base_id: u32 = 0;
-                    if wrap_sdt {
-                        let sdt_id = 100_000_000u32 + (bidx as u32) * 137 + 1;
-                        sdt_base_id = sdt_id;
-                        let mut sdt_pr = String::new();
-                        if !p.sdt_alias.trim().is_empty() {
-                            sdt_pr.push_str(&format!(
-                                r#"<w:alias w:val="{}"/>"#,
-                                xml_escape(p.sdt_alias.trim())
-                            ));
-                        }
-                        if !p.sdt_tag.trim().is_empty() {
-                            sdt_pr.push_str(&format!(
-                                r#"<w:tag w:val="{}"/>"#,
-                                xml_escape(p.sdt_tag.trim())
-                            ));
-                        }
-                        sdt_pr.push_str(&format!(r#"<w:id w:val="{sdt_id}"/>"#));
-                        match p.sdt_lock.trim() {
-                            "sdtLocked" | "contentLocked" | "sdtContentLocked" | "unlocked" => {
-                                sdt_pr.push_str(&format!(
-                                    r#"<w:lock w:val="{}"/>"#,
-                                    p.sdt_lock.trim()
-                                ));
-                            }
-                            _ => {}
-                        }
-                        if !p.sdt_placeholder_doc_part.trim().is_empty() {
-                            sdt_pr.push_str(&format!(
-                                r#"<w:placeholder><w:docPart w:val="{}"/></w:placeholder>"#,
-                                xml_escape(p.sdt_placeholder_doc_part.trim())
-                            ));
-                        }
-                        if p.sdt_showing_placeholder {
-                            sdt_pr.push_str("<w:showingPlcHdr/>");
-                        }
-                        if !p.sdt_binding_xpath.trim().is_empty() {
-                            let pref_attr = if !p.sdt_binding_prefix.trim().is_empty() {
-                                let esc_pref = p
-                                    .sdt_binding_prefix
-                                    .trim()
-                                    .replace('&', "&amp;")
-                                    .replace('<', "&lt;")
-                                    .replace('>', "&gt;")
-                                    .replace('"', "&quot;");
-                                format!(r#" w:prefixMappings="{esc_pref}""#)
-                            } else {
-                                String::new()
-                            };
-                            let sid_clean = if !p.sdt_binding_store_id.trim().is_empty() {
-                                p.sdt_binding_store_id.trim().to_string()
-                            } else {
-                                doc.custom_xml_parts
-                                    .first()
-                                    .map(|cx| cx.item_id.trim().to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| {
-                                        "{B4E8A3C1-9F20-4D7E-A612-000000000001}".to_string()
-                                    })
-                            };
-                            sdt_pr.push_str(&format!(
-                                r#"<w:dataBinding{pref_attr} w:xpath="{}" w:storeItemID="{}"/>"#,
-                                xml_escape(p.sdt_binding_xpath.trim()),
-                                xml_escape(&sid_clean)
-                            ));
-                        }
-                        match sdt_kind_norm.as_str() {
-                            "checkbox" => {
-                                let chk_val = if p.sdt_checked { "1" } else { "0" };
-                                sdt_pr.push_str(&format!(
-                                    r#"<w14:checkbox><w14:checked w14:val="{chk_val}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox>"#
-                                ));
-                                if p_work_runs.is_empty()
-                                    || p_work_runs.iter().all(|r| r.text.is_empty())
-                                {
-                                    p_work_runs = vec![WordRun {
-                                        text: if p.sdt_checked {
-                                            "☒".to_string()
-                                        } else {
-                                            "☐".to_string()
-                                        },
-                                        font_family: "MS Gothic".to_string(),
-                                        ..Default::default()
-                                    }];
-                                }
-                            }
-                            "dropdown" => {
-                                sdt_pr.push_str("<w:dropDownList>");
-                                for item in &p.sdt_items {
-                                    let it = xml_escape(item.trim());
-                                    if !it.is_empty() {
-                                        sdt_pr.push_str(&format!(
-                                            r#"<w:listItem w:displayText="{it}" w:value="{it}"/>"#
-                                        ));
-                                    }
-                                }
-                                sdt_pr.push_str("</w:dropDownList>");
-                            }
-                            "combobox" => {
-                                sdt_pr.push_str("<w:comboBox>");
-                                for item in &p.sdt_items {
-                                    let it = xml_escape(item.trim());
-                                    if !it.is_empty() {
-                                        sdt_pr.push_str(&format!(
-                                            r#"<w:listItem w:displayText="{it}" w:value="{it}"/>"#
-                                        ));
-                                    }
-                                }
-                                sdt_pr.push_str("</w:comboBox>");
-                            }
-                            "date" => {
-                                let dfmt = if p.sdt_date_format.trim().is_empty() {
-                                    "yyyy-MM-dd"
-                                } else {
-                                    p.sdt_date_format.trim()
-                                };
-                                let first_txt = p.runs.first().map(|r| r.text.trim()).unwrap_or("");
-                                let iso = if first_txt.len() == 10
-                                    && first_txt.as_bytes()[4] == b'-'
-                                    && first_txt.as_bytes()[7] == b'-'
-                                {
-                                    format!("{first_txt}T00:00:00Z")
-                                } else {
-                                    "2026-12-05T00:00:00Z".to_string()
-                                };
-                                sdt_pr.push_str(&format!(
-                                    r#"<w:date w:fullDate="{iso}"><w:dateFormat w:val="{}"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>"#,
-                                    xml_escape(dfmt)
-                                ));
-                            }
-                            "richtext" => sdt_pr.push_str("<w:richText/>"),
-                            "picture" => sdt_pr.push_str("<w:picture/>"),
-                            "citation" => sdt_pr.push_str("<w:citation/>"),
-                            "bibliography" => sdt_pr.push_str("<w:bibliography/>"),
-                            "repeating_section" => {
-                                let mut rs_inner = String::new();
-                                if !p.sdt_repeating_section_title.trim().is_empty() {
-                                    rs_inner.push_str(&format!(
-                                        r#"<w15:sectionTitle w:val="{}"/>"#,
-                                        xml_escape(p.sdt_repeating_section_title.trim())
-                                    ));
-                                }
-                                if p.sdt_repeating_disallow_insert_delete {
-                                    rs_inner.push_str(
-                                        r#"<w15:doNotAllowInsertDeleteSection w:val="1"/>"#,
-                                    );
-                                }
-                                if rs_inner.is_empty() {
-                                    sdt_pr.push_str("<w15:repeatingSection/>");
-                                } else {
-                                    sdt_pr.push_str(&format!(
-                                        "<w15:repeatingSection>{rs_inner}</w15:repeatingSection>"
-                                    ));
-                                }
-                            }
-                            _ if is_repeating_section => {
-                                let mut rs_inner = String::new();
-                                if !p.sdt_repeating_section_title.trim().is_empty() {
-                                    rs_inner.push_str(&format!(
-                                        r#"<w15:sectionTitle w:val="{}"/>"#,
-                                        xml_escape(p.sdt_repeating_section_title.trim())
-                                    ));
-                                }
-                                if p.sdt_repeating_disallow_insert_delete {
-                                    rs_inner.push_str(
-                                        r#"<w15:doNotAllowInsertDeleteSection w:val="1"/>"#,
-                                    );
-                                }
-                                if rs_inner.is_empty() {
-                                    sdt_pr.push_str("<w15:repeatingSection/>");
-                                } else {
-                                    sdt_pr.push_str(&format!(
-                                        "<w15:repeatingSection>{rs_inner}</w15:repeatingSection>"
-                                    ));
-                                }
-                            }
-                            _ => sdt_pr.push_str("<w:text/>"),
-                        }
-                        let sdt_col = p.sdt_color.trim().trim_start_matches('#');
-                        if sdt_col.len() == 6 && sdt_col.chars().all(|c| c.is_ascii_hexdigit()) {
-                            sdt_pr.push_str(&format!(
-                                r#"<w15:color w:val="{}"/>"#,
-                                sdt_col.to_ascii_uppercase()
-                            ));
-                        }
-                        match p.sdt_appearance.trim() {
-                            "boundingBox" | "tags" | "hidden" => {
-                                sdt_pr.push_str(&format!(
-                                    r#"<w15:appearance w15:val="{}"/>"#,
-                                    p.sdt_appearance.trim()
-                                ));
-                            }
-                            _ => {}
-                        }
-                        body.push_str(&format!(
-                            r#"<w:sdt><w:sdtPr>{sdt_pr}</w:sdtPr><w:sdtContent>"#
-                        ));
-                        if is_repeating_section {
-                            let existing_txt: String =
-                                p_work_runs.iter().map(|r| r.text.as_str()).collect();
-                            if !p.sdt_repeating_items.is_empty() {
-                                if existing_txt.is_empty() {
-                                    p_work_runs = vec![WordRun {
-                                        text: p.sdt_repeating_items[0].clone(),
-                                        ..Default::default()
-                                    }];
-                                    rep_extra_items = p.sdt_repeating_items[1..].to_vec();
-                                } else if existing_txt == p.sdt_repeating_items[0] {
-                                    rep_extra_items = p.sdt_repeating_items[1..].to_vec();
-                                } else {
-                                    rep_extra_items = p.sdt_repeating_items.clone();
-                                }
-                            }
-                            let item0_id = sdt_base_id + 1;
-                            body.push_str(&format!(
-                                r#"<w:sdt><w:sdtPr><w:id w:val="{item0_id}"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent>"#
-                            ));
-                        }
-                    }
-                    body.push_str("<w:p>");
-                    let p_shd = p.shading.trim().trim_start_matches('#');
-                    let p_shd_pat = p.shading_pattern.trim();
-                    let has_p_shd = (!p_shd.is_empty() && !p_shd.eq_ignore_ascii_case("ffffff"))
-                        || !p_shd_pat.is_empty();
-                    let p_bdr = p.border_color.trim().trim_start_matches('#');
-                    let has_p_bdr = !p_bdr.is_empty() || p.border_between || p.border_bar;
-                    let has_line_sp = p.line_spacing_exact_twips > 0
-                        || p.line_spacing_at_least_twips > 0
-                        || (p.line_spacing_pct > 0 && p.line_spacing_pct != 100);
-                    let has_spacing = has_line_sp
-                        || p.space_before_twips > 0
-                        || p.space_after_twips > 0
-                        || p.space_before_auto
-                        || p.space_after_auto;
-                    let has_ind = p.indent_twips > 0
-                        || p.right_indent_twips > 0
-                        || p.first_line_twips > 0
-                        || p.hanging_twips > 0;
-                    let has_tabs = p.right_tab_pos_twips > 0 || !p.tab_stops.is_empty();
-                    let p_sect_brk = p.section_break.trim();
-                    let has_mid_sect = matches!(
-                        p_sect_brk,
-                        "nextPage" | "continuous" | "evenPage" | "oddPage"
-                    );
-                    if !p.style_id.is_empty()
-                        || !p.align.is_empty()
-                        || !p.list_kind.is_empty()
-                        || p.keep_with_next
-                        || p.keep_lines_together
-                        || p.widow_control
-                        || inline_drop_cap >= 2
-                        || p.page_break_before
-                        || p.suppress_line_numbers
-                        || p.suppress_auto_hyphens
-                        || p.mirror_indents
-                        || p.contextual_spacing
-                        || has_ind
-                        || has_spacing
-                        || has_p_shd
-                        || has_p_bdr
-                        || has_tabs
-                        || (1..=9).contains(&p.outline_level)
-                        || p.rtl
-                        || p.disable_grid_snap
-                        || !p.text_alignment.trim().is_empty()
-                        || p.disable_kinsoku
-                        || p.disable_word_wrap
-                        || p.disable_overflow_punct
-                        || p.disable_auto_space_de
-                        || p.disable_auto_space_dn
-                        || p.disable_adjust_right_ind
-                        || p.top_line_punct
-                        || has_mid_sect
-                        || !p.ppr_change_author.trim().is_empty()
-                        || p.collapsed
-                        || !p.numbering_change_author.trim().is_empty()
-                    {
-                        body.push_str("<w:pPr>");
-                        if !p.style_id.is_empty() {
-                            body.push_str(&format!(
-                                r#"<w:pStyle w:val="{}"/>"#,
-                                xml_escape(&p.style_id)
-                            ));
-                        }
-                        if p.keep_with_next {
-                            body.push_str("<w:keepNext/>");
-                        }
-                        if p.keep_lines_together {
-                            body.push_str("<w:keepLines/>");
-                        }
-                        if p.page_break_before {
-                            body.push_str("<w:pageBreakBefore/>");
-                        }
-                        if inline_drop_cap >= 2 {
-                            body.push_str(&format!(
-                                r#"<w:framePr w:dropCap="drop" w:lines="{inline_drop_cap}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>"#
-                            ));
-                        }
-                        if p.widow_control {
-                            body.push_str("<w:widowControl/>");
-                        }
-                        if !p.list_kind.is_empty() || !p.numbering_change_author.trim().is_empty() {
-                            let nid = if p.list_kind == "bullet" { "1" } else { "2" };
-                            let ilvl = p.list_level.min(3);
-                            let nc_xml = if !p.numbering_change_author.trim().is_empty() {
-                                let nc_id = rev_id_seq;
-                                rev_id_seq += 1;
-                                let nc_date = if p.numbering_change_date.trim().is_empty() {
-                                    "2026-12-06T00:00:00Z"
-                                } else {
-                                    p.numbering_change_date.trim()
-                                };
-                                let nc_orig = if p.numbering_change_original.trim().is_empty() {
-                                    "%1:1:0:."
-                                } else {
-                                    p.numbering_change_original.trim()
-                                };
-                                format!(
-                                    r#"<w:numberingChange w:id="{nc_id}" w:author="{}" w:date="{}" w:original="{}"/>"#,
-                                    xml_escape(p.numbering_change_author.trim()),
-                                    xml_escape(nc_date),
-                                    xml_escape(nc_orig)
-                                )
-                            } else {
-                                String::new()
-                            };
-                            body.push_str(&format!(
-                                r#"<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{nid}"/>{nc_xml}</w:numPr>"#
-                            ));
-                        }
-                        if p.suppress_line_numbers {
-                            body.push_str("<w:suppressLineNumbers/>");
-                        }
-                        if p.suppress_auto_hyphens {
-                            body.push_str("<w:suppressAutoHyphens/>");
-                        }
-                        if p.disable_kinsoku {
-                            body.push_str(r#"<w:kinsoku w:val="0"/>"#);
-                        }
-                        if p.disable_word_wrap {
-                            body.push_str(r#"<w:wordWrap w:val="0"/>"#);
-                        }
-                        if p.disable_overflow_punct {
-                            body.push_str(r#"<w:overflowPunct w:val="0"/>"#);
-                        }
-                        if p.top_line_punct {
-                            body.push_str("<w:topLinePunct/>");
-                        }
-                        if p.disable_auto_space_de {
-                            body.push_str(r#"<w:autoSpaceDE w:val="0"/>"#);
-                        }
-                        if p.disable_auto_space_dn {
-                            body.push_str(r#"<w:autoSpaceDN w:val="0"/>"#);
-                        }
-                        if p.disable_adjust_right_ind {
-                            body.push_str(r#"<w:adjustRightInd w:val="0"/>"#);
-                        }
-                        if p.mirror_indents {
-                            body.push_str("<w:mirrorIndents/>");
-                        }
-                        if p.contextual_spacing {
-                            body.push_str("<w:contextualSpacing/>");
-                        }
-                        if p.disable_grid_snap {
-                            body.push_str(r#"<w:snapToGrid w:val="0"/>"#);
-                        }
-                        if has_p_bdr {
-                            let bh = xml_escape(if p_bdr.is_empty() { "185ABD" } else { p_bdr });
-                            let bstyle = match p.border_style.trim().to_ascii_lowercase().as_str() {
-                                "double" => "double",
-                                "dashed" | "dash" => "dashed",
-                                "dotted" | "dot" => "dotted",
-                                _ => "single",
-                            };
-                            body.push_str("<w:pBdr>");
-                            if p.border_bottom_only {
-                                body.push_str(&format!(
-                                    r#"<w:bottom w:val="{bstyle}" w:sz="12" w:space="1" w:color="{bh}"/>"#
-                                ));
-                            } else if !p_bdr.is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w:top w:val="{bstyle}" w:sz="8" w:space="1" w:color="{bh}"/><w:left w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/><w:bottom w:val="{bstyle}" w:sz="8" w:space="1" w:color="{bh}"/><w:right w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/>"#
-                                ));
-                            }
-                            if p.border_between {
-                                body.push_str(&format!(
-                                    r#"<w:between w:val="{bstyle}" w:sz="4" w:space="1" w:color="{bh}"/>"#
-                                ));
-                            }
-                            if p.border_bar {
-                                body.push_str(&format!(
-                                    r#"<w:bar w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/>"#
-                                ));
-                            }
-                            body.push_str("</w:pBdr>");
-                        }
-                        if has_p_shd {
-                            if !p_shd_pat.is_empty() {
-                                let pat_col =
-                                    p.shading_pattern_color.trim().trim_start_matches('#');
-                                let col_attr = if pat_col.is_empty() { "auto" } else { pat_col };
-                                let fill_attr = if p_shd.is_empty() { "auto" } else { p_shd };
-                                body.push_str(&format!(
-                                    r#"<w:shd w:val="{}" w:color="{}" w:fill="{}"/>"#,
-                                    xml_escape(p_shd_pat),
-                                    xml_escape(col_attr),
-                                    xml_escape(fill_attr)
-                                ));
-                            } else {
-                                body.push_str(&format!(
-                                    r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
-                                    xml_escape(p_shd)
-                                ));
-                            }
-                        }
-                        if has_tabs {
-                            if !p.tab_stops.is_empty() {
-                                body.push_str("<w:tabs>");
-                                for ts in &p.tab_stops {
-                                    if ts.pos_twips > 0 {
-                                        let aval = match ts.align.trim() {
-                                            "center" | "right" | "decimal" | "bar" | "left" => {
-                                                ts.align.trim()
-                                            }
-                                            _ => "left",
-                                        };
-                                        let l_attr = match ts.leader.trim() {
-                                            "dot" => r#" w:leader="dot""#,
-                                            "hyphen" => r#" w:leader="hyphen""#,
-                                            "underscore" => r#" w:leader="underscore""#,
-                                            "heavy" => r#" w:leader="heavy""#,
-                                            "middleDot" => r#" w:leader="middleDot""#,
-                                            _ => "",
-                                        };
-                                        body.push_str(&format!(
-                                            r#"<w:tab w:val="{aval}"{l_attr} w:pos="{}"/>"#,
-                                            ts.pos_twips
-                                        ));
-                                    }
-                                }
-                                body.push_str("</w:tabs>");
-                            } else {
-                                let leader_attr = match p.right_tab_leader.trim() {
-                                    "dot" => r#" w:leader="dot""#,
-                                    "hyphen" => r#" w:leader="hyphen""#,
-                                    "underscore" => r#" w:leader="underscore""#,
-                                    _ => "",
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:tabs><w:tab w:val="right"{leader_attr} w:pos="{}"/></w:tabs>"#,
-                                    p.right_tab_pos_twips
-                                ));
-                            }
-                        }
-                        if has_spacing {
-                            body.push_str("<w:spacing");
-                            if p.space_before_twips > 0 {
-                                body.push_str(&format!(r#" w:before="{}""#, p.space_before_twips));
-                            }
-                            if p.space_before_auto {
-                                body.push_str(r#" w:beforeAutospacing="1""#);
-                            }
-                            if p.space_after_twips > 0 {
-                                body.push_str(&format!(r#" w:after="{}""#, p.space_after_twips));
-                            }
-                            if p.space_after_auto {
-                                body.push_str(r#" w:afterAutospacing="1""#);
-                            }
-                            if has_line_sp {
-                                if p.line_spacing_exact_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#" w:line="{}" w:lineRule="exact""#,
-                                        p.line_spacing_exact_twips
-                                    ));
-                                } else if p.line_spacing_at_least_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#" w:line="{}" w:lineRule="atLeast""#,
-                                        p.line_spacing_at_least_twips
-                                    ));
-                                } else {
-                                    let line_240 =
-                                        ((p.line_spacing_pct as u64) * 240).div_ceil(100);
-                                    body.push_str(&format!(
-                                        r#" w:line="{line_240}" w:lineRule="auto""#
-                                    ));
-                                }
-                            }
-                            body.push_str("/>");
-                        }
-                        if has_ind {
-                            body.push_str("<w:ind");
-                            if p.hanging_twips > 0 {
-                                let left_tw = p.indent_twips.max(p.hanging_twips);
-                                body.push_str(&format!(
-                                    r#" w:left="{left_tw}" w:hanging="{}""#,
-                                    p.hanging_twips
-                                ));
-                            } else {
-                                if p.indent_twips > 0 {
-                                    body.push_str(&format!(r#" w:left="{}""#, p.indent_twips));
-                                }
-                                if p.first_line_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#" w:firstLine="{}""#,
-                                        p.first_line_twips
-                                    ));
-                                }
-                            }
-                            if p.right_indent_twips > 0 {
-                                body.push_str(&format!(r#" w:right="{}""#, p.right_indent_twips));
-                            }
-                            body.push_str("/>");
-                        }
-                        if !p.align.is_empty() {
-                            body.push_str(&format!(r#"<w:jc w:val="{}"/>"#, xml_escape(&p.align)));
-                        }
-                        if p.rtl {
-                            body.push_str("<w:bidi/>");
-                        }
-                        let ta_clean = p.text_alignment.trim();
-                        if matches!(ta_clean, "top" | "center" | "baseline" | "bottom" | "auto") {
-                            body.push_str(&format!(r#"<w:textAlignment w:val="{ta_clean}"/>"#));
-                        }
-                        if (1..=9).contains(&p.outline_level) {
-                            body.push_str(&format!(
-                                r#"<w:outlineLvl w:val="{}"/>"#,
-                                p.outline_level - 1
-                            ));
-                        }
-                        if p.collapsed {
-                            body.push_str("<w15:collapsed/>");
-                        }
-                        if has_mid_sect {
-                            let ps = &doc.page_setup;
-                            let (sw, sh) =
-                                if p.section_width_twips > 0 && p.section_height_twips > 0 {
-                                    (p.section_width_twips, p.section_height_twips)
-                                } else if p.section_landscape {
-                                    (15840u32, 12240u32)
-                                } else {
-                                    (12240u32, 15840u32)
-                                };
-                            let margins = match p.section_margins_twips[..] {
-                                [top, right, bottom, left] => [top, right, bottom, left],
-                                _ => [
-                                    ps.margin_top_twips,
-                                    ps.margin_right_twips,
-                                    ps.margin_bottom_twips,
-                                    ps.margin_left_twips,
-                                ],
-                            };
-                            let s_orient = if p.section_landscape {
-                                r#" w:orient="landscape""#
-                            } else {
-                                ""
-                            };
-                            let s_cols = if p.section_columns > 1 {
-                                format!(
-                                    r#"<w:cols w:num="{}" w:space="720"/>"#,
-                                    p.section_columns.min(4)
-                                )
-                            } else {
-                                r#"<w:cols w:space="720"/>"#.to_string()
-                            };
-                            let hdr_d = if ps.header_dist_twips > 0 {
-                                ps.header_dist_twips
-                            } else {
-                                720
-                            };
-                            let ftr_d = if ps.footer_dist_twips > 0 {
-                                ps.footer_dist_twips
-                            } else {
-                                720
-                            };
-                            body.push_str(&format!(
-                                r#"<w:sectPr>{hf_refs}<w:type w:val="{p_sect_brk}"/><w:pgSz w:w="{sw}" w:h="{sh}"{s_orient}/><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{hdr_d}" w:footer="{ftr_d}"/>{s_cols}</w:sectPr>"#,
-                                margins[0], margins[1], margins[2], margins[3]
-                            ));
-                        }
-                        if !p.ppr_change_author.trim().is_empty() {
-                            let pc_id = rev_id_seq;
-                            rev_id_seq += 1;
-                            let pc_date = if p.ppr_change_date.trim().is_empty() {
-                                "2026-12-06T00:00:00Z"
-                            } else {
-                                p.ppr_change_date.trim()
-                            };
-                            body.push_str(&format!(
-                                r#"<w:pPrChange w:id="{pc_id}" w:author="{}" w:date="{}"><w:pPr/></w:pPrChange>"#,
-                                xml_escape(p.ppr_change_author.trim()),
-                                xml_escape(pc_date)
-                            ));
-                        }
-                        body.push_str("</w:pPr>");
-                    }
-                    for c in doc.comments.iter().filter(|c| c.block_index == bidx) {
-                        body.push_str(&format!(r#"<w:commentRangeStart w:id="{}"/>"#, c.id));
-                    }
-                    let bm_clean: String = p
-                        .bookmark
-                        .trim()
-                        .chars()
-                        .map(|c| {
-                            if c.is_alphanumeric() || c == '_' {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    let active_bm = if !bm_clean.is_empty() {
-                        let id = bm_id_seq;
-                        bm_id_seq += 1;
-                        body.push_str(&format!(
-                            r#"<w:bookmarkStart w:id="{id}" w:name="{}"/>"#,
-                            xml_escape(&bm_clean)
-                        ));
-                        Some(id)
-                    } else {
-                        None
-                    };
-                    let perm_grp = p.editable_region_group.trim();
-                    let active_perm = if matches!(
-                        perm_grp,
-                        "everyone" | "editors" | "contributors" | "owners" | "current"
-                    ) {
-                        let pid = 550000000u32 + (bidx as u32) + 1;
-                        body.push_str(&format!(
-                            r#"<w:permStart w:id="{pid}" w:edGrp="{perm_grp}"/>"#
-                        ));
-                        Some(pid)
-                    } else {
-                        None
-                    };
-                    if p.is_toc {
-                        body.push_str(
-                            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                        );
-                    } else if p.is_index {
-                        body.push_str(
-                            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> INDEX \c "2" \z "1033" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                        );
-                    }
-                    let cap_kind = p.caption_kind.trim();
-                    let mut caption_emitted = false;
-                    let caption_seq_val = if !cap_kind.is_empty() {
-                        let entry = caption_seqs.entry(cap_kind.to_string()).or_insert(0);
-                        *entry += 1;
-                        *entry
-                    } else {
-                        0
-                    };
-                    for run in &p_work_runs {
-                        let ff_kind = run.form_field_type.trim().to_ascii_lowercase();
-                        if matches!(ff_kind.as_str(), "text" | "checkbox" | "dropdown") {
-                            let ff_bid = bm_id_seq;
-                            bm_id_seq += 1;
-                            let raw_nm = if run.form_field_name.trim().is_empty() {
-                                format!("FormField{ff_bid}")
-                            } else {
-                                run.form_field_name.trim().to_string()
-                            };
-                            let ff_name: String = raw_nm
-                                .chars()
-                                .map(|c| {
-                                    if c.is_alphanumeric() || c == '_' {
-                                        c
-                                    } else {
-                                        '_'
-                                    }
-                                })
-                                .collect();
-                            let ff_name_esc = xml_escape(&ff_name);
-                            match ff_kind.as_str() {
-                                "text" => {
-                                    let def_val = if !run.form_field_default.is_empty() {
-                                        run.form_field_default.as_str()
-                                    } else {
-                                        run.text.as_str()
-                                    };
-                                    let res_val = if !run.text.is_empty() {
-                                        run.text.as_str()
-                                    } else {
-                                        def_val
-                                    };
-                                    let def_xml = if !def_val.is_empty() {
-                                        format!(r#"<w:default w:val="{}"/>"#, xml_escape(def_val))
-                                    } else {
-                                        String::new()
-                                    };
-                                    body.push_str(&format!(
-                                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:textInput>{def_xml}</w:textInput></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#,
-                                        xml_escape(res_val)
-                                    ));
-                                }
-                                "checkbox" => {
-                                    let chk_xml = if run.form_field_checked {
-                                        "<w:checked/>"
-                                    } else {
-                                        r#"<w:checked w:val="0"/>"#
-                                    };
-                                    body.push_str(&format!(
-                                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:checkBox><w:sizeAuto/><w:default w:val="0"/>{chk_xml}</w:checkBox></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#
-                                    ));
-                                }
-                                "dropdown" => {
-                                    let res_idx =
-                                        run.form_field_default.trim().parse::<usize>().unwrap_or(0);
-                                    let mut entries_xml = String::new();
-                                    for opt in &run.form_field_options {
-                                        if !opt.trim().is_empty() {
-                                            entries_xml.push_str(&format!(
-                                                r#"<w:listEntry w:val="{}"/>"#,
-                                                xml_escape(opt.trim())
-                                            ));
-                                        }
-                                    }
-                                    body.push_str(&format!(
-                                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:ddList><w:result w:val="{res_idx}"/>{entries_xml}</w:ddList></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#
-                                    ));
-                                }
-                                _ => {}
-                            }
-                            continue;
-                        }
-                        if !cap_kind.is_empty() && !caption_emitted && !run.text.is_empty() {
-                            if let Some((prefix, num_str, suffix)) =
-                                split_caption_number(&run.text, caption_seq_val)
-                            {
-                                caption_emitted = true;
-                                if !prefix.is_empty() {
-                                    body.push_str(&format!(
-                                        r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
-                                        xml_escape(&prefix)
-                                    ));
-                                }
-                                body.push_str(&format!(
-                                    r#"<w:fldSimple w:instr=" SEQ {} \* ARABIC \* MERGEFORMAT "><w:r><w:rPr><w:noProof/></w:rPr><w:t>{}</w:t></w:r></w:fldSimple>"#,
-                                    xml_escape(cap_kind),
-                                    xml_escape(&num_str)
-                                ));
-                                if !suffix.is_empty() {
-                                    body.push_str(&format!(
-                                        r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
-                                        xml_escape(&suffix)
-                                    ));
-                                }
-                                continue;
-                            }
-                        }
-                        let hl_trim = run.hyperlink.trim();
-                        let internal_anchor = hl_trim
-                            .strip_prefix('#')
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty());
-                        let hl_rid = if internal_anchor.is_none() {
-                            hyperlink_rids.get(hl_trim)
-                        } else {
-                            None
-                        };
-                        let hl_tip_attr = if !run.hyperlink_tooltip.trim().is_empty() {
-                            format!(
-                                r#" w:tooltip="{}""#,
-                                xml_escape(run.hyperlink_tooltip.trim())
-                            )
-                        } else {
-                            String::new()
-                        };
-                        if let Some(anc) = internal_anchor {
-                            body.push_str(&format!(
-                                r#"<w:hyperlink w:anchor="{}"{hl_tip_attr} w:history="1">"#,
-                                xml_escape(anc)
-                            ));
-                        } else if let Some(rid) = hl_rid {
-                            body.push_str(&format!(
-                                r#"<w:hyperlink r:id="{rid}"{hl_tip_attr} w:history="1">"#
-                            ));
-                        }
-                        let ref_tgt = run.ref_target.trim();
-                        let pageref_tgt = run.pageref_target.trim();
-                        let doc_fld_kind = run.doc_field.trim().to_ascii_uppercase();
-                        let has_doc_fld = matches!(
-                            doc_fld_kind.as_str(),
-                            "NUMWORDS" | "NUMCHARS" | "AUTHOR" | "TITLE"
-                        );
-                        if !pageref_tgt.is_empty() {
-                            body.push_str(&format!(
-                                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGEREF {} \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                                xml_escape(pageref_tgt)
-                            ));
-                        } else if !ref_tgt.is_empty() {
-                            body.push_str(&format!(
-                                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF {} \h \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
-                                xml_escape(ref_tgt)
-                            ));
-                        } else if has_doc_fld {
-                            body.push_str(&format!(
-                                r#"<w:fldSimple w:instr=" {doc_fld_kind} \* MERGEFORMAT ">"#
-                            ));
-                        }
-                        let rev_tag = match run.revision.as_str() {
-                            "ins" => Some(("w:ins", "w:t", None)),
-                            "del" => Some(("w:del", "w:delText", None)),
-                            "moveFrom" => Some((
-                                "w:moveFrom",
-                                "w:t",
-                                Some(("w:moveFromRangeStart", "w:moveFromRangeEnd")),
-                            )),
-                            "moveTo" => Some((
-                                "w:moveTo",
-                                "w:t",
-                                Some(("w:moveToRangeStart", "w:moveToRangeEnd")),
-                            )),
-                            _ => None,
-                        };
-                        let mut move_range_end_xml = String::new();
-                        if let Some((wrap, _, range_tags)) = rev_tag {
-                            let rev_auth = if run.revision_author.trim().is_empty() {
-                                "HMS-EDOC"
-                            } else {
-                                run.revision_author.trim()
-                            };
-                            let rev_dt = if run.revision_date.trim().is_empty() {
-                                "2026-12-05T00:00:00Z"
-                            } else {
-                                run.revision_date.trim()
-                            };
-                            if let Some((r_start, r_end)) = range_tags {
-                                let rng_id = rev_id_seq;
-                                rev_id_seq += 1;
-                                let mv_name = if run.move_group_name.trim().is_empty() {
-                                    format!("move_hms_{rng_id}")
-                                } else {
-                                    run.move_group_name.trim().to_string()
-                                };
-                                body.push_str(&format!(
-                                    r#"<{r_start} w:id="{rng_id}" w:author="{}" w:date="{}" w:name="{}"/>"#,
-                                    xml_escape(rev_auth),
-                                    xml_escape(rev_dt),
-                                    xml_escape(&mv_name)
-                                ));
-                                move_range_end_xml = format!(r#"<{r_end} w:id="{rng_id}"/>"#);
-                            }
-                            body.push_str(&format!(
-                                r#"<{wrap} w:id="{rev_id_seq}" w:author="{}" w:date="{}">"#,
-                                xml_escape(rev_auth),
-                                xml_escape(rev_dt)
-                            ));
-                            rev_id_seq += 1;
-                        }
-                        let ruby_txt = run.ruby_text.trim();
-                        if !ruby_txt.is_empty() {
-                            let r_align = match run.ruby_align.trim() {
-                                "distributeLetter" | "distributeSpace" | "left" | "right"
-                                | "rightVertical" => run.ruby_align.trim(),
-                                _ => "center",
-                            };
-                            let r_hps = if run.ruby_hps >= 4 {
-                                run.ruby_hps.min(72)
-                            } else {
-                                10
-                            };
-                            let base_hps = if run.font_size_pt > 0.0 {
-                                (run.font_size_pt * 2.0).round() as u32
-                            } else {
-                                22
-                            };
-                            body.push_str(&format!(
-                                r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="{r_align}"/><w:hps w:val="{r_hps}"/><w:hpsRaise w:val="{base_hps}"/><w:hpsBaseText w:val="{base_hps}"/><w:lid w:val="ja-JP"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{r_hps}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:rt><w:rubyBase>"#,
-                                xml_escape(ruby_txt)
-                            ));
-                        }
-                        body.push_str("<w:r>");
-                        if !run.char_style_id.trim().is_empty()
-                            || run.bold
-                            || run.italic
-                            || run.all_caps
-                            || run.small_caps
-                            || run.underline
-                            || !run.underline_style.is_empty()
-                            || !run.underline_color.trim().is_empty()
-                            || run.strike
-                            || run.double_strike
-                            || run.outline
-                            || run.shadow
-                            || run.emboss
-                            || run.imprint
-                            || (run.scale_pct > 0 && run.scale_pct != 100)
-                            || run.position_half_pt != 0
-                            || run.kern_half_pt > 0
-                            || !run.emphasis_mark.trim().is_empty()
-                            || !run.char_border_color.trim().is_empty()
-                            || !run.char_border_style.trim().is_empty()
-                            || run.rtl
-                            || run.hidden
-                            || run.web_hidden
-                            || run.no_proof
-                            || run.spec_vanish
-                            || !run.text_anim_effect.trim().is_empty()
-                            || !run.ligatures.trim().is_empty()
-                            || !run.num_form.trim().is_empty()
-                            || !run.num_spacing.trim().is_empty()
-                            || run.stylistic_set > 0
-                            || !run.east_asian_combine_brackets.trim().is_empty()
-                            || run.fit_text_twips > 0
-                            || !run.lang.trim().is_empty()
-                            || run.char_spacing_twips != 0
-                            || run.superscript
-                            || run.subscript
-                            || !run.font_family.is_empty()
-                            || run.font_size_pt > 0.0
-                            || !run.color.is_empty()
-                            || !run.highlight.is_empty()
-                            || !run.shading.trim().is_empty()
-                            || !run.glow_color.trim().is_empty()
-                            || !run.text_outline_color.trim().is_empty()
-                            || run.text_shadow_w14
-                            || !run.font_cs.trim().is_empty()
-                            || run.bold_cs
-                            || run.italic_cs
-                            || !run.rpr_change_author.trim().is_empty()
-                        {
-                            body.push_str("<w:rPr>");
-                            if !run.char_style_id.trim().is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w:rStyle w:val="{}"/>"#,
-                                    xml_escape(run.char_style_id.trim())
-                                ));
-                            }
-                            if !run.font_family.is_empty() || !run.font_cs.trim().is_empty() {
-                                body.push_str("<w:rFonts");
-                                if !run.font_family.is_empty() {
-                                    let ff = xml_escape(&run.font_family);
-                                    body.push_str(&format!(r#" w:ascii="{ff}" w:hAnsi="{ff}""#));
-                                }
-                                if !run.font_cs.trim().is_empty() {
-                                    body.push_str(&format!(
-                                        r#" w:cs="{}""#,
-                                        xml_escape(run.font_cs.trim())
-                                    ));
-                                }
-                                body.push_str("/>");
-                            }
-                            // A run with its own size carries its full format, so where the
-                            // paragraph style says otherwise the difference is written out
-                            let explicit = run.font_size_pt > 0.0;
-                            let style = p.style_id.as_str();
-                            if run.bold {
-                                body.push_str("<w:b/>");
-                            } else if explicit
-                                && matches!(style, "Title" | "Heading1" | "Heading2" | "Heading3")
-                            {
-                                body.push_str(r#"<w:b w:val="0"/>"#);
-                            }
-                            if run.bold_cs {
-                                body.push_str("<w:bCs/>");
-                            }
-                            if run.italic {
-                                body.push_str("<w:i/>");
-                            } else if explicit && matches!(style, "Subtitle" | "Quote") {
-                                body.push_str(r#"<w:i w:val="0"/>"#);
-                            }
-                            if run.italic_cs {
-                                body.push_str("<w:iCs/>");
-                            }
-                            if run.all_caps {
-                                body.push_str("<w:caps/>");
-                            } else if run.small_caps {
-                                body.push_str("<w:smallCaps/>");
-                            }
-                            if run.double_strike {
-                                body.push_str("<w:dstrike/>");
-                            } else if run.strike {
-                                body.push_str("<w:strike/>");
-                            }
-                            if run.outline {
-                                body.push_str("<w:outline/>");
-                            }
-                            if run.shadow {
-                                body.push_str("<w:shadow/>");
-                            }
-                            if run.emboss {
-                                body.push_str("<w:emboss/>");
-                            }
-                            if run.imprint {
-                                body.push_str("<w:imprint/>");
-                            }
-                            if run.no_proof {
-                                body.push_str("<w:noProof/>");
-                            }
-                            if run.hidden {
-                                body.push_str("<w:vanish/>");
-                            }
-                            if run.web_hidden {
-                                body.push_str("<w:webHidden/>");
-                            }
-                            if !run.color.is_empty() {
-                                let hex = run.color.trim_start_matches('#');
-                                body.push_str(&format!(
-                                    r#"<w:color w:val="{}"/>"#,
-                                    xml_escape(hex)
-                                ));
-                            } else if explicit
-                                && matches!(
-                                    style,
-                                    "Title"
-                                        | "Subtitle"
-                                        | "Heading1"
-                                        | "Heading2"
-                                        | "Heading3"
-                                        | "Quote"
-                                )
-                            {
-                                body.push_str(r#"<w:color w:val="auto"/>"#);
-                            }
-                            if run.char_spacing_twips != 0 {
-                                body.push_str(&format!(
-                                    r#"<w:spacing w:val="{}"/>"#,
-                                    run.char_spacing_twips
-                                ));
-                            }
-                            if run.scale_pct > 0 && run.scale_pct != 100 {
-                                body.push_str(&format!(
-                                    r#"<w:w w:val="{}"/>"#,
-                                    run.scale_pct.clamp(10, 600)
-                                ));
-                            }
-                            if run.position_half_pt != 0 {
-                                body.push_str(&format!(
-                                    r#"<w:position w:val="{}"/>"#,
-                                    run.position_half_pt
-                                ));
-                            }
-                            if run.kern_half_pt > 0 {
-                                body.push_str(&format!(
-                                    r#"<w:kern w:val="{}"/>"#,
-                                    run.kern_half_pt
-                                ));
-                            }
-                            if run.font_size_pt > 0.0 {
-                                let half_pt = (run.font_size_pt * 2.0).round() as u32;
-                                body.push_str(&format!(
-                                    r#"<w:sz w:val="{half_pt}"/><w:szCs w:val="{half_pt}"/>"#
-                                ));
-                            }
-                            if !run.highlight.is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w:highlight w:val="{}"/>"#,
-                                    xml_escape(&run.highlight)
-                                ));
-                            }
-                            let ustyle = run.underline_style.trim().to_ascii_lowercase();
-                            let ucol_clean = run.underline_color.trim().trim_start_matches('#');
-                            let ucol_attr = if ucol_clean.len() == 6
-                                && ucol_clean.chars().all(|c| c.is_ascii_hexdigit())
-                            {
-                                format!(r#" w:color="{}""#, ucol_clean.to_ascii_uppercase())
-                            } else {
-                                String::new()
-                            };
-                            if !ustyle.is_empty() && ustyle != "none" {
-                                let wval = match ustyle.as_str() {
-                                    "double" => "double",
-                                    "dotted" => "dotted",
-                                    "dashed" | "dash" => "dash",
-                                    "wave" | "wavy" => "wave",
-                                    _ => "single",
-                                };
-                                body.push_str(&format!(r#"<w:u w:val="{wval}"{ucol_attr}/>"#));
-                            } else if run.underline || !ucol_attr.is_empty() {
-                                body.push_str(&format!(r#"<w:u w:val="single"{ucol_attr}/>"#));
-                            }
-                            let cb_style = run.char_border_style.trim();
-                            let cb_col = run.char_border_color.trim().trim_start_matches('#');
-                            if !cb_style.is_empty() || !cb_col.is_empty() {
-                                let st = match cb_style {
-                                    "double" | "dashed" | "dotted" => cb_style,
-                                    _ => "single",
-                                };
-                                let col = if cb_col.is_empty() { "1F4E79" } else { cb_col };
-                                let sz = if run.char_border_sz > 0 {
-                                    run.char_border_sz
-                                } else {
-                                    6
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:bdr w:val="{st}" w:sz="{sz}" w:space="0" w:color="{}"/>"#,
-                                    xml_escape(col)
-                                ));
-                            }
-                            let rshd = run.shading.trim().trim_start_matches('#');
-                            if !rshd.is_empty() && !rshd.eq_ignore_ascii_case("auto") {
-                                body.push_str(&format!(
-                                    r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
-                                    xml_escape(rshd)
-                                ));
-                            }
-                            if run.fit_text_twips > 0 {
-                                let ft_id = fit_text_id_seq;
-                                fit_text_id_seq += 1;
-                                body.push_str(&format!(
-                                    r#"<w:fitText w:val="{}" w:id="{ft_id}"/>"#,
-                                    run.fit_text_twips.clamp(20, 31680)
-                                ));
-                            }
-                            if run.superscript {
-                                body.push_str(r#"<w:vertAlign w:val="superscript"/>"#);
-                            } else if run.subscript {
-                                body.push_str(r#"<w:vertAlign w:val="subscript"/>"#);
-                            }
-                            if run.rtl {
-                                body.push_str("<w:rtl/>");
-                            }
-                            let em = run.emphasis_mark.trim();
-                            if !em.is_empty() && !em.eq_ignore_ascii_case("none") {
-                                let em_val = match em {
-                                    "comma" => "comma",
-                                    "circle" => "circle",
-                                    "underDot" => "underDot",
-                                    _ => "dot",
-                                };
-                                body.push_str(&format!(r#"<w:em w:val="{em_val}"/>"#));
-                            }
-                            if !run.lang.trim().is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w:lang w:val="{}"/>"#,
-                                    xml_escape(run.lang.trim())
-                                ));
-                            }
-                            let eac = run.east_asian_combine_brackets.trim();
-                            if !eac.is_empty() || run.east_asian_combine || run.east_asian_vert {
-                                let mut ea_attrs = String::new();
-                                if !eac.is_empty() || run.east_asian_combine {
-                                    ea_attrs.push_str(r#" w:combine="1""#);
-                                    if matches!(eac, "round" | "square" | "angle" | "curly") {
-                                        ea_attrs
-                                            .push_str(&format!(r#" w:combineBrackets="{eac}""#));
-                                    }
-                                }
-                                if run.east_asian_vert {
-                                    ea_attrs.push_str(r#" w:vert="1""#);
-                                }
-                                body.push_str(&format!("<w:eastAsianLayout{ea_attrs}/>"));
-                            }
-                            if run.spec_vanish {
-                                body.push_str("<w:specVanish/>");
-                            }
-                            let eff = run.text_anim_effect.trim();
-                            if matches!(
-                                eff,
-                                "shimmer"
-                                    | "sparkleText"
-                                    | "blinkBackground"
-                                    | "antsRed"
-                                    | "lasVegasLights"
-                                    | "marchingBlackAnts"
-                            ) {
-                                body.push_str(&format!(r#"<w:effect w:val="{eff}"/>"#));
-                            }
-                            // Word 16 w14 text effects (MS-DOCX order: textOutline -> textFill -> shadow -> reflection -> glow -> ligatures -> numForm -> numSpacing -> stylisticSets -> cntxtAlts)
-                            let ocol = run.text_outline_color.trim().trim_start_matches('#');
-                            if !ocol.is_empty() {
-                                let ow_pt = if run.text_outline_pt > 0.0 {
-                                    run.text_outline_pt
-                                } else {
-                                    1.25
-                                };
-                                let w_emu = (ow_pt * 12700.0).round() as u64;
-                                body.push_str(&format!(
-                                    r#"<w14:textOutline w14:w="{w_emu}" w14:cap="rnd" w14:cmpd="sng" w14:algn="ctr"><w14:solidFill><w14:srgbClr w14:val="{}"/></w14:solidFill><w14:prstDash w14:val="solid"/><w14:bevel/></w14:textOutline>"#,
-                                    xml_escape(&ocol.to_ascii_uppercase())
-                                ));
-                            }
-                            let tf_s = run.text_fill_gradient_start.trim().trim_start_matches('#');
-                            let tf_e = run.text_fill_gradient_end.trim().trim_start_matches('#');
-                            if tf_s.len() == 6
-                                && tf_s.chars().all(|c| c.is_ascii_hexdigit())
-                                && tf_e.len() == 6
-                                && tf_e.chars().all(|c| c.is_ascii_hexdigit())
-                            {
-                                let ang_deg = if run.text_fill_gradient_angle_deg.abs() > 0.01 {
-                                    run.text_fill_gradient_angle_deg.rem_euclid(360.0)
-                                } else {
-                                    90.0
-                                };
-                                let ang_units = (ang_deg * 60000.0).round() as u32;
-                                body.push_str(&format!(
-                                    r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="{}"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="{}"/></w14:gs></w14:gsLst><w14:lin w14:ang="{ang_units}" w14:scaled="0"/></w14:gradFill></w14:textFill>"#,
-                                    tf_s.to_ascii_uppercase(),
-                                    tf_e.to_ascii_uppercase()
-                                ));
-                            }
-                            if run.text_shadow_w14 {
-                                body.push_str(
-                                    r#"<w14:shadow w14:blurRad="63500" w14:dist="37350" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="b"><w14:srgbClr w14:val="000000"/></w14:shadow>"#,
-                                );
-                            }
-                            if run.reflection {
-                                let blur_pt = if run.reflection_blur_pt > 0.0 {
-                                    run.reflection_blur_pt
-                                } else {
-                                    0.5
-                                };
-                                let blur_emu = (blur_pt * 12700.0).round() as u64;
-                                let dist_emu =
-                                    (run.reflection_distance_pt.max(0.0) * 12700.0).round() as u64;
-                                let st_a = if (1..=100).contains(&run.reflection_alpha_pct) {
-                                    run.reflection_alpha_pct * 1000
-                                } else {
-                                    55000
-                                };
-                                body.push_str(&format!(
-                                    r#"<w14:reflection w14:blurRad="{blur_emu}" w14:stA="{st_a}" w14:stPos="0" w14:endA="300" w14:endPos="45500" w14:dist="{dist_emu}" w14:dir="5400000" w14:fadeDir="5400000" w14:sx="100000" w14:sy="-100000" w14:kx="0" w14:ky="0" w14:algn="bl"/>"#
-                                ));
-                            }
-                            let gcol = run.glow_color.trim().trim_start_matches('#');
-                            if !gcol.is_empty() {
-                                let grad_pt = if run.glow_radius_pt > 0.0 {
-                                    run.glow_radius_pt
-                                } else {
-                                    8.0
-                                };
-                                let rad_emu = (grad_pt * 12700.0).round() as u64;
-                                body.push_str(&format!(
-                                    r#"<w14:glow w14:rad="{rad_emu}"><w14:srgbClr w14:val="{}"/></w14:glow>"#,
-                                    xml_escape(&gcol.to_ascii_uppercase())
-                                ));
-                            }
-                            let lig = run.ligatures.trim();
-                            if !lig.is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w14:ligatures w14:val="{}"/>"#,
-                                    xml_escape(lig)
-                                ));
-                            }
-                            let nf = run.num_form.trim();
-                            if matches!(nf, "default" | "lining" | "oldStyle") {
-                                body.push_str(&format!(r#"<w14:numForm w14:val="{nf}"/>"#));
-                            }
-                            let ns = run.num_spacing.trim();
-                            if matches!(ns, "default" | "proportional" | "tabular") {
-                                body.push_str(&format!(r#"<w14:numSpacing w14:val="{ns}"/>"#));
-                            }
-                            if (1..=20).contains(&run.stylistic_set) {
-                                body.push_str(&format!(
-                                    r#"<w14:stylisticSets><w14:styleSet w14:id="{}"/></w14:stylisticSets>"#,
-                                    run.stylistic_set
-                                ));
-                            }
-                            if run.contextual_alternates {
-                                body.push_str("<w14:cntxtAlts/>");
-                            }
-                            if !run.rpr_change_author.trim().is_empty() {
-                                let rc_id = rev_id_seq;
-                                rev_id_seq += 1;
-                                let rc_dt = if run.rpr_change_date.trim().is_empty() {
-                                    "2026-12-06T00:00:00Z"
-                                } else {
-                                    run.rpr_change_date.trim()
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:rPrChange w:id="{rc_id}" w:author="{}" w:date="{}"><w:rPr/></w:rPrChange>"#,
-                                    xml_escape(run.rpr_change_author.trim()),
-                                    xml_escape(rc_dt)
-                                ));
-                            }
-                            body.push_str("</w:rPr>");
-                        }
-                        if !run.image_name.is_empty() {
-                            if let Some(rid) = img_rids.get(&run.image_name) {
-                                let or_default =
-                                    |px: u32, default| if px == 0 { default } else { px };
-                                let cx = u64::from(or_default(run.image_width_px, 120)) * 9525;
-                                let cy = u64::from(or_default(run.image_height_px, 90)) * 9525;
-                                body.push_str(&format!(
-                                    r#"<w:drawing><wp:inline><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{img_id_seq}" name="Picture {img_id_seq}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{img_id_seq}" name="Picture {img_id_seq}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#
-                                ));
-                                img_id_seq += 1;
-                            }
-                        }
-                        if !run.ptab_alignment.trim().is_empty() {
-                            let pt_al = match run.ptab_alignment.trim() {
-                                "left" | "center" | "right" => run.ptab_alignment.trim(),
-                                _ => "right",
-                            };
-                            let pt_rel = if run.ptab_relative_to.trim() == "indent" {
-                                "indent"
-                            } else {
-                                "margin"
-                            };
-                            let pt_ldr = match run.ptab_leader.trim() {
-                                "dot" | "hyphen" | "underscore" | "middleDot" => {
-                                    run.ptab_leader.trim()
-                                }
-                                _ => "none",
-                            };
-                            body.push_str(&format!(
-                                r#"<w:ptab w:relativeTo="{pt_rel}" w:alignment="{pt_al}" w:leader="{pt_ldr}"/>"#
-                            ));
-                        }
-                        if !run.symbol_font.trim().is_empty() && !run.symbol_char.trim().is_empty()
-                        {
-                            body.push_str(&format!(
-                                r#"<w:sym w:font="{}" w:char="{}"/>"#,
-                                xml_escape(run.symbol_font.trim()),
-                                xml_escape(run.symbol_char.trim())
-                            ));
-                        }
-                        if run.no_break_hyphen {
-                            body.push_str("<w:noBreakHyphen/>");
-                        }
-                        if run.soft_hyphen {
-                            body.push_str("<w:softHyphen/>");
-                        }
-                        match run.break_type.trim() {
-                            "column" => body.push_str(r#"<w:br w:type="column"/>"#),
-                            "textWrapping_all" => {
-                                body.push_str(r#"<w:br w:type="textWrapping" w:clear="all"/>"#)
-                            }
-                            _ => {}
-                        }
-                        if !run.text.is_empty() {
-                            let t_tag = rev_tag.map(|(_, t, _)| t).unwrap_or("w:t");
-                            if run.text.contains('\t')
-                                || run.text.contains('\u{2011}')
-                                || run.text.contains('\u{00AD}')
-                            {
-                                let mut buf = String::new();
-                                for ch in run.text.chars() {
-                                    if ch == '\t' || ch == '\u{2011}' || ch == '\u{00AD}' {
-                                        if !buf.is_empty() {
-                                            body.push_str(&format!(
-                                                r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
-                                                xml_escape(&buf)
-                                            ));
-                                            buf.clear();
-                                        }
-                                        if ch == '\t' {
-                                            body.push_str("<w:tab/>");
-                                        } else if ch == '\u{2011}' {
-                                            body.push_str("<w:noBreakHyphen/>");
-                                        } else {
-                                            body.push_str("<w:softHyphen/>");
-                                        }
-                                    } else {
-                                        buf.push(ch);
-                                    }
-                                }
-                                if !buf.is_empty() {
-                                    body.push_str(&format!(
-                                        r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
-                                        xml_escape(&buf)
-                                    ));
-                                }
-                            } else {
-                                body.push_str(&format!(
-                                    r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
-                                    xml_escape(&run.text)
-                                ));
-                            }
-                        }
-                        body.push_str("</w:r>");
-                        if !ruby_txt.is_empty() {
-                            body.push_str("</w:rubyBase></w:ruby>");
-                        }
-                        if let Some((wrap, _, _)) = rev_tag {
-                            body.push_str(&format!("</{wrap}>"));
-                            if !move_range_end_xml.is_empty() {
-                                body.push_str(&move_range_end_xml);
-                            }
-                        }
-                        if !pageref_tgt.is_empty() || !ref_tgt.is_empty() {
-                            body.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
-                        } else if has_doc_fld {
-                            body.push_str("</w:fldSimple>");
-                        }
-                        if internal_anchor.is_some() || hl_rid.is_some() {
-                            body.push_str("</w:hyperlink>");
-                        }
-                        let xe_clean = run.index_entry_xe.trim();
-                        if !xe_clean.is_empty() {
-                            let xe_escaped = xml_escape(&xe_clean.replace('"', r#"\""#));
-                            body.push_str(&format!(
-                                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> XE "{xe_escaped}" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
-                            ));
-                        }
-                    }
-                    if !p.equation_omml.trim().is_empty() {
-                        body.push_str(&build_omml_para_xml(&p.equation_omml));
-                    }
-                    if !cap_kind.is_empty() && !caption_emitted {
-                        body.push_str(&format!(
-                            r#"<w:fldSimple w:instr=" SEQ {} \* ARABIC \* MERGEFORMAT "><w:r><w:rPr><w:noProof/></w:rPr><w:t>{caption_seq_val}</w:t></w:r></w:fldSimple>"#,
-                            xml_escape(cap_kind)
-                        ));
-                    }
-                    if p.is_toc || p.is_index {
-                        body.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
-                    }
-                    for c in doc.comments.iter().filter(|c| c.block_index == bidx) {
-                        body.push_str(&format!(
-                            r#"<w:commentRangeEnd w:id="{0}"/><w:r><w:commentReference w:id="{0}"/></w:r>"#,
-                            c.id
-                        ));
-                    }
-                    for f in doc.footnotes.iter().filter(|f| f.block_index == bidx) {
-                        let fid = f.id.max(1);
-                        body.push_str(&format!(
-                            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="{fid}"/></w:r>"#
-                        ));
-                    }
-                    for en in doc.endnotes.iter().filter(|e| e.block_index == bidx) {
-                        let eid = en.id.max(1);
-                        body.push_str(&format!(
-                            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="{eid}"/></w:r>"#
-                        ));
-                    }
-                    for tb in doc.text_boxes.iter().filter(|tb| {
-                        tb.block_index == bidx || (bidx == 0 && tb.block_index >= doc.blocks.len())
-                    }) {
-                        let tbid = if tb.id > 0 {
-                            tb.id + 5000
-                        } else {
-                            img_id_seq + 5000
-                        };
-                        img_id_seq += 1;
-                        let tb_name = if tb.name.trim().is_empty() {
-                            format!("Text Box {tbid}")
-                        } else {
-                            tb.name.trim().to_string()
-                        };
-                        let x_emu = (tb.x_pt.max(0.0) * 12700.0).round() as i64;
-                        let y_emu = (tb.y_pt.max(0.0) * 12700.0).round() as i64;
-                        let w_emu = (tb.w_pt.max(36.0) * 12700.0).round() as i64;
-                        let h_emu = (tb.h_pt.max(24.0) * 12700.0).round() as i64;
-                        let fhex = tb.fill_color.trim().trim_start_matches('#');
-                        let fill_xml =
-                            if fhex.len() == 6 && fhex.chars().all(|c| c.is_ascii_hexdigit()) {
-                                format!(
-                                    r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
-                                    fhex.to_ascii_uppercase()
-                                )
-                            } else {
-                                "<a:noFill/>".to_string()
-                            };
-                        let bhex = tb.border_color.trim().trim_start_matches('#');
-                        let ln_xml = if bhex.len() == 6
-                            && bhex.chars().all(|c| c.is_ascii_hexdigit())
-                        {
-                            format!(
-                                r#"<a:ln w="9525"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#,
-                                bhex.to_ascii_uppercase()
-                            )
-                        } else {
-                            r#"<a:ln w="6350"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln>"#.to_string()
-                        };
-                        let w_pt_s = format!("{:.1}", tb.w_pt.max(36.0));
-                        let h_pt_s = format!("{:.1}", tb.h_pt.max(24.0));
-                        let x_pt_s = format!("{:.1}", tb.x_pt.max(0.0));
-                        let y_pt_s = format!("{:.1}", tb.y_pt.max(0.0));
-                        let tb_txt = xml_escape(&tb.text);
-                        body.push_str(&format!(
-                            r#"<w:r><w:rPr><w:noProof/></w:rPr><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{x_emu}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{y_emu}</wp:posOffset></wp:positionV><wp:extent cx="{w_emu}" cy="{h_emu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="{tbid}" name="{}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w_emu}" cy="{h_emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill_xml}{ln_xml}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t xml:space="preserve">{tb_txt}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr rot="0" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="position:absolute;margin-left:{x_pt_s}pt;margin-top:{y_pt_s}pt;width:{w_pt_s}pt;height:{h_pt_s}pt"><v:textbox><w:txbxContent><w:p><w:r><w:t xml:space="preserve">{tb_txt}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>"#,
-                            xml_escape(&tb_name)
-                        ));
-                    }
-                    if let Some(pid) = active_perm {
-                        body.push_str(&format!(r#"<w:permEnd w:id="{pid}"/>"#));
-                    }
-                    if let Some(id) = active_bm {
-                        body.push_str(&format!(r#"<w:bookmarkEnd w:id="{id}"/>"#));
-                    }
-                    body.push_str("</w:p>");
-                    if wrap_sdt {
-                        if is_repeating_section {
-                            body.push_str("</w:sdtContent></w:sdt>");
-                            for (ri, item_txt) in rep_extra_items.iter().enumerate() {
-                                let iid = sdt_base_id + 2 + (ri as u32);
-                                body.push_str(&format!(
-                                    r#"<w:sdt><w:sdtPr><w:id w:val="{iid}"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
-                                    xml_escape(item_txt)
-                                ));
-                            }
-                        }
-                        body.push_str("</w:sdtContent></w:sdt>");
-                    }
-                }
-                WordBlock::Table(tbl) => {
-                    let avail_twips = doc
-                        .page_setup
-                        .width_twips
-                        .saturating_sub(
-                            doc.page_setup.margin_left_twips + doc.page_setup.margin_right_twips,
-                        )
-                        .max(2880);
-                    let ncols = tbl
-                        .rows
-                        .iter()
-                        .map(|r| r.iter().map(|c| c.col_span.max(1) as usize).sum::<usize>())
-                        .max()
-                        .unwrap_or(1)
-                        .max(1);
-                    let col_w = (avail_twips / (ncols as u32)).max(720);
-                    let col_widths: Vec<u32> = (0..ncols)
-                        .map(|ci| {
-                            tbl.col_widths_twips
-                                .get(ci)
-                                .copied()
-                                .filter(|&w| w >= 360)
-                                .unwrap_or(col_w)
-                        })
-                        .collect();
-                    let tbl_total_w: u32 = if !tbl.col_widths_twips.is_empty() {
-                        col_widths.iter().sum::<u32>().max(720)
-                    } else {
-                        avail_twips
-                    };
-                    let tbl_jc = match tbl.align.trim().to_ascii_lowercase().as_str() {
-                        "center" => r#"<w:jc w:val="center"/>"#,
-                        "right" => r#"<w:jc w:val="right"/>"#,
-                        _ => "",
-                    };
-                    let bdr_outer = if tbl.border_color.trim().is_empty() {
-                        "999999".to_string()
-                    } else {
-                        xml_escape(tbl.border_color.trim().trim_start_matches('#'))
-                    };
-                    let bdr_inner = if tbl.border_color.trim().is_empty() {
-                        "CCCCCC".to_string()
-                    } else {
-                        bdr_outer.clone()
-                    };
-                    let has_tbl_look = tbl.banded_rows
-                        || tbl.banded_columns
-                        || tbl.last_row
-                        || tbl.first_column
-                        || tbl.last_column;
-                    let tbl_look = if has_tbl_look {
-                        let first_row_bit = if tbl.header_row { 1 } else { 0 };
-                        let last_row_bit = if tbl.last_row { 1 } else { 0 };
-                        let first_col_bit = if tbl.first_column { 1 } else { 0 };
-                        let last_col_bit = if tbl.last_column { 1 } else { 0 };
-                        let no_hband_bit = if tbl.banded_rows { 0 } else { 1 };
-                        let no_vband_bit = if tbl.banded_columns { 0 } else { 1 };
-                        let mask: u16 = (first_row_bit * 0x0020)
-                            | (last_row_bit * 0x0040)
-                            | (first_col_bit * 0x0080)
-                            | (last_col_bit * 0x0100)
-                            | (no_hband_bit * 0x0200)
-                            | (no_vband_bit * 0x0400);
-                        format!(
-                            r#"<w:tblLook w:val="{mask:04X}" w:firstRow="{first_row_bit}" w:lastRow="{last_row_bit}" w:firstColumn="{first_col_bit}" w:lastColumn="{last_col_bit}" w:noHBand="{no_hband_bit}" w:noVBand="{no_vband_bit}"/>"#
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let (cm_tb, cm_lr) = if tbl.cell_margin_twips > 0 {
-                        (tbl.cell_margin_twips, tbl.cell_margin_twips)
-                    } else {
-                        (80u32, 108u32)
-                    };
-                    let tbl_cap_xml = if !tbl.caption.trim().is_empty() {
-                        format!(
-                            r#"<w:tblCaption w:val="{}"/>"#,
-                            xml_escape(tbl.caption.trim())
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_desc_xml = if !tbl.description.trim().is_empty() {
-                        format!(
-                            r#"<w:tblDescription w:val="{}"/>"#,
-                            xml_escape(tbl.description.trim())
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_cs_xml = if tbl.cell_spacing_twips > 0 {
-                        format!(
-                            r#"<w:tblCellSpacing w:w="{}" w:type="dxa"/>"#,
-                            tbl.cell_spacing_twips
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_layout_xml = if tbl.layout_fixed {
-                        r#"<w:tblLayout w:type="fixed"/>"#
-                    } else {
-                        ""
-                    };
-                    let tbl_float_xml = if tbl.wrap_around_text {
-                        let xspec = match tbl.float_h_align.trim() {
-                            "center" | "right" | "inside" | "outside" => tbl.float_h_align.trim(),
-                            _ => "left",
-                        };
-                        let py = if tbl.float_v_offset_twips != 0 {
-                            tbl.float_v_offset_twips
-                        } else {
-                            1
-                        };
-                        format!(
-                            r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="{xspec}" w:tblpY="{py}"/><w:tblOverlap w:val="never"/>"#
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_bidi_xml = if tbl.bidi_visual {
-                        "<w:bidiVisual/>"
-                    } else {
-                        ""
-                    };
-                    let tbl_style_ref_xml = match table_style_id_for_table(tbl) {
-                        Some(sid) => format!(r#"<w:tblStyle w:val="{sid}"/>"#),
-                        None => String::new(),
-                    };
-                    let tbl_rband_xml = if tbl.style_row_band_size >= 1 {
-                        format!(
-                            r#"<w:tblStyleRowBandSize w:val="{}"/>"#,
-                            tbl.style_row_band_size
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_cband_xml = if tbl.style_col_band_size >= 1 {
-                        format!(
-                            r#"<w:tblStyleColBandSize w:val="{}"/>"#,
-                            tbl.style_col_band_size
-                        )
-                    } else {
-                        String::new()
-                    };
-                    let tbl_ind_xml = if tbl.indent_twips != 0 {
-                        format!(r#"<w:tblInd w:w="{}" w:type="dxa"/>"#, tbl.indent_twips)
-                    } else {
-                        String::new()
-                    };
-                    let tbl_pr_change_xml = if !tbl.tbl_pr_change_author.trim().is_empty() {
-                        let tc_id = rev_id_seq;
-                        rev_id_seq += 1;
-                        let tc_date = if tbl.tbl_pr_change_date.trim().is_empty() {
-                            "2026-12-06T00:00:00Z"
-                        } else {
-                            tbl.tbl_pr_change_date.trim()
-                        };
-                        format!(
-                            r#"<w:tblPrChange w:id="{tc_id}" w:author="{}" w:date="{}"><w:tblPr><w:tblW w:w="{tbl_total_w}" w:type="dxa"/></w:tblPr></w:tblPrChange>"#,
-                            xml_escape(tbl.tbl_pr_change_author.trim()),
-                            xml_escape(tc_date)
-                        )
-                    } else {
-                        String::new()
-                    };
-                    body.push_str(&format!(
-                        r#"<w:tbl><w:tblPr>{tbl_style_ref_xml}{tbl_float_xml}{tbl_bidi_xml}{tbl_rband_xml}{tbl_cband_xml}<w:tblW w:w="{tbl_total_w}" w:type="dxa"/>{tbl_jc}{tbl_cs_xml}{tbl_ind_xml}<w:tblBorders><w:top w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:left w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:bottom w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:right w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:insideH w:val="single" w:sz="4" w:color="{bdr_inner}"/><w:insideV w:val="single" w:sz="4" w:color="{bdr_inner}"/></w:tblBorders>{tbl_layout_xml}<w:tblCellMar><w:top w:w="{cm_tb}" w:type="dxa"/><w:left w:w="{cm_lr}" w:type="dxa"/><w:bottom w:w="{cm_tb}" w:type="dxa"/><w:right w:w="{cm_lr}" w:type="dxa"/></w:tblCellMar>{tbl_look}{tbl_cap_xml}{tbl_desc_xml}{tbl_pr_change_xml}</w:tblPr><w:tblGrid>"#
-                    ));
-                    for cw in &col_widths {
-                        body.push_str(&format!(r#"<w:gridCol w:w="{cw}"/>"#));
-                    }
-                    if !tbl.tbl_grid_change_widths_twips.is_empty() {
-                        let tgc_id = rev_id_seq;
-                        rev_id_seq += 1;
-                        body.push_str(&format!(r#"<w:tblGridChange w:id="{tgc_id}"><w:tblGrid>"#));
-                        for old_w in &tbl.tbl_grid_change_widths_twips {
-                            if *old_w > 0 {
-                                body.push_str(&format!(r#"<w:gridCol w:w="{old_w}"/>"#));
-                            }
-                        }
-                        body.push_str("</w:tblGrid></w:tblGridChange>");
-                    }
-                    body.push_str("</w:tblGrid>");
-                    for (r_idx, row) in tbl.rows.iter().enumerate() {
-                        body.push_str("<w:tr>");
-                        let need_hdr = r_idx == 0 && tbl.header_row;
-                        let need_rh = tbl.row_height_twips > 0;
-                        let need_cs = tbl.cant_split_rows;
-                        let need_hidden = tbl.hidden_rows.contains(&r_idx);
-                        let row_cnf = tbl
-                            .row_cnf_styles
-                            .get(r_idx)
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty());
-                        let row_revs: Vec<&WordTableRowRevision> = tbl
-                            .row_revisions
-                            .iter()
-                            .filter(|rr| rr.row_index == r_idx)
-                            .collect();
-                        if need_hdr
-                            || need_rh
-                            || need_cs
-                            || need_hidden
-                            || row_cnf.is_some()
-                            || !row_revs.is_empty()
-                        {
-                            body.push_str("<w:trPr>");
-                            if let Some(rcnf) = row_cnf {
-                                body.push_str(&format!(
-                                    r#"<w:cnfStyle w:val="{}"/>"#,
-                                    xml_escape(rcnf)
-                                ));
-                            }
-                            if need_cs {
-                                body.push_str("<w:cantSplit/>");
-                            }
-                            if need_hdr {
-                                body.push_str("<w:tblHeader/>");
-                            }
-                            if need_rh {
-                                body.push_str(&format!(
-                                    r#"<w:trHeight w:val="{}" w:hRule="atLeast"/>"#,
-                                    tbl.row_height_twips
-                                ));
-                            }
-                            if need_hidden {
-                                body.push_str("<w:hidden/>");
-                            }
-                            for rr in &row_revs {
-                                let rrid = rev_id_seq;
-                                rev_id_seq += 1;
-                                let r_auth = if rr.author.trim().is_empty() {
-                                    "HMS Reviewer"
-                                } else {
-                                    rr.author.trim()
-                                };
-                                let r_date = if rr.date.trim().is_empty() {
-                                    "2026-12-06T00:00:00Z"
-                                } else {
-                                    rr.date.trim()
-                                };
-                                match rr.kind.trim() {
-                                    "ins" => {
-                                        body.push_str(&format!(
-                                            r#"<w:ins w:id="{rrid}" w:author="{}" w:date="{}"/>"#,
-                                            xml_escape(r_auth),
-                                            xml_escape(r_date)
-                                        ));
-                                    }
-                                    "del" => {
-                                        body.push_str(&format!(
-                                            r#"<w:del w:id="{rrid}" w:author="{}" w:date="{}"/>"#,
-                                            xml_escape(r_auth),
-                                            xml_escape(r_date)
-                                        ));
-                                    }
-                                    "trPrChange" => {
-                                        body.push_str(&format!(
-                                            r#"<w:trPrChange w:id="{rrid}" w:author="{}" w:date="{}"><w:trPr/></w:trPrChange>"#,
-                                            xml_escape(r_auth),
-                                            xml_escape(r_date)
-                                        ));
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            body.push_str("</w:trPr>");
-                        }
-                        let mut grid_col = 0usize;
-                        for cell in row {
-                            let span = cell.col_span.max(1);
-                            let cell_w: u32 = (grid_col..(grid_col + span as usize))
-                                .map(|ci| col_widths.get(ci).copied().unwrap_or(col_w))
-                                .sum();
-                            grid_col += span as usize;
-                            body.push_str("<w:tc><w:tcPr>");
-                            let ccnf = cell.cnf_style.trim();
-                            if !ccnf.is_empty() {
-                                body.push_str(&format!(
-                                    r#"<w:cnfStyle w:val="{}"/>"#,
-                                    xml_escape(ccnf)
-                                ));
-                            }
-                            body.push_str(&format!(r#"<w:tcW w:w="{cell_w}" w:type="dxa"/>"#));
-                            if span > 1 {
-                                body.push_str(&format!(r#"<w:gridSpan w:val="{span}"/>"#));
-                            }
-                            match cell.v_merge.trim() {
-                                "restart" => body.push_str(r#"<w:vMerge w:val="restart"/>"#),
-                                "continue" => body.push_str("<w:vMerge/>"),
-                                _ => {}
-                            }
-                            let cdiag = cell.diagonal_border.trim();
-                            if matches!(cdiag, "tl2br" | "tr2bl") {
-                                let diag_hex = if tbl.border_color.trim().is_empty() {
-                                    "CBD5E1"
-                                } else {
-                                    tbl.border_color.trim().trim_start_matches('#')
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:tcBorders><w:{cdiag} w:val="single" w:sz="6" w:space="0" w:color="{}"/></w:tcBorders>"#,
-                                    xml_escape(diag_hex)
-                                ));
-                            }
-                            if !cell.shading.is_empty() {
-                                let sh = cell.shading.trim_start_matches('#');
-                                body.push_str(&format!(
-                                    r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
-                                    xml_escape(sh)
-                                ));
-                            } else if tbl.banded_rows && r_idx > 0 && r_idx % 2 == 1 {
-                                body.push_str(
-                                    r#"<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>"#,
-                                );
-                            }
-                            if cell.no_wrap {
-                                body.push_str("<w:noWrap/>");
-                            }
-                            if cell.margin_top_twips > 0
-                                || cell.margin_left_twips > 0
-                                || cell.margin_bottom_twips > 0
-                                || cell.margin_right_twips > 0
-                            {
-                                body.push_str("<w:tcMar>");
-                                if cell.margin_top_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#"<w:top w:w="{}" w:type="dxa"/>"#,
-                                        cell.margin_top_twips
-                                    ));
-                                }
-                                if cell.margin_left_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#"<w:left w:w="{}" w:type="dxa"/>"#,
-                                        cell.margin_left_twips
-                                    ));
-                                }
-                                if cell.margin_bottom_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#"<w:bottom w:w="{}" w:type="dxa"/>"#,
-                                        cell.margin_bottom_twips
-                                    ));
-                                }
-                                if cell.margin_right_twips > 0 {
-                                    body.push_str(&format!(
-                                        r#"<w:right w:w="{}" w:type="dxa"/>"#,
-                                        cell.margin_right_twips
-                                    ));
-                                }
-                                body.push_str("</w:tcMar>");
-                            }
-                            let ctd = cell.text_direction.trim();
-                            if matches!(ctd, "tbRl" | "btLr" | "lrTb") {
-                                body.push_str(&format!(r#"<w:textDirection w:val="{ctd}"/>"#));
-                            }
-                            if cell.fit_text {
-                                body.push_str("<w:tcFitText/>");
-                            }
-                            let cva = cell.v_align.trim().to_ascii_lowercase();
-                            if matches!(cva.as_str(), "top" | "center" | "bottom") {
-                                body.push_str(&format!(r#"<w:vAlign w:val="{cva}"/>"#));
-                            }
-                            if cell.hide_mark {
-                                body.push_str("<w:hideMark/>");
-                            }
-                            if !cell.tc_pr_change_author.trim().is_empty() {
-                                let tcc_id = rev_id_seq;
-                                rev_id_seq += 1;
-                                let tcc_date = if cell.tc_pr_change_date.trim().is_empty() {
-                                    "2026-12-06T00:00:00Z"
-                                } else {
-                                    cell.tc_pr_change_date.trim()
-                                };
-                                body.push_str(&format!(
-                                    r#"<w:tcPrChange w:id="{tcc_id}" w:author="{}" w:date="{}"><w:tcPr><w:tcW w:w="{cell_w}" w:type="dxa"/></w:tcPr></w:tcPrChange>"#,
-                                    xml_escape(cell.tc_pr_change_author.trim()),
-                                    xml_escape(tcc_date)
-                                ));
-                            }
-                            body.push_str("</w:tcPr>");
-                            let calign = cell.align.trim();
-                            let ppr = if !calign.is_empty() && calign != "left" {
-                                format!(r#"<w:pPr><w:jc w:val="{}"/></w:pPr>"#, xml_escape(calign))
-                            } else {
-                                String::new()
-                            };
-                            let mut rpr = String::new();
-                            if !cell.font_family.is_empty() {
-                                let ff = xml_escape(&cell.font_family);
-                                rpr.push_str(&format!(
-                                    r#"<w:rFonts w:ascii="{ff}" w:hAnsi="{ff}"/>"#
-                                ));
-                            }
-                            if cell.bold {
-                                rpr.push_str("<w:b/>");
-                            }
-                            if cell.italic {
-                                rpr.push_str("<w:i/>");
-                            }
-                            if !cell.color.is_empty() {
-                                let hex = cell.color.trim_start_matches('#');
-                                rpr.push_str(&format!(r#"<w:color w:val="{}"/>"#, xml_escape(hex)));
-                            }
-                            if cell.font_size_pt > 0.0 {
-                                let half = (cell.font_size_pt * 2.0).round() as u32;
-                                rpr.push_str(&format!(r#"<w:sz w:val="{half}"/>"#));
-                            }
-                            if !rpr.is_empty() {
-                                rpr = format!("<w:rPr>{rpr}</w:rPr>");
-                            }
-                            for line in cell.text.split('\n') {
-                                body.push_str(&format!(
-                                    r#"<w:p>{ppr}<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                                    xml_escape(line)
-                                ));
-                            }
-                            body.push_str("</w:tc>");
-                        }
-                        body.push_str("</w:tr>");
-                    }
-                    body.push_str("</w:tbl>");
-                }
+        let mut seq = BodySeq {
+            img: 1,
+            rev: 1,
+            bookmark: 0,
+            fit_text: 1001,
+            captions: HashMap::new(),
+            comment_runs: HashMap::new(),
+            comments_open: Vec::new(),
+            cells: 0,
+        };
+        let runs = || paragraphs.iter().flat_map(|p| &p.runs);
+        let marked = (
+            runs().flat_map(|r| r.comment_ids.iter().copied()).collect(),
+            runs().map(|r| r.footnote_ref).collect(),
+            runs().map(|r| r.endnote_ref).collect(),
+        );
+        // The paragraph with the last text of a comment gets its end
+        for run in runs() {
+            for id in &run.comment_ids {
+                *seq.comment_runs.entry(*id).or_default() += 1;
             }
         }
-
+        let refs = WriteRefs {
+            doc,
+            pieces,
+            marked: &marked,
+            images: &img_rids,
+            hyperlinks: &hyperlink_rids,
+            lists: &list_nums,
+            header_footer: &hf_refs,
+        };
+        write_blocks(&doc.blocks, 0, &refs, &mut seq, &mut body);
+        let rev_id_seq = seq.rev;
         let ps = &doc.page_setup;
         let orient_attr = if ps.landscape {
             r#" w:orient="landscape""#
@@ -10189,277 +8497,2108 @@ pub fn write_docx_bytes(doc: &WordDocumentModel, is_template: bool) -> Result<Ve
     Ok(buf)
 }
 
-fn rtf_push_escaped(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '{' => out.push_str("\\{"),
-            '}' => out.push_str("\\}"),
-            '\n' => out.push_str("\\line "),
-            c if (c as u32) < 128 => out.push(c),
-            c => {
-                let code = c as u32;
-                let signed = if code > 32767 {
-                    (code as i32) - 65536
+/// Write one run. `caption` is the kind and number of the caption that the paragraph is, and whether it is written.
+fn write_run(
+    run: &WordRun,
+    style_id: &str,
+    refs: &WriteRefs,
+    seq: &mut BodySeq,
+    body: &mut String,
+    caption: (&str, u32, &mut bool),
+) {
+    let (cap_kind, caption_seq_val, caption_emitted) = caption;
+    let img_rids = refs.images;
+    let hyperlink_rids = refs.hyperlinks;
+    let note = match (run.footnote_ref, run.endnote_ref) {
+        (0, 0) => None,
+        (0, id) => Some(("endnote", id)),
+        (id, _) => Some(("footnote", id)),
+    };
+    if let Some((kind, id)) = note {
+        body.push_str(&format!(
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:{kind}Reference w:id="{id}"/></w:r>"#
+        ));
+        return;
+    }
+    let ff_kind = run.form_field_type.trim().to_ascii_lowercase();
+    if matches!(ff_kind.as_str(), "text" | "checkbox" | "dropdown") {
+        let ff_bid = seq.bookmark;
+        seq.bookmark += 1;
+        let raw_nm = if run.form_field_name.trim().is_empty() {
+            format!("FormField{ff_bid}")
+        } else {
+            run.form_field_name.trim().to_string()
+        };
+        let ff_name: String = raw_nm
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '_' {
+                    c
                 } else {
-                    code as i32
+                    '_'
+                }
+            })
+            .collect();
+        let ff_name_esc = xml_escape(&ff_name);
+        match ff_kind.as_str() {
+            "text" => {
+                let def_val = if !run.form_field_default.is_empty() {
+                    run.form_field_default.as_str()
+                } else {
+                    run.text.as_str()
                 };
-                out.push_str(&format!("\\u{signed}?"));
+                let res_val = if !run.text.is_empty() {
+                    run.text.as_str()
+                } else {
+                    def_val
+                };
+                let def_xml = if !def_val.is_empty() {
+                    format!(r#"<w:default w:val="{}"/>"#, xml_escape(def_val))
+                } else {
+                    String::new()
+                };
+                body.push_str(&format!(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:textInput>{def_xml}</w:textInput></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:rPr><w:noProof/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#,
+                        xml_escape(res_val)
+                    ));
+            }
+            "checkbox" => {
+                let chk_xml = if run.form_field_checked {
+                    "<w:checked/>"
+                } else {
+                    r#"<w:checked w:val="0"/>"#
+                };
+                body.push_str(&format!(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:checkBox><w:sizeAuto/><w:default w:val="0"/>{chk_xml}</w:checkBox></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#
+                    ));
+            }
+            "dropdown" => {
+                let res_idx = run.form_field_default.trim().parse::<usize>().unwrap_or(0);
+                let mut entries_xml = String::new();
+                for opt in &run.form_field_options {
+                    if !opt.trim().is_empty() {
+                        entries_xml.push_str(&format!(
+                            r#"<w:listEntry w:val="{}"/>"#,
+                            xml_escape(opt.trim())
+                        ));
+                    }
+                }
+                body.push_str(&format!(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="{ff_name_esc}"/><w:enabled/><w:calcOnExit w:val="0"/><w:ddList><w:result w:val="{res_idx}"/>{entries_xml}</w:ddList></w:ffData></w:fldChar></w:r><w:bookmarkStart w:id="{ff_bid}" w:name="{ff_name_esc}"/><w:r><w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:bookmarkEnd w:id="{ff_bid}"/>"#
+                    ));
+            }
+            _ => {}
+        }
+        return;
+    }
+    if !cap_kind.is_empty() && !*caption_emitted && !run.text.is_empty() {
+        if let Some((prefix, num_str, suffix)) = split_caption_number(&run.text, caption_seq_val) {
+            *caption_emitted = true;
+            if !prefix.is_empty() {
+                body.push_str(&format!(
+                    r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(&prefix)
+                ));
+            }
+            body.push_str(&format!(
+                    r#"<w:fldSimple w:instr=" SEQ {} \* ARABIC \* MERGEFORMAT "><w:r><w:rPr><w:noProof/></w:rPr><w:t>{}</w:t></w:r></w:fldSimple>"#,
+                    xml_escape(cap_kind),
+                    xml_escape(&num_str)
+                ));
+            if !suffix.is_empty() {
+                body.push_str(&format!(
+                    r#"<w:r><w:t xml:space="preserve">{}</w:t></w:r>"#,
+                    xml_escape(&suffix)
+                ));
+            }
+            return;
+        }
+    }
+    let hl_trim = run.hyperlink.trim();
+    let internal_anchor = hl_trim
+        .strip_prefix('#')
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let hl_rid = if internal_anchor.is_none() {
+        hyperlink_rids.get(hl_trim)
+    } else {
+        None
+    };
+    let hl_tip_attr = if !run.hyperlink_tooltip.trim().is_empty() {
+        format!(
+            r#" w:tooltip="{}""#,
+            xml_escape(run.hyperlink_tooltip.trim())
+        )
+    } else {
+        String::new()
+    };
+    if let Some(anc) = internal_anchor {
+        body.push_str(&format!(
+            r#"<w:hyperlink w:anchor="{}"{hl_tip_attr} w:history="1">"#,
+            xml_escape(anc)
+        ));
+    } else if let Some(rid) = hl_rid {
+        body.push_str(&format!(
+            r#"<w:hyperlink r:id="{rid}"{hl_tip_attr} w:history="1">"#
+        ));
+    }
+    let ref_tgt = run.ref_target.trim();
+    let pageref_tgt = run.pageref_target.trim();
+    let doc_fld_kind = run.doc_field.trim().to_ascii_uppercase();
+    let has_doc_fld = matches!(
+        doc_fld_kind.as_str(),
+        "NUMWORDS" | "NUMCHARS" | "AUTHOR" | "TITLE"
+    );
+    if !pageref_tgt.is_empty() {
+        body.push_str(&format!(
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGEREF {} \h </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                xml_escape(pageref_tgt)
+            ));
+    } else if !ref_tgt.is_empty() {
+        body.push_str(&format!(
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> REF {} \h \* MERGEFORMAT </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                xml_escape(ref_tgt)
+            ));
+    } else if has_doc_fld {
+        body.push_str(&format!(
+            r#"<w:fldSimple w:instr=" {doc_fld_kind} \* MERGEFORMAT ">"#
+        ));
+    }
+    let rev_tag = match run.revision.as_str() {
+        "ins" => Some(("w:ins", "w:t", None)),
+        "del" => Some(("w:del", "w:delText", None)),
+        "moveFrom" => Some((
+            "w:moveFrom",
+            "w:t",
+            Some(("w:moveFromRangeStart", "w:moveFromRangeEnd")),
+        )),
+        "moveTo" => Some((
+            "w:moveTo",
+            "w:t",
+            Some(("w:moveToRangeStart", "w:moveToRangeEnd")),
+        )),
+        _ => None,
+    };
+    let mut move_range_end_xml = String::new();
+    if let Some((wrap, _, range_tags)) = rev_tag {
+        let rev_auth = if run.revision_author.trim().is_empty() {
+            "HMS-EDOC"
+        } else {
+            run.revision_author.trim()
+        };
+        let rev_dt = if run.revision_date.trim().is_empty() {
+            "2026-12-05T00:00:00Z"
+        } else {
+            run.revision_date.trim()
+        };
+        if let Some((r_start, r_end)) = range_tags {
+            let rng_id = seq.rev;
+            seq.rev += 1;
+            let mv_name = if run.move_group_name.trim().is_empty() {
+                format!("move_hms_{rng_id}")
+            } else {
+                run.move_group_name.trim().to_string()
+            };
+            body.push_str(&format!(
+                r#"<{r_start} w:id="{rng_id}" w:author="{}" w:date="{}" w:name="{}"/>"#,
+                xml_escape(rev_auth),
+                xml_escape(rev_dt),
+                xml_escape(&mv_name)
+            ));
+            move_range_end_xml = format!(r#"<{r_end} w:id="{rng_id}"/>"#);
+        }
+        let rev_id = seq.rev;
+        body.push_str(&format!(
+            r#"<{wrap} w:id="{rev_id}" w:author="{}" w:date="{}">"#,
+            xml_escape(rev_auth),
+            xml_escape(rev_dt)
+        ));
+        seq.rev += 1;
+    }
+    let ruby_txt = run.ruby_text.trim();
+    if !ruby_txt.is_empty() {
+        let r_align = match run.ruby_align.trim() {
+            "distributeLetter" | "distributeSpace" | "left" | "right" | "rightVertical" => {
+                run.ruby_align.trim()
+            }
+            _ => "center",
+        };
+        let r_hps = if run.ruby_hps >= 4 {
+            run.ruby_hps.min(72)
+        } else {
+            10
+        };
+        let base_hps = if run.font_size_pt > 0.0 {
+            (run.font_size_pt * 2.0).round() as u32
+        } else {
+            22
+        };
+        body.push_str(&format!(
+                r#"<w:ruby><w:rubyPr><w:rubyAlign w:val="{r_align}"/><w:hps w:val="{r_hps}"/><w:hpsRaise w:val="{base_hps}"/><w:hpsBaseText w:val="{base_hps}"/><w:lid w:val="ja-JP"/></w:rubyPr><w:rt><w:r><w:rPr><w:sz w:val="{r_hps}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:rt><w:rubyBase>"#,
+                xml_escape(ruby_txt)
+            ));
+    }
+    body.push_str("<w:r>");
+    if !run.char_style_id.trim().is_empty()
+        || run.bold
+        || run.italic
+        || run.all_caps
+        || run.small_caps
+        || run.underline
+        || !run.underline_style.is_empty()
+        || !run.underline_color.trim().is_empty()
+        || run.strike
+        || run.double_strike
+        || run.outline
+        || run.shadow
+        || run.emboss
+        || run.imprint
+        || (run.scale_pct > 0 && run.scale_pct != 100)
+        || run.position_half_pt != 0
+        || run.kern_half_pt > 0
+        || !run.emphasis_mark.trim().is_empty()
+        || !run.char_border_color.trim().is_empty()
+        || !run.char_border_style.trim().is_empty()
+        || run.rtl
+        || run.hidden
+        || run.web_hidden
+        || run.no_proof
+        || run.spec_vanish
+        || !run.text_anim_effect.trim().is_empty()
+        || !run.ligatures.trim().is_empty()
+        || !run.num_form.trim().is_empty()
+        || !run.num_spacing.trim().is_empty()
+        || run.stylistic_set > 0
+        || !run.east_asian_combine_brackets.trim().is_empty()
+        || run.fit_text_twips > 0
+        || !run.lang.trim().is_empty()
+        || run.char_spacing_twips != 0
+        || run.superscript
+        || run.subscript
+        || !run.font_family.is_empty()
+        || run.font_size_pt > 0.0
+        || !run.color.is_empty()
+        || !run.highlight.is_empty()
+        || !run.shading.trim().is_empty()
+        || !run.glow_color.trim().is_empty()
+        || !run.text_outline_color.trim().is_empty()
+        || run.text_shadow_w14
+        || !run.font_cs.trim().is_empty()
+        || run.bold_cs
+        || run.italic_cs
+        || !run.rpr_change_author.trim().is_empty()
+    {
+        body.push_str("<w:rPr>");
+        if !run.char_style_id.trim().is_empty() {
+            body.push_str(&format!(
+                r#"<w:rStyle w:val="{}"/>"#,
+                xml_escape(run.char_style_id.trim())
+            ));
+        }
+        if !run.font_family.is_empty() || !run.font_cs.trim().is_empty() {
+            body.push_str("<w:rFonts");
+            if !run.font_family.is_empty() {
+                let ff = xml_escape(&run.font_family);
+                body.push_str(&format!(r#" w:ascii="{ff}" w:hAnsi="{ff}""#));
+            }
+            if !run.font_cs.trim().is_empty() {
+                body.push_str(&format!(r#" w:cs="{}""#, xml_escape(run.font_cs.trim())));
+            }
+            body.push_str("/>");
+        }
+        // A run with its own size carries its full format, so where the
+        // paragraph style says otherwise the difference is written out
+        let explicit = run.font_size_pt > 0.0;
+        let style = style_id;
+        if run.bold {
+            body.push_str("<w:b/>");
+        } else if explicit && matches!(style, "Title" | "Heading1" | "Heading2" | "Heading3") {
+            body.push_str(r#"<w:b w:val="0"/>"#);
+        }
+        if run.bold_cs {
+            body.push_str("<w:bCs/>");
+        }
+        if run.italic {
+            body.push_str("<w:i/>");
+        } else if explicit && matches!(style, "Subtitle" | "Quote") {
+            body.push_str(r#"<w:i w:val="0"/>"#);
+        }
+        if run.italic_cs {
+            body.push_str("<w:iCs/>");
+        }
+        if run.all_caps {
+            body.push_str("<w:caps/>");
+        } else if run.small_caps {
+            body.push_str("<w:smallCaps/>");
+        }
+        if run.double_strike {
+            body.push_str("<w:dstrike/>");
+        } else if run.strike {
+            body.push_str("<w:strike/>");
+        }
+        if run.outline {
+            body.push_str("<w:outline/>");
+        }
+        if run.shadow {
+            body.push_str("<w:shadow/>");
+        }
+        if run.emboss {
+            body.push_str("<w:emboss/>");
+        }
+        if run.imprint {
+            body.push_str("<w:imprint/>");
+        }
+        if run.no_proof {
+            body.push_str("<w:noProof/>");
+        }
+        if run.hidden {
+            body.push_str("<w:vanish/>");
+        }
+        if run.web_hidden {
+            body.push_str("<w:webHidden/>");
+        }
+        if !run.color.is_empty() {
+            let hex = run.color.trim_start_matches('#');
+            body.push_str(&format!(r#"<w:color w:val="{}"/>"#, xml_escape(hex)));
+        } else if explicit
+            && matches!(
+                style,
+                "Title" | "Subtitle" | "Heading1" | "Heading2" | "Heading3" | "Quote"
+            )
+        {
+            body.push_str(r#"<w:color w:val="auto"/>"#);
+        }
+        if run.char_spacing_twips != 0 {
+            body.push_str(&format!(
+                r#"<w:spacing w:val="{}"/>"#,
+                run.char_spacing_twips
+            ));
+        }
+        if run.scale_pct > 0 && run.scale_pct != 100 {
+            body.push_str(&format!(
+                r#"<w:w w:val="{}"/>"#,
+                run.scale_pct.clamp(10, 600)
+            ));
+        }
+        if run.position_half_pt != 0 {
+            body.push_str(&format!(
+                r#"<w:position w:val="{}"/>"#,
+                run.position_half_pt
+            ));
+        }
+        if run.kern_half_pt > 0 {
+            body.push_str(&format!(r#"<w:kern w:val="{}"/>"#, run.kern_half_pt));
+        }
+        if run.font_size_pt > 0.0 {
+            let half_pt = (run.font_size_pt * 2.0).round() as u32;
+            body.push_str(&format!(
+                r#"<w:sz w:val="{half_pt}"/><w:szCs w:val="{half_pt}"/>"#
+            ));
+        }
+        if !run.highlight.is_empty() {
+            body.push_str(&format!(
+                r#"<w:highlight w:val="{}"/>"#,
+                xml_escape(&run.highlight)
+            ));
+        }
+        let ustyle = run.underline_style.trim().to_ascii_lowercase();
+        let ucol_clean = run.underline_color.trim().trim_start_matches('#');
+        let ucol_attr =
+            if ucol_clean.len() == 6 && ucol_clean.chars().all(|c| c.is_ascii_hexdigit()) {
+                format!(r#" w:color="{}""#, ucol_clean.to_ascii_uppercase())
+            } else {
+                String::new()
+            };
+        if !ustyle.is_empty() && ustyle != "none" {
+            let wval = match ustyle.as_str() {
+                "double" => "double",
+                "dotted" => "dotted",
+                "dashed" | "dash" => "dash",
+                "wave" | "wavy" => "wave",
+                _ => "single",
+            };
+            body.push_str(&format!(r#"<w:u w:val="{wval}"{ucol_attr}/>"#));
+        } else if run.underline || !ucol_attr.is_empty() {
+            body.push_str(&format!(r#"<w:u w:val="single"{ucol_attr}/>"#));
+        }
+        let cb_style = run.char_border_style.trim();
+        let cb_col = run.char_border_color.trim().trim_start_matches('#');
+        if !cb_style.is_empty() || !cb_col.is_empty() {
+            let st = match cb_style {
+                "double" | "dashed" | "dotted" => cb_style,
+                _ => "single",
+            };
+            let col = if cb_col.is_empty() { "1F4E79" } else { cb_col };
+            let sz = if run.char_border_sz > 0 {
+                run.char_border_sz
+            } else {
+                6
+            };
+            body.push_str(&format!(
+                r#"<w:bdr w:val="{st}" w:sz="{sz}" w:space="0" w:color="{}"/>"#,
+                xml_escape(col)
+            ));
+        }
+        let rshd = run.shading.trim().trim_start_matches('#');
+        if !rshd.is_empty() && !rshd.eq_ignore_ascii_case("auto") {
+            body.push_str(&format!(
+                r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
+                xml_escape(rshd)
+            ));
+        }
+        if run.fit_text_twips > 0 {
+            let ft_id = seq.fit_text;
+            seq.fit_text += 1;
+            body.push_str(&format!(
+                r#"<w:fitText w:val="{}" w:id="{ft_id}"/>"#,
+                run.fit_text_twips.clamp(20, 31680)
+            ));
+        }
+        if run.superscript {
+            body.push_str(r#"<w:vertAlign w:val="superscript"/>"#);
+        } else if run.subscript {
+            body.push_str(r#"<w:vertAlign w:val="subscript"/>"#);
+        }
+        if run.rtl {
+            body.push_str("<w:rtl/>");
+        }
+        let em = run.emphasis_mark.trim();
+        if !em.is_empty() && !em.eq_ignore_ascii_case("none") {
+            let em_val = match em {
+                "comma" => "comma",
+                "circle" => "circle",
+                "underDot" => "underDot",
+                _ => "dot",
+            };
+            body.push_str(&format!(r#"<w:em w:val="{em_val}"/>"#));
+        }
+        if !run.lang.trim().is_empty() {
+            body.push_str(&format!(
+                r#"<w:lang w:val="{}"/>"#,
+                xml_escape(run.lang.trim())
+            ));
+        }
+        let eac = run.east_asian_combine_brackets.trim();
+        if !eac.is_empty() || run.east_asian_combine || run.east_asian_vert {
+            let mut ea_attrs = String::new();
+            if !eac.is_empty() || run.east_asian_combine {
+                ea_attrs.push_str(r#" w:combine="1""#);
+                if matches!(eac, "round" | "square" | "angle" | "curly") {
+                    ea_attrs.push_str(&format!(r#" w:combineBrackets="{eac}""#));
+                }
+            }
+            if run.east_asian_vert {
+                ea_attrs.push_str(r#" w:vert="1""#);
+            }
+            body.push_str(&format!("<w:eastAsianLayout{ea_attrs}/>"));
+        }
+        if run.spec_vanish {
+            body.push_str("<w:specVanish/>");
+        }
+        let eff = run.text_anim_effect.trim();
+        if matches!(
+            eff,
+            "shimmer"
+                | "sparkleText"
+                | "blinkBackground"
+                | "antsRed"
+                | "lasVegasLights"
+                | "marchingBlackAnts"
+        ) {
+            body.push_str(&format!(r#"<w:effect w:val="{eff}"/>"#));
+        }
+        // Word 16 w14 text effects (MS-DOCX order: textOutline -> textFill -> shadow -> reflection -> glow -> ligatures -> numForm -> numSpacing -> stylisticSets -> cntxtAlts)
+        let ocol = run.text_outline_color.trim().trim_start_matches('#');
+        if !ocol.is_empty() {
+            let ow_pt = if run.text_outline_pt > 0.0 {
+                run.text_outline_pt
+            } else {
+                1.25
+            };
+            let w_emu = (ow_pt * 12700.0).round() as u64;
+            body.push_str(&format!(
+                    r#"<w14:textOutline w14:w="{w_emu}" w14:cap="rnd" w14:cmpd="sng" w14:algn="ctr"><w14:solidFill><w14:srgbClr w14:val="{}"/></w14:solidFill><w14:prstDash w14:val="solid"/><w14:bevel/></w14:textOutline>"#,
+                    xml_escape(&ocol.to_ascii_uppercase())
+                ));
+        }
+        let tf_s = run.text_fill_gradient_start.trim().trim_start_matches('#');
+        let tf_e = run.text_fill_gradient_end.trim().trim_start_matches('#');
+        if tf_s.len() == 6
+            && tf_s.chars().all(|c| c.is_ascii_hexdigit())
+            && tf_e.len() == 6
+            && tf_e.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            let ang_deg = if run.text_fill_gradient_angle_deg.abs() > 0.01 {
+                run.text_fill_gradient_angle_deg.rem_euclid(360.0)
+            } else {
+                90.0
+            };
+            let ang_units = (ang_deg * 60000.0).round() as u32;
+            body.push_str(&format!(
+                    r#"<w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="0"><w14:srgbClr w14:val="{}"/></w14:gs><w14:gs w14:pos="100000"><w14:srgbClr w14:val="{}"/></w14:gs></w14:gsLst><w14:lin w14:ang="{ang_units}" w14:scaled="0"/></w14:gradFill></w14:textFill>"#,
+                    tf_s.to_ascii_uppercase(),
+                    tf_e.to_ascii_uppercase()
+                ));
+        }
+        if run.text_shadow_w14 {
+            body.push_str(
+                    r#"<w14:shadow w14:blurRad="63500" w14:dist="37350" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="b"><w14:srgbClr w14:val="000000"/></w14:shadow>"#,
+                );
+        }
+        if run.reflection {
+            let blur_pt = if run.reflection_blur_pt > 0.0 {
+                run.reflection_blur_pt
+            } else {
+                0.5
+            };
+            let blur_emu = (blur_pt * 12700.0).round() as u64;
+            let dist_emu = (run.reflection_distance_pt.max(0.0) * 12700.0).round() as u64;
+            let st_a = if (1..=100).contains(&run.reflection_alpha_pct) {
+                run.reflection_alpha_pct * 1000
+            } else {
+                55000
+            };
+            body.push_str(&format!(
+                    r#"<w14:reflection w14:blurRad="{blur_emu}" w14:stA="{st_a}" w14:stPos="0" w14:endA="300" w14:endPos="45500" w14:dist="{dist_emu}" w14:dir="5400000" w14:fadeDir="5400000" w14:sx="100000" w14:sy="-100000" w14:kx="0" w14:ky="0" w14:algn="bl"/>"#
+                ));
+        }
+        let gcol = run.glow_color.trim().trim_start_matches('#');
+        if !gcol.is_empty() {
+            let grad_pt = if run.glow_radius_pt > 0.0 {
+                run.glow_radius_pt
+            } else {
+                8.0
+            };
+            let rad_emu = (grad_pt * 12700.0).round() as u64;
+            body.push_str(&format!(
+                r#"<w14:glow w14:rad="{rad_emu}"><w14:srgbClr w14:val="{}"/></w14:glow>"#,
+                xml_escape(&gcol.to_ascii_uppercase())
+            ));
+        }
+        let lig = run.ligatures.trim();
+        if !lig.is_empty() {
+            body.push_str(&format!(
+                r#"<w14:ligatures w14:val="{}"/>"#,
+                xml_escape(lig)
+            ));
+        }
+        let nf = run.num_form.trim();
+        if matches!(nf, "default" | "lining" | "oldStyle") {
+            body.push_str(&format!(r#"<w14:numForm w14:val="{nf}"/>"#));
+        }
+        let ns = run.num_spacing.trim();
+        if matches!(ns, "default" | "proportional" | "tabular") {
+            body.push_str(&format!(r#"<w14:numSpacing w14:val="{ns}"/>"#));
+        }
+        if (1..=20).contains(&run.stylistic_set) {
+            body.push_str(&format!(
+                r#"<w14:stylisticSets><w14:styleSet w14:id="{}"/></w14:stylisticSets>"#,
+                run.stylistic_set
+            ));
+        }
+        if run.contextual_alternates {
+            body.push_str("<w14:cntxtAlts/>");
+        }
+        if !run.rpr_change_author.trim().is_empty() {
+            let rc_id = seq.rev;
+            seq.rev += 1;
+            let rc_dt = if run.rpr_change_date.trim().is_empty() {
+                "2026-12-06T00:00:00Z"
+            } else {
+                run.rpr_change_date.trim()
+            };
+            body.push_str(&format!(
+                r#"<w:rPrChange w:id="{rc_id}" w:author="{}" w:date="{}"><w:rPr/></w:rPrChange>"#,
+                xml_escape(run.rpr_change_author.trim()),
+                xml_escape(rc_dt)
+            ));
+        }
+        body.push_str("</w:rPr>");
+    }
+    if !run.image_name.is_empty() {
+        if let Some(rid) = img_rids.get(&run.image_name) {
+            let or_default = |px: u32, default| if px == 0 { default } else { px };
+            let img_id_seq = seq.img;
+            let cx = u64::from(or_default(run.image_width_px, 120)) * 9525;
+            let cy = u64::from(or_default(run.image_height_px, 90)) * 9525;
+            body.push_str(&format!(
+                    r#"<w:drawing><wp:inline><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{img_id_seq}" name="Picture {img_id_seq}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{img_id_seq}" name="Picture {img_id_seq}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"#
+                ));
+            seq.img += 1;
+        }
+    }
+    if !run.ptab_alignment.trim().is_empty() {
+        let pt_al = match run.ptab_alignment.trim() {
+            "left" | "center" | "right" => run.ptab_alignment.trim(),
+            _ => "right",
+        };
+        let pt_rel = if run.ptab_relative_to.trim() == "indent" {
+            "indent"
+        } else {
+            "margin"
+        };
+        let pt_ldr = match run.ptab_leader.trim() {
+            "dot" | "hyphen" | "underscore" | "middleDot" => run.ptab_leader.trim(),
+            _ => "none",
+        };
+        body.push_str(&format!(
+            r#"<w:ptab w:relativeTo="{pt_rel}" w:alignment="{pt_al}" w:leader="{pt_ldr}"/>"#
+        ));
+    }
+    if !run.symbol_font.trim().is_empty() && !run.symbol_char.trim().is_empty() {
+        body.push_str(&format!(
+            r#"<w:sym w:font="{}" w:char="{}"/>"#,
+            xml_escape(run.symbol_font.trim()),
+            xml_escape(run.symbol_char.trim())
+        ));
+    }
+    if run.no_break_hyphen {
+        body.push_str("<w:noBreakHyphen/>");
+    }
+    if run.soft_hyphen {
+        body.push_str("<w:softHyphen/>");
+    }
+    match run.break_type.trim() {
+        "column" => body.push_str(r#"<w:br w:type="column"/>"#),
+        "textWrapping_all" => body.push_str(r#"<w:br w:type="textWrapping" w:clear="all"/>"#),
+        _ => {}
+    }
+    if !run.text.is_empty() {
+        let t_tag = rev_tag.map(|(_, t, _)| t).unwrap_or("w:t");
+        if run.text.contains('\t') || run.text.contains('\u{2011}') || run.text.contains('\u{00AD}')
+        {
+            let mut buf = String::new();
+            for ch in run.text.chars() {
+                if ch == '\t' || ch == '\u{2011}' || ch == '\u{00AD}' {
+                    if !buf.is_empty() {
+                        body.push_str(&format!(
+                            r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
+                            xml_escape(&buf)
+                        ));
+                        buf.clear();
+                    }
+                    if ch == '\t' {
+                        body.push_str("<w:tab/>");
+                    } else if ch == '\u{2011}' {
+                        body.push_str("<w:noBreakHyphen/>");
+                    } else {
+                        body.push_str("<w:softHyphen/>");
+                    }
+                } else {
+                    buf.push(ch);
+                }
+            }
+            if !buf.is_empty() {
+                body.push_str(&format!(
+                    r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
+                    xml_escape(&buf)
+                ));
+            }
+        } else {
+            body.push_str(&format!(
+                r#"<{t_tag} xml:space="preserve">{}</{t_tag}>"#,
+                xml_escape(&run.text)
+            ));
+        }
+    }
+    body.push_str("</w:r>");
+    if !ruby_txt.is_empty() {
+        body.push_str("</w:rubyBase></w:ruby>");
+    }
+    if let Some((wrap, _, _)) = rev_tag {
+        body.push_str(&format!("</{wrap}>"));
+        if !move_range_end_xml.is_empty() {
+            body.push_str(&move_range_end_xml);
+        }
+    }
+    if !pageref_tgt.is_empty() || !ref_tgt.is_empty() {
+        body.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
+    } else if has_doc_fld {
+        body.push_str("</w:fldSimple>");
+    }
+    if internal_anchor.is_some() || hl_rid.is_some() {
+        body.push_str("</w:hyperlink>");
+    }
+    let xe_clean = run.index_entry_xe.trim();
+    if !xe_clean.is_empty() {
+        let xe_escaped = xml_escape(&xe_clean.replace('"', r#"\""#));
+        body.push_str(&format!(
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> XE "{xe_escaped}" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+            ));
+    }
+}
+
+/// The notes of paragraph `bidx` that have no mark in the text.
+fn unmarked<'a, T>(
+    notes: &'a [T],
+    marked: &'a HashSet<u32>,
+    bidx: usize,
+    key: impl Fn(&T) -> (u32, usize, bool) + 'a,
+) -> impl Iterator<Item = &'a T> {
+    notes.iter().filter(move |n| {
+        let (id, at, elsewhere) = key(n);
+        at == bidx && !elsewhere && !marked.contains(&id)
+    })
+}
+
+/// Numbers that go up through the whole text.
+struct BodySeq {
+    img: u32,
+    rev: u32,
+    bookmark: u32,
+    fit_text: u32,
+    captions: HashMap<String, u32>,
+    /// Runs still to come for each comment
+    comment_runs: HashMap<u32, usize>,
+    comments_open: Vec<u32>,
+    /// Table cells so far
+    cells: usize,
+}
+
+/// What the blocks refer to in other parts.
+struct WriteRefs<'a> {
+    doc: &'a WordDocumentModel,
+    pieces: bool,
+    /// Comments, footnotes and endnotes that have a mark in the text
+    marked: &'a (HashSet<u32>, HashSet<u32>, HashSet<u32>),
+    images: &'a HashMap<String, String>,
+    hyperlinks: &'a HashMap<String, String>,
+    lists: &'a HashMap<u32, u32>,
+    header_footer: &'a str,
+}
+
+/// Write `blocks` as the content of the body or of a table cell. `first` is the index of the first block.
+fn write_blocks(
+    blocks: &[WordBlock],
+    first: usize,
+    refs: &WriteRefs,
+    seq: &mut BodySeq,
+    body: &mut String,
+) {
+    let WriteRefs {
+        doc,
+        pieces,
+        lists: list_nums,
+        header_footer: hf_refs,
+        ..
+    } = refs;
+    let pieces = *pieces;
+    let marked = refs.marked;
+    for (bidx, block) in blocks.iter().enumerate() {
+        let bidx = first + bidx;
+        if refs.pieces && first == 0 {
+            body.push_str(r#"<hms:piece/>"#);
+        }
+        match block {
+            WordBlock::Paragraph(p) => {
+                // Word 16 Drop Cap: split leading character into a dedicated <w:framePr w:dropCap="drop" w:lines="N"/> paragraph
+                let mut p_work_runs = p.runs.clone();
+                let mut inline_drop_cap = 0u8;
+                if p.drop_cap_lines >= 2 {
+                    let lines = p.drop_cap_lines.clamp(2, 6);
+                    let mut extracted: Option<(char, WordRun)> = None;
+                    for r in &mut p_work_runs {
+                        if let Some(first_ch) = r.text.chars().next() {
+                            let rest = r.text[first_ch.len_utf8()..].to_string();
+                            let mut dc_run = r.clone();
+                            dc_run.text = first_ch.to_string();
+                            r.text = rest;
+                            extracted = Some((first_ch, dc_run));
+                            break;
+                        }
+                    }
+                    if let Some((first_ch, dc_run)) = extracted {
+                        let has_remaining = p_work_runs.iter().any(|r| !r.text.is_empty());
+                        if has_remaining {
+                            let ff = if dc_run.font_family.is_empty() {
+                                "Calibri"
+                            } else {
+                                dc_run.font_family.as_str()
+                            };
+                            let dc_sz = ((if dc_run.font_size_pt > 0.0 {
+                                dc_run.font_size_pt
+                            } else {
+                                11.0
+                            }) * (lines as f64)
+                                * 1.9
+                                * 2.0)
+                                .round() as u32;
+                            let color_xml = if !dc_run.color.is_empty() {
+                                format!(
+                                    r#"<w:color w:val="{}"/>"#,
+                                    xml_escape(dc_run.color.trim_start_matches('#'))
+                                )
+                            } else {
+                                String::new()
+                            };
+                            body.push_str(&format!(
+                                r#"<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap="drop" w:lines="{lines}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="{}" w:hAnsi="{}"/>{color_xml}<w:sz w:val="{dc_sz}"/><w:szCs w:val="{dc_sz}"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
+                                xml_escape(ff),
+                                xml_escape(ff),
+                                xml_escape(&first_ch.to_string())
+                            ));
+                        } else {
+                            p_work_runs = p.runs.clone();
+                            inline_drop_cap = lines;
+                        }
+                    }
+                }
+                let sdt_kind_norm = p.sdt_kind.trim().to_ascii_lowercase();
+                let is_repeating_section = sdt_kind_norm == "repeating_section"
+                    || !p.sdt_repeating_section_title.trim().is_empty()
+                    || !p.sdt_repeating_items.is_empty();
+                let wrap_sdt = matches!(
+                    sdt_kind_norm.as_str(),
+                    "text"
+                        | "richtext"
+                        | "dropdown"
+                        | "combobox"
+                        | "date"
+                        | "checkbox"
+                        | "repeating_section"
+                        | "picture"
+                        | "citation"
+                        | "bibliography"
+                ) || is_repeating_section
+                    || !p.sdt_binding_xpath.trim().is_empty()
+                    || !p.sdt_lock.trim().is_empty()
+                    || !p.sdt_placeholder_doc_part.trim().is_empty()
+                    || p.sdt_showing_placeholder
+                    || !p.sdt_color.trim().is_empty()
+                    || !p.sdt_appearance.trim().is_empty();
+                let mut rep_extra_items: Vec<String> = Vec::new();
+                let mut sdt_base_id: u32 = 0;
+                if wrap_sdt {
+                    let sdt_id = 100_000_000u32 + (bidx as u32) * 137 + 1;
+                    sdt_base_id = sdt_id;
+                    let mut sdt_pr = String::new();
+                    if !p.sdt_alias.trim().is_empty() {
+                        sdt_pr.push_str(&format!(
+                            r#"<w:alias w:val="{}"/>"#,
+                            xml_escape(p.sdt_alias.trim())
+                        ));
+                    }
+                    if !p.sdt_tag.trim().is_empty() {
+                        sdt_pr.push_str(&format!(
+                            r#"<w:tag w:val="{}"/>"#,
+                            xml_escape(p.sdt_tag.trim())
+                        ));
+                    }
+                    sdt_pr.push_str(&format!(r#"<w:id w:val="{sdt_id}"/>"#));
+                    match p.sdt_lock.trim() {
+                        "sdtLocked" | "contentLocked" | "sdtContentLocked" | "unlocked" => {
+                            sdt_pr.push_str(&format!(r#"<w:lock w:val="{}"/>"#, p.sdt_lock.trim()));
+                        }
+                        _ => {}
+                    }
+                    if !p.sdt_placeholder_doc_part.trim().is_empty() {
+                        sdt_pr.push_str(&format!(
+                            r#"<w:placeholder><w:docPart w:val="{}"/></w:placeholder>"#,
+                            xml_escape(p.sdt_placeholder_doc_part.trim())
+                        ));
+                    }
+                    if p.sdt_showing_placeholder {
+                        sdt_pr.push_str("<w:showingPlcHdr/>");
+                    }
+                    if !p.sdt_binding_xpath.trim().is_empty() {
+                        let pref_attr = if !p.sdt_binding_prefix.trim().is_empty() {
+                            let esc_pref = p
+                                .sdt_binding_prefix
+                                .trim()
+                                .replace('&', "&amp;")
+                                .replace('<', "&lt;")
+                                .replace('>', "&gt;")
+                                .replace('"', "&quot;");
+                            format!(r#" w:prefixMappings="{esc_pref}""#)
+                        } else {
+                            String::new()
+                        };
+                        let sid_clean = if !p.sdt_binding_store_id.trim().is_empty() {
+                            p.sdt_binding_store_id.trim().to_string()
+                        } else {
+                            doc.custom_xml_parts
+                                .first()
+                                .map(|cx| cx.item_id.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| {
+                                    "{B4E8A3C1-9F20-4D7E-A612-000000000001}".to_string()
+                                })
+                        };
+                        sdt_pr.push_str(&format!(
+                            r#"<w:dataBinding{pref_attr} w:xpath="{}" w:storeItemID="{}"/>"#,
+                            xml_escape(p.sdt_binding_xpath.trim()),
+                            xml_escape(&sid_clean)
+                        ));
+                    }
+                    match sdt_kind_norm.as_str() {
+                        "checkbox" => {
+                            let chk_val = if p.sdt_checked { "1" } else { "0" };
+                            sdt_pr.push_str(&format!(
+                                r#"<w14:checkbox><w14:checked w14:val="{chk_val}"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox>"#
+                            ));
+                            if p_work_runs.is_empty()
+                                || p_work_runs.iter().all(|r| r.text.is_empty())
+                            {
+                                p_work_runs = vec![WordRun {
+                                    text: if p.sdt_checked {
+                                        "☒".to_string()
+                                    } else {
+                                        "☐".to_string()
+                                    },
+                                    font_family: "MS Gothic".to_string(),
+                                    ..Default::default()
+                                }];
+                            }
+                        }
+                        "dropdown" => {
+                            sdt_pr.push_str("<w:dropDownList>");
+                            for item in &p.sdt_items {
+                                let it = xml_escape(item.trim());
+                                if !it.is_empty() {
+                                    sdt_pr.push_str(&format!(
+                                        r#"<w:listItem w:displayText="{it}" w:value="{it}"/>"#
+                                    ));
+                                }
+                            }
+                            sdt_pr.push_str("</w:dropDownList>");
+                        }
+                        "combobox" => {
+                            sdt_pr.push_str("<w:comboBox>");
+                            for item in &p.sdt_items {
+                                let it = xml_escape(item.trim());
+                                if !it.is_empty() {
+                                    sdt_pr.push_str(&format!(
+                                        r#"<w:listItem w:displayText="{it}" w:value="{it}"/>"#
+                                    ));
+                                }
+                            }
+                            sdt_pr.push_str("</w:comboBox>");
+                        }
+                        "date" => {
+                            let dfmt = if p.sdt_date_format.trim().is_empty() {
+                                "yyyy-MM-dd"
+                            } else {
+                                p.sdt_date_format.trim()
+                            };
+                            let first_txt = p.runs.first().map(|r| r.text.trim()).unwrap_or("");
+                            let iso = if first_txt.len() == 10
+                                && first_txt.as_bytes()[4] == b'-'
+                                && first_txt.as_bytes()[7] == b'-'
+                            {
+                                format!("{first_txt}T00:00:00Z")
+                            } else {
+                                "2026-12-05T00:00:00Z".to_string()
+                            };
+                            sdt_pr.push_str(&format!(
+                                r#"<w:date w:fullDate="{iso}"><w:dateFormat w:val="{}"/><w:lid w:val="en-US"/><w:storeMappedDataAs w:val="dateTime"/><w:calendar w:val="gregorian"/></w:date>"#,
+                                xml_escape(dfmt)
+                            ));
+                        }
+                        "richtext" => sdt_pr.push_str("<w:richText/>"),
+                        "picture" => sdt_pr.push_str("<w:picture/>"),
+                        "citation" => sdt_pr.push_str("<w:citation/>"),
+                        "bibliography" => sdt_pr.push_str("<w:bibliography/>"),
+                        "repeating_section" => {
+                            let mut rs_inner = String::new();
+                            if !p.sdt_repeating_section_title.trim().is_empty() {
+                                rs_inner.push_str(&format!(
+                                    r#"<w15:sectionTitle w:val="{}"/>"#,
+                                    xml_escape(p.sdt_repeating_section_title.trim())
+                                ));
+                            }
+                            if p.sdt_repeating_disallow_insert_delete {
+                                rs_inner
+                                    .push_str(r#"<w15:doNotAllowInsertDeleteSection w:val="1"/>"#);
+                            }
+                            if rs_inner.is_empty() {
+                                sdt_pr.push_str("<w15:repeatingSection/>");
+                            } else {
+                                sdt_pr.push_str(&format!(
+                                    "<w15:repeatingSection>{rs_inner}</w15:repeatingSection>"
+                                ));
+                            }
+                        }
+                        _ if is_repeating_section => {
+                            let mut rs_inner = String::new();
+                            if !p.sdt_repeating_section_title.trim().is_empty() {
+                                rs_inner.push_str(&format!(
+                                    r#"<w15:sectionTitle w:val="{}"/>"#,
+                                    xml_escape(p.sdt_repeating_section_title.trim())
+                                ));
+                            }
+                            if p.sdt_repeating_disallow_insert_delete {
+                                rs_inner
+                                    .push_str(r#"<w15:doNotAllowInsertDeleteSection w:val="1"/>"#);
+                            }
+                            if rs_inner.is_empty() {
+                                sdt_pr.push_str("<w15:repeatingSection/>");
+                            } else {
+                                sdt_pr.push_str(&format!(
+                                    "<w15:repeatingSection>{rs_inner}</w15:repeatingSection>"
+                                ));
+                            }
+                        }
+                        _ => sdt_pr.push_str("<w:text/>"),
+                    }
+                    let sdt_col = p.sdt_color.trim().trim_start_matches('#');
+                    if sdt_col.len() == 6 && sdt_col.chars().all(|c| c.is_ascii_hexdigit()) {
+                        sdt_pr.push_str(&format!(
+                            r#"<w15:color w:val="{}"/>"#,
+                            sdt_col.to_ascii_uppercase()
+                        ));
+                    }
+                    match p.sdt_appearance.trim() {
+                        "boundingBox" | "tags" | "hidden" => {
+                            sdt_pr.push_str(&format!(
+                                r#"<w15:appearance w15:val="{}"/>"#,
+                                p.sdt_appearance.trim()
+                            ));
+                        }
+                        _ => {}
+                    }
+                    body.push_str(&format!(
+                        r#"<w:sdt><w:sdtPr>{sdt_pr}</w:sdtPr><w:sdtContent>"#
+                    ));
+                    if is_repeating_section {
+                        let existing_txt: String =
+                            p_work_runs.iter().map(|r| r.text.as_str()).collect();
+                        if !p.sdt_repeating_items.is_empty() {
+                            if existing_txt.is_empty() {
+                                p_work_runs = vec![WordRun {
+                                    text: p.sdt_repeating_items[0].clone(),
+                                    ..Default::default()
+                                }];
+                                rep_extra_items = p.sdt_repeating_items[1..].to_vec();
+                            } else if existing_txt == p.sdt_repeating_items[0] {
+                                rep_extra_items = p.sdt_repeating_items[1..].to_vec();
+                            } else {
+                                rep_extra_items = p.sdt_repeating_items.clone();
+                            }
+                        }
+                        let item0_id = sdt_base_id + 1;
+                        body.push_str(&format!(
+                            r#"<w:sdt><w:sdtPr><w:id w:val="{item0_id}"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent>"#
+                        ));
+                    }
+                }
+                body.push_str("<w:p>");
+                let p_shd = p.shading.trim().trim_start_matches('#');
+                let p_shd_pat = p.shading_pattern.trim();
+                let has_p_shd = (!p_shd.is_empty() && !p_shd.eq_ignore_ascii_case("ffffff"))
+                    || !p_shd_pat.is_empty();
+                let p_bdr = p.border_color.trim().trim_start_matches('#');
+                let has_p_bdr = !p_bdr.is_empty() || p.border_between || p.border_bar;
+                let has_line_sp = p.line_spacing_exact_twips > 0
+                    || p.line_spacing_at_least_twips > 0
+                    || (p.line_spacing_pct > 0 && p.line_spacing_pct != 100);
+                let has_spacing = has_line_sp
+                    || p.space_before_twips > 0
+                    || p.space_after_twips > 0
+                    || p.space_before_auto
+                    || p.space_after_auto;
+                let has_ind = p.indent_twips > 0
+                    || p.right_indent_twips > 0
+                    || p.first_line_twips > 0
+                    || p.hanging_twips > 0;
+                let has_tabs = p.right_tab_pos_twips > 0 || !p.tab_stops.is_empty();
+                let p_sect_brk = p.section_break.trim();
+                let has_mid_sect = matches!(
+                    p_sect_brk,
+                    "nextPage" | "continuous" | "evenPage" | "oddPage"
+                );
+                if !p.style_id.is_empty()
+                    || !p.align.is_empty()
+                    || !p.list_kind.is_empty()
+                    || p.keep_with_next
+                    || p.keep_lines_together
+                    || p.widow_control
+                    || inline_drop_cap >= 2
+                    || p.page_break_before
+                    || p.suppress_line_numbers
+                    || p.suppress_auto_hyphens
+                    || p.mirror_indents
+                    || p.contextual_spacing
+                    || has_ind
+                    || has_spacing
+                    || has_p_shd
+                    || has_p_bdr
+                    || has_tabs
+                    || (1..=9).contains(&p.outline_level)
+                    || p.rtl
+                    || p.disable_grid_snap
+                    || !p.text_alignment.trim().is_empty()
+                    || p.disable_kinsoku
+                    || p.disable_word_wrap
+                    || p.disable_overflow_punct
+                    || p.disable_auto_space_de
+                    || p.disable_auto_space_dn
+                    || p.disable_adjust_right_ind
+                    || p.top_line_punct
+                    || has_mid_sect
+                    || !p.ppr_change_author.trim().is_empty()
+                    || p.collapsed
+                    || !p.numbering_change_author.trim().is_empty()
+                {
+                    body.push_str("<w:pPr>");
+                    if !p.style_id.is_empty() {
+                        body.push_str(&format!(
+                            r#"<w:pStyle w:val="{}"/>"#,
+                            xml_escape(&p.style_id)
+                        ));
+                    }
+                    if p.keep_with_next {
+                        body.push_str("<w:keepNext/>");
+                    }
+                    if p.keep_lines_together {
+                        body.push_str("<w:keepLines/>");
+                    }
+                    if p.page_break_before {
+                        body.push_str("<w:pageBreakBefore/>");
+                    }
+                    if inline_drop_cap >= 2 {
+                        body.push_str(&format!(
+                            r#"<w:framePr w:dropCap="drop" w:lines="{inline_drop_cap}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>"#
+                        ));
+                    }
+                    if p.widow_control {
+                        body.push_str("<w:widowControl/>");
+                    }
+                    if !p.list_kind.is_empty() || !p.numbering_change_author.trim().is_empty() {
+                        let nid = if pieces && p.list_id > 0 {
+                            p.list_id
+                        } else {
+                            list_nums
+                                .get(&p.list_id)
+                                .copied()
+                                .unwrap_or(if p.list_kind == "bullet" { 1 } else { 2 })
+                        };
+                        let ilvl = p.list_level.min(3);
+                        let nc_xml = if !p.numbering_change_author.trim().is_empty() {
+                            let nc_id = seq.rev;
+                            seq.rev += 1;
+                            let nc_date = if p.numbering_change_date.trim().is_empty() {
+                                "2026-12-06T00:00:00Z"
+                            } else {
+                                p.numbering_change_date.trim()
+                            };
+                            let nc_orig = if p.numbering_change_original.trim().is_empty() {
+                                "%1:1:0:."
+                            } else {
+                                p.numbering_change_original.trim()
+                            };
+                            format!(
+                                r#"<w:numberingChange w:id="{nc_id}" w:author="{}" w:date="{}" w:original="{}"/>"#,
+                                xml_escape(p.numbering_change_author.trim()),
+                                xml_escape(nc_date),
+                                xml_escape(nc_orig)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        body.push_str(&format!(
+                            r#"<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{nid}"/>{nc_xml}</w:numPr>"#
+                        ));
+                    }
+                    if p.suppress_line_numbers {
+                        body.push_str("<w:suppressLineNumbers/>");
+                    }
+                    if p.suppress_auto_hyphens {
+                        body.push_str("<w:suppressAutoHyphens/>");
+                    }
+                    if p.disable_kinsoku {
+                        body.push_str(r#"<w:kinsoku w:val="0"/>"#);
+                    }
+                    if p.disable_word_wrap {
+                        body.push_str(r#"<w:wordWrap w:val="0"/>"#);
+                    }
+                    if p.disable_overflow_punct {
+                        body.push_str(r#"<w:overflowPunct w:val="0"/>"#);
+                    }
+                    if p.top_line_punct {
+                        body.push_str("<w:topLinePunct/>");
+                    }
+                    if p.disable_auto_space_de {
+                        body.push_str(r#"<w:autoSpaceDE w:val="0"/>"#);
+                    }
+                    if p.disable_auto_space_dn {
+                        body.push_str(r#"<w:autoSpaceDN w:val="0"/>"#);
+                    }
+                    if p.disable_adjust_right_ind {
+                        body.push_str(r#"<w:adjustRightInd w:val="0"/>"#);
+                    }
+                    if p.mirror_indents {
+                        body.push_str("<w:mirrorIndents/>");
+                    }
+                    if p.contextual_spacing {
+                        body.push_str("<w:contextualSpacing/>");
+                    }
+                    if p.disable_grid_snap {
+                        body.push_str(r#"<w:snapToGrid w:val="0"/>"#);
+                    }
+                    if has_p_bdr {
+                        let bh = xml_escape(if p_bdr.is_empty() { "185ABD" } else { p_bdr });
+                        let bstyle = match p.border_style.trim().to_ascii_lowercase().as_str() {
+                            "double" => "double",
+                            "dashed" | "dash" => "dashed",
+                            "dotted" | "dot" => "dotted",
+                            _ => "single",
+                        };
+                        body.push_str("<w:pBdr>");
+                        if p.border_bottom_only {
+                            body.push_str(&format!(
+                                r#"<w:bottom w:val="{bstyle}" w:sz="12" w:space="1" w:color="{bh}"/>"#
+                            ));
+                        } else if !p_bdr.is_empty() {
+                            body.push_str(&format!(
+                                r#"<w:top w:val="{bstyle}" w:sz="8" w:space="1" w:color="{bh}"/><w:left w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/><w:bottom w:val="{bstyle}" w:sz="8" w:space="1" w:color="{bh}"/><w:right w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/>"#
+                            ));
+                        }
+                        if p.border_between {
+                            body.push_str(&format!(
+                                r#"<w:between w:val="{bstyle}" w:sz="4" w:space="1" w:color="{bh}"/>"#
+                            ));
+                        }
+                        if p.border_bar {
+                            body.push_str(&format!(
+                                r#"<w:bar w:val="{bstyle}" w:sz="8" w:space="4" w:color="{bh}"/>"#
+                            ));
+                        }
+                        body.push_str("</w:pBdr>");
+                    }
+                    if has_p_shd {
+                        if !p_shd_pat.is_empty() {
+                            let pat_col = p.shading_pattern_color.trim().trim_start_matches('#');
+                            let col_attr = if pat_col.is_empty() { "auto" } else { pat_col };
+                            let fill_attr = if p_shd.is_empty() { "auto" } else { p_shd };
+                            body.push_str(&format!(
+                                r#"<w:shd w:val="{}" w:color="{}" w:fill="{}"/>"#,
+                                xml_escape(p_shd_pat),
+                                xml_escape(col_attr),
+                                xml_escape(fill_attr)
+                            ));
+                        } else {
+                            body.push_str(&format!(
+                                r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
+                                xml_escape(p_shd)
+                            ));
+                        }
+                    }
+                    if has_tabs {
+                        if !p.tab_stops.is_empty() {
+                            body.push_str("<w:tabs>");
+                            for ts in &p.tab_stops {
+                                if ts.pos_twips > 0 {
+                                    let aval = match ts.align.trim() {
+                                        "center" | "right" | "decimal" | "bar" | "left" => {
+                                            ts.align.trim()
+                                        }
+                                        _ => "left",
+                                    };
+                                    let l_attr = match ts.leader.trim() {
+                                        "dot" => r#" w:leader="dot""#,
+                                        "hyphen" => r#" w:leader="hyphen""#,
+                                        "underscore" => r#" w:leader="underscore""#,
+                                        "heavy" => r#" w:leader="heavy""#,
+                                        "middleDot" => r#" w:leader="middleDot""#,
+                                        _ => "",
+                                    };
+                                    body.push_str(&format!(
+                                        r#"<w:tab w:val="{aval}"{l_attr} w:pos="{}"/>"#,
+                                        ts.pos_twips
+                                    ));
+                                }
+                            }
+                            body.push_str("</w:tabs>");
+                        } else {
+                            let leader_attr = match p.right_tab_leader.trim() {
+                                "dot" => r#" w:leader="dot""#,
+                                "hyphen" => r#" w:leader="hyphen""#,
+                                "underscore" => r#" w:leader="underscore""#,
+                                _ => "",
+                            };
+                            body.push_str(&format!(
+                                r#"<w:tabs><w:tab w:val="right"{leader_attr} w:pos="{}"/></w:tabs>"#,
+                                p.right_tab_pos_twips
+                            ));
+                        }
+                    }
+                    if has_spacing {
+                        body.push_str("<w:spacing");
+                        if p.space_before_twips > 0 {
+                            body.push_str(&format!(r#" w:before="{}""#, p.space_before_twips));
+                        }
+                        if p.space_before_auto {
+                            body.push_str(r#" w:beforeAutospacing="1""#);
+                        }
+                        if p.space_after_twips > 0 {
+                            body.push_str(&format!(r#" w:after="{}""#, p.space_after_twips));
+                        }
+                        if p.space_after_auto {
+                            body.push_str(r#" w:afterAutospacing="1""#);
+                        }
+                        if has_line_sp {
+                            if p.line_spacing_exact_twips > 0 {
+                                body.push_str(&format!(
+                                    r#" w:line="{}" w:lineRule="exact""#,
+                                    p.line_spacing_exact_twips
+                                ));
+                            } else if p.line_spacing_at_least_twips > 0 {
+                                body.push_str(&format!(
+                                    r#" w:line="{}" w:lineRule="atLeast""#,
+                                    p.line_spacing_at_least_twips
+                                ));
+                            } else {
+                                let line_240 = ((p.line_spacing_pct as u64) * 240).div_ceil(100);
+                                body.push_str(&format!(
+                                    r#" w:line="{line_240}" w:lineRule="auto""#
+                                ));
+                            }
+                        }
+                        body.push_str("/>");
+                    }
+                    if has_ind {
+                        body.push_str("<w:ind");
+                        if p.hanging_twips > 0 {
+                            let left_tw = p.indent_twips.max(p.hanging_twips);
+                            body.push_str(&format!(
+                                r#" w:left="{left_tw}" w:hanging="{}""#,
+                                p.hanging_twips
+                            ));
+                        } else {
+                            if p.indent_twips > 0 {
+                                body.push_str(&format!(r#" w:left="{}""#, p.indent_twips));
+                            }
+                            if p.first_line_twips > 0 {
+                                body.push_str(&format!(r#" w:firstLine="{}""#, p.first_line_twips));
+                            }
+                        }
+                        if p.right_indent_twips > 0 {
+                            body.push_str(&format!(r#" w:right="{}""#, p.right_indent_twips));
+                        }
+                        body.push_str("/>");
+                    }
+                    if !p.align.is_empty() {
+                        body.push_str(&format!(r#"<w:jc w:val="{}"/>"#, xml_escape(&p.align)));
+                    }
+                    if p.rtl {
+                        body.push_str("<w:bidi/>");
+                    }
+                    let ta_clean = p.text_alignment.trim();
+                    if matches!(ta_clean, "top" | "center" | "baseline" | "bottom" | "auto") {
+                        body.push_str(&format!(r#"<w:textAlignment w:val="{ta_clean}"/>"#));
+                    }
+                    if (1..=9).contains(&p.outline_level) {
+                        body.push_str(&format!(
+                            r#"<w:outlineLvl w:val="{}"/>"#,
+                            p.outline_level - 1
+                        ));
+                    }
+                    if p.collapsed {
+                        body.push_str("<w15:collapsed/>");
+                    }
+                    if has_mid_sect {
+                        let ps = &doc.page_setup;
+                        let (sw, sh) = if p.section_width_twips > 0 && p.section_height_twips > 0 {
+                            (p.section_width_twips, p.section_height_twips)
+                        } else if p.section_landscape {
+                            (15840u32, 12240u32)
+                        } else {
+                            (12240u32, 15840u32)
+                        };
+                        let margins = match p.section_margins_twips[..] {
+                            [top, right, bottom, left] => [top, right, bottom, left],
+                            _ => [
+                                ps.margin_top_twips,
+                                ps.margin_right_twips,
+                                ps.margin_bottom_twips,
+                                ps.margin_left_twips,
+                            ],
+                        };
+                        let s_orient = if p.section_landscape {
+                            r#" w:orient="landscape""#
+                        } else {
+                            ""
+                        };
+                        let s_cols = if p.section_columns > 1 {
+                            format!(
+                                r#"<w:cols w:num="{}" w:space="720"/>"#,
+                                p.section_columns.min(4)
+                            )
+                        } else {
+                            r#"<w:cols w:space="720"/>"#.to_string()
+                        };
+                        let hdr_d = if ps.header_dist_twips > 0 {
+                            ps.header_dist_twips
+                        } else {
+                            720
+                        };
+                        let ftr_d = if ps.footer_dist_twips > 0 {
+                            ps.footer_dist_twips
+                        } else {
+                            720
+                        };
+                        body.push_str(&format!(
+                            r#"<w:sectPr>{hf_refs}<w:type w:val="{p_sect_brk}"/><w:pgSz w:w="{sw}" w:h="{sh}"{s_orient}/><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{hdr_d}" w:footer="{ftr_d}"/>{s_cols}</w:sectPr>"#,
+                            margins[0], margins[1], margins[2], margins[3]
+                        ));
+                    }
+                    if !p.ppr_change_author.trim().is_empty() {
+                        let pc_id = seq.rev;
+                        seq.rev += 1;
+                        let pc_date = if p.ppr_change_date.trim().is_empty() {
+                            "2026-12-06T00:00:00Z"
+                        } else {
+                            p.ppr_change_date.trim()
+                        };
+                        body.push_str(&format!(
+                            r#"<w:pPrChange w:id="{pc_id}" w:author="{}" w:date="{}"><w:pPr/></w:pPrChange>"#,
+                            xml_escape(p.ppr_change_author.trim()),
+                            xml_escape(pc_date)
+                        ));
+                    }
+                    body.push_str("</w:pPr>");
+                }
+                for c in unmarked(&doc.comments, &marked.0, bidx, |c| {
+                    (c.id, c.block_index, c.elsewhere)
+                }) {
+                    body.push_str(&format!(r#"<w:commentRangeStart w:id="{}"/>"#, c.id));
+                }
+                let bm_clean: String = p
+                    .bookmark
+                    .trim()
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let active_bm = if !bm_clean.is_empty() {
+                    let id = seq.bookmark;
+                    seq.bookmark += 1;
+                    body.push_str(&format!(
+                        r#"<w:bookmarkStart w:id="{id}" w:name="{}"/>"#,
+                        xml_escape(&bm_clean)
+                    ));
+                    Some(id)
+                } else {
+                    None
+                };
+                let perm_grp = p.editable_region_group.trim();
+                let active_perm = if matches!(
+                    perm_grp,
+                    "everyone" | "editors" | "contributors" | "owners" | "current"
+                ) {
+                    let pid = 550000000u32 + (bidx as u32) + 1;
+                    body.push_str(&format!(
+                        r#"<w:permStart w:id="{pid}" w:edGrp="{perm_grp}"/>"#
+                    ));
+                    Some(pid)
+                } else {
+                    None
+                };
+                if p.is_toc {
+                    body.push_str(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> TOC \o "1-3" \h \z \u </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    );
+                } else if p.is_index {
+                    body.push_str(
+                        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> INDEX \c "2" \z "1033" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    );
+                }
+                let cap_kind = p.caption_kind.trim();
+                let mut caption_emitted = false;
+                let caption_seq_val = if !cap_kind.is_empty() {
+                    let entry = seq.captions.entry(cap_kind.to_string()).or_insert(0);
+                    *entry += 1;
+                    *entry
+                } else {
+                    0
+                };
+                for run in &p_work_runs {
+                    for id in &run.comment_ids {
+                        if !seq.comments_open.contains(id) {
+                            seq.comments_open.push(*id);
+                            body.push_str(&format!(r#"<w:commentRangeStart w:id="{id}"/>"#));
+                        }
+                    }
+                    let mut ended = String::new();
+                    for id in &run.comment_ids {
+                        let left = seq.comment_runs.entry(*id).or_insert(1);
+                        *left = left.saturating_sub(1);
+                        if *left == 0 {
+                            ended.push_str(&format!(
+                                r#"<w:commentRangeEnd w:id="{id}"/><w:r><w:commentReference w:id="{id}"/></w:r>"#
+                            ));
+                        }
+                    }
+                    write_run(
+                        run,
+                        &p.style_id,
+                        refs,
+                        seq,
+                        body,
+                        (cap_kind, caption_seq_val, &mut caption_emitted),
+                    );
+                    body.push_str(&ended);
+                }
+                if !p.equation_omml.trim().is_empty() {
+                    body.push_str(&build_omml_para_xml(&p.equation_omml));
+                }
+                if !cap_kind.is_empty() && !caption_emitted {
+                    body.push_str(&format!(
+                        r#"<w:fldSimple w:instr=" SEQ {} \* ARABIC \* MERGEFORMAT "><w:r><w:rPr><w:noProof/></w:rPr><w:t>{caption_seq_val}</w:t></w:r></w:fldSimple>"#,
+                        xml_escape(cap_kind)
+                    ));
+                }
+                if p.is_toc || p.is_index {
+                    body.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
+                }
+                for c in unmarked(&doc.comments, &marked.0, bidx, |c| {
+                    (c.id, c.block_index, c.elsewhere)
+                }) {
+                    body.push_str(&format!(
+                        r#"<w:commentRangeEnd w:id="{0}"/><w:r><w:commentReference w:id="{0}"/></w:r>"#,
+                        c.id
+                    ));
+                }
+                for f in unmarked(&doc.footnotes, &marked.1, bidx, |f| {
+                    (f.id, f.block_index, f.elsewhere)
+                }) {
+                    let fid = f.id.max(1);
+                    body.push_str(&format!(
+                        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="{fid}"/></w:r>"#
+                    ));
+                }
+                for en in unmarked(&doc.endnotes, &marked.2, bidx, |e| {
+                    (e.id, e.block_index, e.elsewhere)
+                }) {
+                    let eid = en.id.max(1);
+                    body.push_str(&format!(
+                        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="{eid}"/></w:r>"#
+                    ));
+                }
+                for tb in doc.text_boxes.iter().filter(|tb| {
+                    !tb.elsewhere
+                        && (tb.block_index == bidx
+                            || (bidx == 0 && tb.block_index >= doc.blocks.len()))
+                }) {
+                    let tbid = if tb.id > 0 {
+                        tb.id + 5000
+                    } else {
+                        seq.img + 5000
+                    };
+                    seq.img += 1;
+                    let tb_name = if tb.name.trim().is_empty() {
+                        format!("Text Box {tbid}")
+                    } else {
+                        tb.name.trim().to_string()
+                    };
+                    let x_emu = (tb.x_pt.max(0.0) * 12700.0).round() as i64;
+                    let y_emu = (tb.y_pt.max(0.0) * 12700.0).round() as i64;
+                    let w_emu = (tb.w_pt.max(36.0) * 12700.0).round() as i64;
+                    let h_emu = (tb.h_pt.max(24.0) * 12700.0).round() as i64;
+                    let fhex = tb.fill_color.trim().trim_start_matches('#');
+                    let fill_xml = if fhex.len() == 6 && fhex.chars().all(|c| c.is_ascii_hexdigit())
+                    {
+                        format!(
+                            r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
+                            fhex.to_ascii_uppercase()
+                        )
+                    } else {
+                        "<a:noFill/>".to_string()
+                    };
+                    let bhex = tb.border_color.trim().trim_start_matches('#');
+                    let ln_xml = if bhex.len() == 6 && bhex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        format!(
+                            r#"<a:ln w="9525"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#,
+                            bhex.to_ascii_uppercase()
+                        )
+                    } else {
+                        r#"<a:ln w="6350"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln>"#.to_string()
+                    };
+                    let w_pt_s = format!("{:.1}", tb.w_pt.max(36.0));
+                    let h_pt_s = format!("{:.1}", tb.h_pt.max(24.0));
+                    let x_pt_s = format!("{:.1}", tb.x_pt.max(0.0));
+                    let y_pt_s = format!("{:.1}", tb.y_pt.max(0.0));
+                    let tb_txt = xml_escape(&tb.text);
+                    body.push_str(&format!(
+                        r#"<w:r><w:rPr><w:noProof/></w:rPr><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251659264" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{x_emu}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{y_emu}</wp:posOffset></wp:positionV><wp:extent cx="{w_emu}" cy="{h_emu}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="{tbid}" name="{}"/><wp:cNvGraphicFramePr/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{w_emu}" cy="{h_emu}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill_xml}{ln_xml}</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t xml:space="preserve">{tb_txt}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr rot="0" wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="t"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape style="position:absolute;margin-left:{x_pt_s}pt;margin-top:{y_pt_s}pt;width:{w_pt_s}pt;height:{h_pt_s}pt"><v:textbox><w:txbxContent><w:p><w:r><w:t xml:space="preserve">{tb_txt}</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>"#,
+                        xml_escape(&tb_name)
+                    ));
+                }
+                if let Some(pid) = active_perm {
+                    body.push_str(&format!(r#"<w:permEnd w:id="{pid}"/>"#));
+                }
+                if let Some(id) = active_bm {
+                    body.push_str(&format!(r#"<w:bookmarkEnd w:id="{id}"/>"#));
+                }
+                body.push_str("</w:p>");
+                if wrap_sdt {
+                    if is_repeating_section {
+                        body.push_str("</w:sdtContent></w:sdt>");
+                        for (ri, item_txt) in rep_extra_items.iter().enumerate() {
+                            let iid = sdt_base_id + 2 + (ri as u32);
+                            body.push_str(&format!(
+                                r#"<w:sdt><w:sdtPr><w:id w:val="{iid}"/><w15:repeatingSectionItem/></w:sdtPr><w:sdtContent><w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p></w:sdtContent></w:sdt>"#,
+                                xml_escape(item_txt)
+                            ));
+                        }
+                    }
+                    body.push_str("</w:sdtContent></w:sdt>");
+                }
+            }
+            WordBlock::Table(tbl) => {
+                let avail_twips = doc
+                    .page_setup
+                    .width_twips
+                    .saturating_sub(
+                        doc.page_setup.margin_left_twips + doc.page_setup.margin_right_twips,
+                    )
+                    .max(2880);
+                let ncols = tbl
+                    .rows
+                    .iter()
+                    .map(|r| r.iter().map(|c| c.col_span.max(1) as usize).sum::<usize>())
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                let col_w = (avail_twips / (ncols as u32)).max(720);
+                let col_widths: Vec<u32> = (0..ncols)
+                    .map(|ci| {
+                        tbl.col_widths_twips
+                            .get(ci)
+                            .copied()
+                            .filter(|&w| w >= 360)
+                            .unwrap_or(col_w)
+                    })
+                    .collect();
+                let tbl_total_w: u32 = if !tbl.col_widths_twips.is_empty() {
+                    col_widths.iter().sum::<u32>().max(720)
+                } else {
+                    avail_twips
+                };
+                let tbl_jc = match tbl.align.trim().to_ascii_lowercase().as_str() {
+                    "center" => r#"<w:jc w:val="center"/>"#,
+                    "right" => r#"<w:jc w:val="right"/>"#,
+                    _ => "",
+                };
+                let bdr_outer = if tbl.border_color.trim().is_empty() {
+                    "999999".to_string()
+                } else {
+                    xml_escape(tbl.border_color.trim().trim_start_matches('#'))
+                };
+                let bdr_inner = if tbl.border_color.trim().is_empty() {
+                    "CCCCCC".to_string()
+                } else {
+                    bdr_outer.clone()
+                };
+                let has_tbl_look = tbl.banded_rows
+                    || tbl.banded_columns
+                    || tbl.last_row
+                    || tbl.first_column
+                    || tbl.last_column;
+                let tbl_look = if has_tbl_look {
+                    let first_row_bit = if tbl.header_row { 1 } else { 0 };
+                    let last_row_bit = if tbl.last_row { 1 } else { 0 };
+                    let first_col_bit = if tbl.first_column { 1 } else { 0 };
+                    let last_col_bit = if tbl.last_column { 1 } else { 0 };
+                    let no_hband_bit = if tbl.banded_rows { 0 } else { 1 };
+                    let no_vband_bit = if tbl.banded_columns { 0 } else { 1 };
+                    let mask: u16 = (first_row_bit * 0x0020)
+                        | (last_row_bit * 0x0040)
+                        | (first_col_bit * 0x0080)
+                        | (last_col_bit * 0x0100)
+                        | (no_hband_bit * 0x0200)
+                        | (no_vband_bit * 0x0400);
+                    format!(
+                        r#"<w:tblLook w:val="{mask:04X}" w:firstRow="{first_row_bit}" w:lastRow="{last_row_bit}" w:firstColumn="{first_col_bit}" w:lastColumn="{last_col_bit}" w:noHBand="{no_hband_bit}" w:noVBand="{no_vband_bit}"/>"#
+                    )
+                } else {
+                    String::new()
+                };
+                let (cm_tb, cm_lr) = if tbl.cell_margin_twips > 0 {
+                    (tbl.cell_margin_twips, tbl.cell_margin_twips)
+                } else {
+                    (80u32, 108u32)
+                };
+                let tbl_cap_xml = if !tbl.caption.trim().is_empty() {
+                    format!(
+                        r#"<w:tblCaption w:val="{}"/>"#,
+                        xml_escape(tbl.caption.trim())
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_desc_xml = if !tbl.description.trim().is_empty() {
+                    format!(
+                        r#"<w:tblDescription w:val="{}"/>"#,
+                        xml_escape(tbl.description.trim())
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_cs_xml = if tbl.cell_spacing_twips > 0 {
+                    format!(
+                        r#"<w:tblCellSpacing w:w="{}" w:type="dxa"/>"#,
+                        tbl.cell_spacing_twips
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_layout_xml = if tbl.layout_fixed {
+                    r#"<w:tblLayout w:type="fixed"/>"#
+                } else {
+                    ""
+                };
+                let tbl_float_xml = if tbl.wrap_around_text {
+                    let xspec = match tbl.float_h_align.trim() {
+                        "center" | "right" | "inside" | "outside" => tbl.float_h_align.trim(),
+                        _ => "left",
+                    };
+                    let py = if tbl.float_v_offset_twips != 0 {
+                        tbl.float_v_offset_twips
+                    } else {
+                        1
+                    };
+                    format!(
+                        r#"<w:tblpPr w:leftFromText="180" w:rightFromText="180" w:vertAnchor="text" w:horzAnchor="margin" w:tblpXSpec="{xspec}" w:tblpY="{py}"/><w:tblOverlap w:val="never"/>"#
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_bidi_xml = if tbl.bidi_visual {
+                    "<w:bidiVisual/>"
+                } else {
+                    ""
+                };
+                let tbl_style_ref_xml = match table_style_id_for_table(tbl) {
+                    Some(sid) => format!(r#"<w:tblStyle w:val="{sid}"/>"#),
+                    None => String::new(),
+                };
+                let tbl_rband_xml = if tbl.style_row_band_size >= 1 {
+                    format!(
+                        r#"<w:tblStyleRowBandSize w:val="{}"/>"#,
+                        tbl.style_row_band_size
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_cband_xml = if tbl.style_col_band_size >= 1 {
+                    format!(
+                        r#"<w:tblStyleColBandSize w:val="{}"/>"#,
+                        tbl.style_col_band_size
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_ind_xml = if tbl.indent_twips != 0 {
+                    format!(r#"<w:tblInd w:w="{}" w:type="dxa"/>"#, tbl.indent_twips)
+                } else {
+                    String::new()
+                };
+                let tbl_pr_change_xml = if !tbl.tbl_pr_change_author.trim().is_empty() {
+                    let tc_id = seq.rev;
+                    seq.rev += 1;
+                    let tc_date = if tbl.tbl_pr_change_date.trim().is_empty() {
+                        "2026-12-06T00:00:00Z"
+                    } else {
+                        tbl.tbl_pr_change_date.trim()
+                    };
+                    format!(
+                        r#"<w:tblPrChange w:id="{tc_id}" w:author="{}" w:date="{}"><w:tblPr><w:tblW w:w="{tbl_total_w}" w:type="dxa"/></w:tblPr></w:tblPrChange>"#,
+                        xml_escape(tbl.tbl_pr_change_author.trim()),
+                        xml_escape(tc_date)
+                    )
+                } else {
+                    String::new()
+                };
+                let tbl_borders = if tbl.no_borders {
+                    r#"<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/></w:tblBorders>"#.to_string()
+                } else {
+                    format!(
+                        r#"<w:tblBorders><w:top w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:left w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:bottom w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:right w:val="single" w:sz="4" w:color="{bdr_outer}"/><w:insideH w:val="single" w:sz="4" w:color="{bdr_inner}"/><w:insideV w:val="single" w:sz="4" w:color="{bdr_inner}"/></w:tblBorders>"#
+                    )
+                };
+                body.push_str(&format!(
+                    r#"<w:tbl><w:tblPr>{tbl_style_ref_xml}{tbl_float_xml}{tbl_bidi_xml}{tbl_rband_xml}{tbl_cband_xml}<w:tblW w:w="{tbl_total_w}" w:type="dxa"/>{tbl_jc}{tbl_cs_xml}{tbl_ind_xml}{tbl_borders}{tbl_layout_xml}<w:tblCellMar><w:top w:w="{cm_tb}" w:type="dxa"/><w:left w:w="{cm_lr}" w:type="dxa"/><w:bottom w:w="{cm_tb}" w:type="dxa"/><w:right w:w="{cm_lr}" w:type="dxa"/></w:tblCellMar>{tbl_look}{tbl_cap_xml}{tbl_desc_xml}{tbl_pr_change_xml}</w:tblPr><w:tblGrid>"#
+                ));
+                for cw in &col_widths {
+                    body.push_str(&format!(r#"<w:gridCol w:w="{cw}"/>"#));
+                }
+                if !tbl.tbl_grid_change_widths_twips.is_empty() {
+                    let tgc_id = seq.rev;
+                    seq.rev += 1;
+                    body.push_str(&format!(r#"<w:tblGridChange w:id="{tgc_id}"><w:tblGrid>"#));
+                    for old_w in &tbl.tbl_grid_change_widths_twips {
+                        if *old_w > 0 {
+                            body.push_str(&format!(r#"<w:gridCol w:w="{old_w}"/>"#));
+                        }
+                    }
+                    body.push_str("</w:tblGrid></w:tblGridChange>");
+                }
+                body.push_str("</w:tblGrid>");
+                for (r_idx, row) in tbl.rows.iter().enumerate() {
+                    body.push_str("<w:tr>");
+                    let need_hdr = r_idx == 0 && tbl.header_row;
+                    let need_rh = tbl.row_height_twips > 0;
+                    let need_cs = tbl.cant_split_rows;
+                    let need_hidden = tbl.hidden_rows.contains(&r_idx);
+                    let row_cnf = tbl
+                        .row_cnf_styles
+                        .get(r_idx)
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty());
+                    let row_revs: Vec<&WordTableRowRevision> = tbl
+                        .row_revisions
+                        .iter()
+                        .filter(|rr| rr.row_index == r_idx)
+                        .collect();
+                    if need_hdr
+                        || need_rh
+                        || need_cs
+                        || need_hidden
+                        || row_cnf.is_some()
+                        || !row_revs.is_empty()
+                    {
+                        body.push_str("<w:trPr>");
+                        if let Some(rcnf) = row_cnf {
+                            body.push_str(&format!(
+                                r#"<w:cnfStyle w:val="{}"/>"#,
+                                xml_escape(rcnf)
+                            ));
+                        }
+                        if need_cs {
+                            body.push_str("<w:cantSplit/>");
+                        }
+                        if need_hdr {
+                            body.push_str("<w:tblHeader/>");
+                        }
+                        if need_rh {
+                            body.push_str(&format!(
+                                r#"<w:trHeight w:val="{}" w:hRule="atLeast"/>"#,
+                                tbl.row_height_twips
+                            ));
+                        }
+                        if need_hidden {
+                            body.push_str("<w:hidden/>");
+                        }
+                        for rr in &row_revs {
+                            let rrid = seq.rev;
+                            seq.rev += 1;
+                            let r_auth = if rr.author.trim().is_empty() {
+                                "HMS Reviewer"
+                            } else {
+                                rr.author.trim()
+                            };
+                            let r_date = if rr.date.trim().is_empty() {
+                                "2026-12-06T00:00:00Z"
+                            } else {
+                                rr.date.trim()
+                            };
+                            match rr.kind.trim() {
+                                "ins" => {
+                                    body.push_str(&format!(
+                                        r#"<w:ins w:id="{rrid}" w:author="{}" w:date="{}"/>"#,
+                                        xml_escape(r_auth),
+                                        xml_escape(r_date)
+                                    ));
+                                }
+                                "del" => {
+                                    body.push_str(&format!(
+                                        r#"<w:del w:id="{rrid}" w:author="{}" w:date="{}"/>"#,
+                                        xml_escape(r_auth),
+                                        xml_escape(r_date)
+                                    ));
+                                }
+                                "trPrChange" => {
+                                    body.push_str(&format!(
+                                        r#"<w:trPrChange w:id="{rrid}" w:author="{}" w:date="{}"><w:trPr/></w:trPrChange>"#,
+                                        xml_escape(r_auth),
+                                        xml_escape(r_date)
+                                    ));
+                                }
+                                _ => {}
+                            }
+                        }
+                        body.push_str("</w:trPr>");
+                    }
+                    let mut grid_col = 0usize;
+                    for cell in row {
+                        let span = cell.col_span.max(1);
+                        let cell_w: u32 = (grid_col..(grid_col + span as usize))
+                            .map(|ci| col_widths.get(ci).copied().unwrap_or(col_w))
+                            .sum();
+                        grid_col += span as usize;
+                        body.push_str("<w:tc><w:tcPr>");
+                        let ccnf = cell.cnf_style.trim();
+                        if !ccnf.is_empty() {
+                            body.push_str(&format!(
+                                r#"<w:cnfStyle w:val="{}"/>"#,
+                                xml_escape(ccnf)
+                            ));
+                        }
+                        body.push_str(&format!(r#"<w:tcW w:w="{cell_w}" w:type="dxa"/>"#));
+                        if span > 1 {
+                            body.push_str(&format!(r#"<w:gridSpan w:val="{span}"/>"#));
+                        }
+                        match cell.v_merge.trim() {
+                            "restart" => body.push_str(r#"<w:vMerge w:val="restart"/>"#),
+                            "continue" => body.push_str("<w:vMerge/>"),
+                            _ => {}
+                        }
+                        let cdiag = cell.diagonal_border.trim();
+                        if matches!(cdiag, "tl2br" | "tr2bl") {
+                            let diag_hex = if tbl.border_color.trim().is_empty() {
+                                "CBD5E1"
+                            } else {
+                                tbl.border_color.trim().trim_start_matches('#')
+                            };
+                            body.push_str(&format!(
+                                r#"<w:tcBorders><w:{cdiag} w:val="single" w:sz="6" w:space="0" w:color="{}"/></w:tcBorders>"#,
+                                xml_escape(diag_hex)
+                            ));
+                        }
+                        if !cell.shading.is_empty() {
+                            let sh = cell.shading.trim_start_matches('#');
+                            body.push_str(&format!(
+                                r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#,
+                                xml_escape(sh)
+                            ));
+                        } else if tbl.banded_rows && r_idx > 0 && r_idx % 2 == 1 {
+                            body.push_str(
+                                r#"<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>"#,
+                            );
+                        }
+                        if cell.no_wrap {
+                            body.push_str("<w:noWrap/>");
+                        }
+                        if cell.margin_top_twips > 0
+                            || cell.margin_left_twips > 0
+                            || cell.margin_bottom_twips > 0
+                            || cell.margin_right_twips > 0
+                        {
+                            body.push_str("<w:tcMar>");
+                            if cell.margin_top_twips > 0 {
+                                body.push_str(&format!(
+                                    r#"<w:top w:w="{}" w:type="dxa"/>"#,
+                                    cell.margin_top_twips
+                                ));
+                            }
+                            if cell.margin_left_twips > 0 {
+                                body.push_str(&format!(
+                                    r#"<w:left w:w="{}" w:type="dxa"/>"#,
+                                    cell.margin_left_twips
+                                ));
+                            }
+                            if cell.margin_bottom_twips > 0 {
+                                body.push_str(&format!(
+                                    r#"<w:bottom w:w="{}" w:type="dxa"/>"#,
+                                    cell.margin_bottom_twips
+                                ));
+                            }
+                            if cell.margin_right_twips > 0 {
+                                body.push_str(&format!(
+                                    r#"<w:right w:w="{}" w:type="dxa"/>"#,
+                                    cell.margin_right_twips
+                                ));
+                            }
+                            body.push_str("</w:tcMar>");
+                        }
+                        let ctd = cell.text_direction.trim();
+                        if matches!(ctd, "tbRl" | "btLr" | "lrTb") {
+                            body.push_str(&format!(r#"<w:textDirection w:val="{ctd}"/>"#));
+                        }
+                        if cell.fit_text {
+                            body.push_str("<w:tcFitText/>");
+                        }
+                        let cva = cell.v_align.trim().to_ascii_lowercase();
+                        if matches!(cva.as_str(), "top" | "center" | "bottom") {
+                            body.push_str(&format!(r#"<w:vAlign w:val="{cva}"/>"#));
+                        }
+                        if cell.hide_mark {
+                            body.push_str("<w:hideMark/>");
+                        }
+                        if !cell.tc_pr_change_author.trim().is_empty() {
+                            let tcc_id = seq.rev;
+                            seq.rev += 1;
+                            let tcc_date = if cell.tc_pr_change_date.trim().is_empty() {
+                                "2026-12-06T00:00:00Z"
+                            } else {
+                                cell.tc_pr_change_date.trim()
+                            };
+                            body.push_str(&format!(
+                                r#"<w:tcPrChange w:id="{tcc_id}" w:author="{}" w:date="{}"><w:tcPr><w:tcW w:w="{cell_w}" w:type="dxa"/></w:tcPr></w:tcPrChange>"#,
+                                xml_escape(cell.tc_pr_change_author.trim()),
+                                xml_escape(tcc_date)
+                            ));
+                        }
+                        body.push_str("</w:tcPr>");
+                        if !cell.blocks.is_empty() && blocks_text(&cell.blocks) == cell.text {
+                            seq.cells += 1;
+                            write_blocks(&cell.blocks, seq.cells * 100_000, refs, seq, body);
+                            if matches!(cell.blocks.last(), Some(WordBlock::Table(_))) {
+                                body.push_str("<w:p/>");
+                            }
+                            body.push_str("</w:tc>");
+                            continue;
+                        }
+                        let calign = cell.align.trim();
+                        let ppr = if !calign.is_empty() && calign != "left" {
+                            format!(r#"<w:pPr><w:jc w:val="{}"/></w:pPr>"#, xml_escape(calign))
+                        } else {
+                            String::new()
+                        };
+                        let mut rpr = String::new();
+                        if !cell.font_family.is_empty() {
+                            let ff = xml_escape(&cell.font_family);
+                            rpr.push_str(&format!(r#"<w:rFonts w:ascii="{ff}" w:hAnsi="{ff}"/>"#));
+                        }
+                        if cell.bold {
+                            rpr.push_str("<w:b/>");
+                        }
+                        if cell.italic {
+                            rpr.push_str("<w:i/>");
+                        }
+                        if !cell.color.is_empty() {
+                            let hex = cell.color.trim_start_matches('#');
+                            rpr.push_str(&format!(r#"<w:color w:val="{}"/>"#, xml_escape(hex)));
+                        }
+                        if cell.font_size_pt > 0.0 {
+                            let half = (cell.font_size_pt * 2.0).round() as u32;
+                            rpr.push_str(&format!(r#"<w:sz w:val="{half}"/>"#));
+                        }
+                        if !rpr.is_empty() {
+                            rpr = format!("<w:rPr>{rpr}</w:rPr>");
+                        }
+                        for line in cell.text.split('\n') {
+                            body.push_str(&format!(
+                                r#"<w:p>{ppr}<w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+                                xml_escape(line)
+                            ));
+                        }
+                        body.push_str("</w:tc>");
+                    }
+                    body.push_str("</w:tr>");
+                }
+                body.push_str("</w:tbl>");
             }
         }
     }
 }
 
 pub fn doc_to_rtf(doc: &WordDocumentModel) -> String {
-    let mut out = String::from("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Calibri;}}\n");
-    for blk in &doc.blocks {
-        match blk {
-            WordBlock::Paragraph(p) => {
-                match p.align.as_str() {
-                    "center" => out.push_str("\\qc "),
-                    "right" => out.push_str("\\qr "),
-                    "both" | "justify" => out.push_str("\\qj "),
-                    _ => out.push_str("\\ql "),
-                }
-                for run in &p.runs {
-                    if run.bold {
-                        out.push_str("\\b ");
-                    }
-                    if run.italic {
-                        out.push_str("\\i ");
-                    }
-                    if run.underline {
-                        out.push_str("\\ul ");
-                    }
-                    if run.font_size_pt > 0.0 {
-                        out.push_str(&format!("\\fs{} ", (run.font_size_pt * 2.0).round() as u32));
-                    }
-                    rtf_push_escaped(&mut out, &run.text);
-                    if run.bold {
-                        out.push_str("\\b0 ");
-                    }
-                    if run.italic {
-                        out.push_str("\\i0 ");
-                    }
-                    if run.underline {
-                        out.push_str("\\ulnone ");
-                    }
-                }
-                out.push_str("\\par\n");
-            }
-            WordBlock::Table(tbl) => {
-                let ncols = tbl.rows.iter().map(|r| r.len()).max().unwrap_or(1).max(1);
-                let col_w = (9000 / ncols).max(1200);
-                for row in &tbl.rows {
-                    out.push_str("\\trowd\\trgaph108");
-                    for ci in 0..ncols {
-                        out.push_str(&format!("\\cellx{}", (ci + 1) * col_w));
-                    }
-                    out.push('\n');
-                    for ci in 0..ncols {
-                        out.push_str("\\intbl ");
-                        if let Some(cell) = row.get(ci) {
-                            if cell.bold {
-                                out.push_str("\\b ");
-                            }
-                            rtf_push_escaped(&mut out, &cell.text);
-                            if cell.bold {
-                                out.push_str("\\b0 ");
-                            }
-                        }
-                        out.push_str("\\cell ");
-                    }
-                    out.push_str("\\row\n");
-                }
-            }
-        }
-    }
-    out.push('}');
-    out
+    crate::word_rtf::write(doc)
 }
 
 pub fn rtf_to_doc(rtf: &str) -> WordDocumentModel {
-    let mut doc = WordDocumentModel::default();
-    let mut cur_p = WordParagraph::default();
-    let mut cur_text = String::new();
-    let mut bold = false;
-    let mut italic = false;
-    let mut underline = false;
-    let mut skip_group = 0usize;
-    let bytes = rtf.as_bytes();
-    let mut i = 0usize;
-
-    let flush_run = |txt: &mut String, p: &mut WordParagraph, b: bool, it: bool, ul: bool| {
-        if !txt.is_empty() {
-            p.runs.push(WordRun {
-                text: std::mem::take(txt),
-                bold: b,
-                italic: it,
-                underline: ul,
-                ..Default::default()
-            });
-        }
-    };
-
-    while i < bytes.len() {
-        let ch = bytes[i] as char;
-        if ch == '{' {
-            if skip_group > 0
-                || rtf[i..].starts_with("{\\fonttbl")
-                || rtf[i..].starts_with("{\\colortbl")
-                || rtf[i..].starts_with("{\\stylesheet")
-                || rtf[i..].starts_with("{\\*")
-            {
-                skip_group += 1;
-            }
-            i += 1;
-        } else if ch == '}' {
-            skip_group = skip_group.saturating_sub(1);
-            i += 1;
-        } else if skip_group > 0 {
-            i += 1;
-        } else if ch == '\\' && i + 1 < bytes.len() {
-            i += 1;
-            let next = bytes[i] as char;
-            if matches!(next, '\\' | '{' | '}') {
-                cur_text.push(next);
-                i += 1;
-            } else if next == '\'' && i + 2 < bytes.len() {
-                if let Ok(byte_val) = u8::from_str_radix(&rtf[i + 1..i + 3], 16) {
-                    cur_text.push(byte_val as char);
-                }
-                i += 3;
-            } else {
-                let start = i;
-                while i < bytes.len() && (bytes[i] as char).is_ascii_alphabetic() {
-                    i += 1;
-                }
-                let word = &rtf[start..i];
-                let mut param = String::new();
-                if i < bytes.len() && (bytes[i] == b'-' || (bytes[i] as char).is_ascii_digit()) {
-                    let ps = i;
-                    i += 1;
-                    while i < bytes.len() && (bytes[i] as char).is_ascii_digit() {
-                        i += 1;
-                    }
-                    param = rtf[ps..i].to_string();
-                }
-                if i < bytes.len() && bytes[i] == b' ' {
-                    i += 1;
-                }
-                match word {
-                    "b" => {
-                        flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-                        bold = param != "0";
-                    }
-                    "i" => {
-                        flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-                        italic = param != "0";
-                    }
-                    "ul" => {
-                        flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-                        underline = param != "0";
-                    }
-                    "ulnone" => {
-                        flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-                        underline = false;
-                    }
-                    "par" => {
-                        flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-                        doc.blocks
-                            .push(WordBlock::Paragraph(std::mem::take(&mut cur_p)));
-                    }
-                    "line" => cur_text.push('\n'),
-                    "u" => {
-                        if let Ok(num) = param.parse::<i32>() {
-                            let code = if num < 0 {
-                                (num + 65536) as u32
-                            } else {
-                                num as u32
-                            };
-                            if let Some(uc) = char::from_u32(code) {
-                                cur_text.push(uc);
-                            }
-                            if i < bytes.len() && bytes[i] == b'?' {
-                                i += 1;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        } else if ch == '\r' || ch == '\n' {
-            i += 1;
-        } else {
-            let ch_len = ch.len_utf8();
-            cur_text.push(ch);
-            i += ch_len;
-        }
-    }
-    flush_run(&mut cur_text, &mut cur_p, bold, italic, underline);
-    if !cur_p.runs.is_empty() || doc.blocks.is_empty() {
-        doc.blocks.push(WordBlock::Paragraph(cur_p));
-    }
-    doc
+    crate::word_rtf::read(rtf.as_bytes()).unwrap_or_default()
 }
 
 pub fn extract_legacy_doc(path: &Path) -> Result<WordDocumentModel, String> {
-    let f = File::open(path).map_err(|e| format!("Cannot open .doc: {e}"))?;
-    let mut comp = cfb::CompoundFile::open(f).map_err(|e| format!("Invalid CFB .doc: {e}"))?;
-    let mut word_doc = Vec::new();
-    {
-        let mut stream = comp
-            .open_stream("WordDocument")
-            .or_else(|_| comp.open_stream("/WordDocument"))
-            .map_err(|e| format!("Missing WordDocument stream: {e}"))?;
-        stream
-            .read_to_end(&mut word_doc)
-            .map_err(|e| e.to_string())?;
-    }
-    // Extract readable Unicode/ASCII text runs from WordDocument stream cleanly
-    let mut text = String::new();
-    let mut buf_run = String::new();
-    for &chunk in word_doc.as_chunks::<2>().0 {
-        let code = u16::from_le_bytes(chunk);
-        if (0x0020..=0x007E).contains(&code)
-            || (0x00A0..=0x024F).contains(&code)
-            || (0x1E00..=0x1EFF).contains(&code)
-            || code == 0x000D
-        {
-            if code == 0x000D {
-                buf_run.push('\n');
-            } else if let Some(ch) = char::from_u32(code as u32) {
-                buf_run.push(ch);
-            }
-        } else {
-            if buf_run.chars().filter(|c| c.is_alphanumeric()).count() >= 4 {
-                text.push_str(&buf_run);
-                text.push('\n');
-            }
-            buf_run.clear();
-        }
-    }
-    if buf_run.chars().filter(|c| c.is_alphanumeric()).count() >= 4 {
-        text.push_str(&buf_run);
-    }
-    let mut doc = WordDocumentModel::default();
-    for line in text.lines() {
-        let t = line.trim();
-        if !t.is_empty() {
-            doc.blocks.push(WordBlock::Paragraph(WordParagraph {
-                runs: vec![WordRun {
-                    text: t.to_string(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }));
-        }
-    }
-    if doc.blocks.is_empty() {
-        doc.blocks
-            .push(WordBlock::Paragraph(WordParagraph::default()));
-    }
-    Ok(doc)
+    crate::word_doc::read(path)
 }
 
 pub fn read_docx_file(path: &Path) -> Result<WordDocumentModel, String> {
@@ -10476,7 +10615,7 @@ pub fn write_docx_file(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    fs::write(path, bytes).map_err(|e| format!("Write failed: {e}"))
+    crate::safe_write::write_file(path, &bytes).map_err(|e| format!("Write failed: {e}"))
 }
 
 /// The font and the size (in half points) that most of the body text has. `None` if some text
@@ -10487,7 +10626,11 @@ fn main_font(doc: &WordDocumentModel) -> Option<(String, u32)> {
         let WordBlock::Paragraph(p) = block else {
             continue;
         };
-        for run in p.runs.iter().filter(|r| !r.text.is_empty()) {
+        let runs = p
+            .runs
+            .iter()
+            .filter(|r| r.footnote_ref + r.endnote_ref == 0);
+        for run in runs.filter(|r| !r.text.is_empty()) {
             if run.font_family.is_empty() || run.font_size_pt <= 0.0 {
                 return None;
             }
@@ -10806,6 +10949,7 @@ mod tests {
             })],
             footer_text: "Trang {PAGE}".into(),
             footnotes: vec![WordFootnote {
+                elsewhere: false,
                 id: 1,
                 text: "Nguồn dữ liệu nội bộ HMS".into(),
                 block_index: 0,
@@ -11356,6 +11500,7 @@ mod tests {
             even_header_text: "Tiêu đề trang chẵn".into(),
             even_footer_text: "Chân trang chẵn {PAGE}".into(),
             endnotes: vec![WordEndnote {
+                elsewhere: false,
                 id: 1,
                 text: "Chú thích cuối tài liệu R15".into(),
                 block_index: 0,
@@ -11661,6 +11806,7 @@ mod tests {
         let doc = WordDocumentModel {
             footnote_num_fmt: "lowerRoman".into(),
             footnotes: vec![WordFootnote {
+                elsewhere: false,
                 id: 1,
                 text: "Chú thích số La Mã".into(),
                 block_index: 0,
@@ -12501,6 +12647,7 @@ mod tests {
                 ..Default::default()
             }],
             text_boxes: vec![WordTextBox {
+                elsewhere: false,
                 id: 1,
                 name: "Callout Box 1".into(),
                 text: "HMS-EDOC Floating Callout Box".into(),

@@ -166,7 +166,7 @@ def test_edoc_round4_read_mode_pilcrow_goto_sort_highlight_and_table_ops() -> No
     assert w.editor.toPlainText().splitlines() == ["An", "Binh", "Cam"]
 
     # Go To Page
-    w.editor.setPlainText("\n".join(f"Dong {i}" for i in range(45)))
+    w.editor.setPlainText("\n".join(f"Dong {i}" for i in range(80)))
     assert w.go_to_page(2) == 2
     assert "2/2" in w.status_metrics.text()
 
@@ -231,7 +231,7 @@ def test_eshow_round4_handles_grid_align_notes_and_presenter_hud() -> None:
 
     # Direct layout switcher & status bar Notes toggle
     win.apply_slide_layout("two_col")
-    assert len(win._cur_slide()["elements"]) == 3
+    assert len(win._cur_slide()["elements"]) == 4  # those of the layout and the box of the user
     win.status_notes_btn.click()
     assert not win.notes_wrap.isVisible()
     win.status_notes_btn.click()

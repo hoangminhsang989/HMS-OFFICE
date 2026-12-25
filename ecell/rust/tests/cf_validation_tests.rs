@@ -2431,7 +2431,7 @@ fn test_task4_re_review_shift_rows_cross_sheet_ranges_and_shrink_outlines() {
     );
 
     // 2. ShiftRowsBelowCommand with delta < 0:
-    //    - Rejects merge inside deleted zone (del_start..start_row)
+    //    - Removes a merge inside the deleted zone (del_start..start_row) with it
     //    - Drops row metadata in del_start..start_row instead of colliding or leaking onto shifted-up rows
     //    - Preserves shifted-up rows' outline levels, heights, manual hidden flags, merges >= start_row + full Undo
     let mut wb = Workbook::new();
@@ -2450,12 +2450,15 @@ fn test_task4_re_review_shift_rows_cross_sheet_ranges_and_shrink_outlines() {
         &mut wb,
     )
     .unwrap();
-    assert!(hist
-        .execute(
-            Box::new(ShiftRowsBelowCommand::new("Sheet1", 4, -2)),
-            &mut wb
-        )
-        .is_err());
+    // As in Excel, a merge that lies wholly in the deleted rows goes with them; undo restores it.
+    hist.execute(
+        Box::new(ShiftRowsBelowCommand::new("Sheet1", 4, -2)),
+        &mut wb,
+    )
+    .unwrap();
+    assert!(wb.sheet("Sheet1").unwrap().merged_ranges().is_empty());
+    assert!(hist.undo(&mut wb).unwrap());
+    assert_eq!(wb.sheet("Sheet1").unwrap().merged_ranges().len(), 1);
     assert!(hist.undo(&mut wb).unwrap()); // remove deleted-zone merge for clean positive test
 
     // Deleted zone for start_row=5, delta=-2 is rows 3..5 (3, 4); test row 3 specifically!

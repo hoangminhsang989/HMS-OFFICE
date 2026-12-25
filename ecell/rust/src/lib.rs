@@ -14,6 +14,7 @@ pub mod format;
 pub mod formula;
 pub mod grid;
 pub mod ooxml;
+mod safe_write;
 pub mod vba;
 pub(crate) mod win_locale;
 pub mod xll;
@@ -890,6 +891,11 @@ fn version() -> &'static str {
 #[pyfunction]
 fn grid_limits() -> (u32, u16) {
     (MAX_ROWS, MAX_COLS)
+}
+
+#[pyfunction]
+fn xls_parts_not_read(bytes: &[u8]) -> PyResult<Vec<&'static str>> {
+    biff::biff8::xls_parts_not_read(bytes).map_err(to_py_err)
 }
 
 #[pyfunction]
@@ -1797,6 +1803,63 @@ impl PyWorkbook {
         self.workbook
             .evaluate_formula_steps(sheet, row, col)
             .map_err(to_py_err)
+    }
+
+    /// What must change when the cells `(r0, c0)..=(r1, c1)` of `src_sheet` are cut and pasted at
+    /// `(dst_r, dst_c)` of `dst_sheet`: `(formulas, names)` with `formulas` as
+    /// `(sheet, row, col, old place in the block, new formula)` and `names` as
+    /// `(name, scope, new reference)`.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    pub fn moved_references(
+        &self,
+        src_sheet: &str,
+        r0: u32,
+        c0: u16,
+        r1: u32,
+        c1: u16,
+        dst_sheet: &str,
+        dst_r: u32,
+        dst_c: u16,
+    ) -> PyResult<(
+        Vec<(String, u32, u16, bool, String)>,
+        Vec<(String, Option<String>, String)>,
+    )> {
+        let block = formula::MovedBlock {
+            src_sheet,
+            rows: (r0, r1),
+            cols: (c0, c1),
+            dst_sheet,
+            dr: dst_r as i32 - r0 as i32,
+            dc: dst_c as i32 - c0 as i32,
+        };
+        let mut cells = Vec::new();
+        for ws in self.workbook.sheets() {
+            let on_src = ws.name().eq_ignore_ascii_case(src_sheet);
+            let _ = ws.visit_range_records(0, MAX_ROWS - 1, 0, MAX_COLS - 1, |at, rec| {
+                if let Some(f) = &rec.formula {
+                    let inside =
+                        on_src && (r0..=r1).contains(&at.row) && (c0..=c1).contains(&at.col);
+                    let new_sheet = if inside { dst_sheet } else { ws.name() };
+                    let next = formula::move_formula_refs(f, ws.name(), new_sheet, block);
+                    if inside || &next != f {
+                        cells.push((ws.name().to_string(), at.row, at.col, inside, next));
+                    }
+                }
+                std::ops::ControlFlow::<()>::Continue(())
+            });
+        }
+        let mut names = Vec::new();
+        for dn in self.workbook.defined_names() {
+            let scope = dn.scope.as_deref().unwrap_or("");
+            let has_eq = dn.formula_or_ref.starts_with('=');
+            let text = format!("={}", dn.formula_or_ref.trim_start_matches('='));
+            let next = formula::move_formula_refs(&text, scope, scope, block);
+            if next != text {
+                let next = if has_eq { next } else { next[1..].to_string() };
+                names.push((dn.name.clone(), dn.scope.clone(), next));
+            }
+        }
+        Ok((cells, names))
     }
 
     #[staticmethod]
@@ -13330,6 +13393,9 @@ fn parse_chart_series_py(val: &Bound<'_, PyAny>) -> PyResult<ChartSeries> {
     if let Some(v) = d.get_item("explosion_pct")?.filter(|v| !v.is_none()) {
         ser.explosion_pct = Some(v.extract()?);
     }
+    if let Some(v) = d.get_item("point_colors")?.filter(|v| !v.is_none()) {
+        ser.point_colors = v.extract()?;
+    }
     if let Some(v) = d.get_item("waterfall_totals")?.filter(|v| !v.is_none()) {
         ser.waterfall_totals = v.extract()?;
     }
@@ -13794,6 +13860,7 @@ fn chart_series_spec_to_py_dict(py: Python<'_>, ser: &ChartSeries) -> PyResult<P
     d.set_item("marker_size", ser.marker_size)?;
     d.set_item("smooth", ser.smooth)?;
     d.set_item("explosion_pct", ser.explosion_pct)?;
+    d.set_item("point_colors", ser.point_colors.clone())?;
     d.set_item("waterfall_totals", &ser.waterfall_totals)?;
     let dl = match &ser.data_labels {
         Some(v) => Some(chart_data_labels_to_py_dict(py, v)?),
@@ -14056,6 +14123,7 @@ fn chart_series_snapshot_to_py_dict(
     d.set_item("marker_size", s.marker_size)?;
     d.set_item("smooth", s.smooth)?;
     d.set_item("explosion_pct", s.explosion_pct)?;
+    d.set_item("point_colors", s.point_colors.clone())?;
     d.set_item("categories", &s.categories)?;
     d.set_item("x_values", &s.x_values)?;
     d.set_item("values", &s.values)?;
@@ -16005,6 +16073,7 @@ fn hms_excel_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(grid_limits, m)?)?;
     m.add_function(wrap_pyfunction!(shift_formula, m)?)?;
+    m.add_function(wrap_pyfunction!(xls_parts_not_read, m)?)?;
     m.add_function(wrap_pyfunction!(is_offcrypto_ole2, m)?)?;
     m.add_function(wrap_pyfunction!(parse_header_footer_sections_py, m)?)?;
     m.add_function(wrap_pyfunction!(is_date_number_format, m)?)?;
@@ -16031,6 +16100,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.1");
+        assert_eq!(version(), "0.1.2");
     }
 }

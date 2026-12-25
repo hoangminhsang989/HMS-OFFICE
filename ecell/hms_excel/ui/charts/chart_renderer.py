@@ -64,6 +64,12 @@ def _rgb_to_qcolor(rgb: int | None, fallback_idx: int = 0, alpha: int = 255) -> 
     return QColor(r, g, b, alpha)
 
 
+def _point_color(ser: dict[str, Any], idx: int) -> QColor | None:
+    """Colour given to one point (a slice or a column) in the file."""
+    rgb = (ser.get("point_colors") or {}).get(idx)
+    return None if rgb is None else _rgb_to_qcolor(rgb)
+
+
 def _chart_font(
     point_size: float,
     font_scale: float = 1.0,
@@ -101,7 +107,7 @@ def _format_num(val: float, *, as_percent: bool = False) -> str:
         return "0"
     av = abs(val)
     if av >= 1_000_000:
-        return f"{val / 1_000_000:.2g}M"
+        return f"{val / 1_000_000:,.6g}M"
     if av >= 1000 and abs(val - round(val)) < 1e-6:
         return f"{round(val):,}"
     if abs(val - round(val)) < 1e-6:
@@ -759,7 +765,9 @@ def _paint_pie_or_doughnut(
             path.arcTo(outer_box, cur_deg, span_deg)
             path.closeSubpath()
 
-        base_col = _rgb_to_qcolor(None if len(pts) > 1 else ser.get("color_rgb"), pt_idx)
+        base_col = _point_color(ser, pt_idx) or _rgb_to_qcolor(
+            None if len(pts) > 1 else ser.get("color_rgb"), pt_idx
+        )
         is_hov = (
             hovered is not None
             and hovered.series_index == 0
@@ -1579,8 +1587,9 @@ def _paint_cartesian(
                     else:
                         rect_b = QRectF(plot.left() + c_idx * slot + (slot - bar_th) / 2.0, min(p0, p1), bar_th, max(2.0, abs(p1 - p0)))
                     is_hov = hovered is not None and hovered.series_index == s_idx and hovered.point_index == c_idx
-                    painter.setBrush(col.lighter(115) if is_hov else col)
-                    painter.setPen(QPen(col.darker(115), 1.0))
+                    bar_col = _point_color(ser, c_idx) or col
+                    painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)
+                    painter.setPen(QPen(bar_col.darker(115), 1.0))
                     painter.drawRect(rect_b)
                     raw_disp = _finite_float(raw_arr[c_idx]) if c_idx < len(raw_arr) else None
                     disp_v = raw_disp if raw_disp is not None else fv
@@ -1628,8 +1637,9 @@ def _paint_cartesian(
                     bx = plot.left() + c_idx * slot + inner_pad + cl_pos * each_th
                     rect_b = QRectF(bx, min(base_pos, tip_pos), max(2.0, each_th - 1.0), max(2.0, abs(tip_pos - base_pos)))
                 is_hov = hovered is not None and hovered.series_index == s_idx and hovered.point_index == c_idx
-                painter.setBrush(col.lighter(115) if is_hov else col)
-                painter.setPen(QPen(col.darker(115), 1.0))
+                bar_col = _point_color(ser, c_idx) or col
+                painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)
+                painter.setPen(QPen(bar_col.darker(115), 1.0))
                 painter.drawRect(rect_b)
                 _draw_error_bars_for_point(
                     painter,

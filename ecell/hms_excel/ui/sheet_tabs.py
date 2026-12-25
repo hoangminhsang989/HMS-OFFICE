@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QPoint, QPointF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
@@ -186,6 +188,7 @@ class SheetTabBar(QWidget):
         lang: str | None = None,
     ) -> None:
         super().__init__(parent)
+        self.before_switch: Callable[[], None] | None = None
         self._lang = normalize_language(lang or get_language())
         self._bridge = bridge if bridge is not None else WorkbookBridge()
         self._tab_buttons: dict[str, _SheetTabButton] = {}
@@ -700,6 +703,8 @@ class SheetTabBar(QWidget):
 
     def add_sheet(self, name: str | None = None) -> str:
         """Add a new worksheet (defaulting to next ``SheetN``) and make it active."""
+        if self.before_switch is not None:
+            self.before_switch()
         try:
             return self._bridge.add_sheet(name, switch=True)
         except ValueError as exc:
@@ -708,6 +713,8 @@ class SheetTabBar(QWidget):
 
     def select_sheet(self, name: str) -> None:
         """Switch the active worksheet to ``name``."""
+        if self.before_switch is not None:
+            self.before_switch()
         self._bridge.set_active_sheet(name)
         self._on_sheet_changed(self._bridge.active_sheet())
 

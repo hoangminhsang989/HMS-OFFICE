@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hms_office.branding import suite_data_dir
-from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.runtime_paths import SuiteRuntimePaths, write_small_json
 
 DEFAULT_LANGUAGE = "vi"
 SUPPORTED_LANGUAGES: tuple[tuple[str, str], ...] = (
@@ -54,7 +54,6 @@ def load_persisted_setting(key: str, default: Any = None, paths: SuiteRuntimePat
 def save_persisted_setting(key: str, value: Any, paths: SuiteRuntimePaths | None = None) -> Any:
     """Persist an arbitrary JSON-serializable key atomically to shared suite ``settings.json``."""
     cfg = _settings_path(paths)
-    cfg.parent.mkdir(parents=True, exist_ok=True)
     data: dict[str, Any] = {}
     if cfg.is_file():
         try:
@@ -64,9 +63,7 @@ def save_persisted_setting(key: str, value: Any, paths: SuiteRuntimePaths | None
         except (OSError, ValueError):
             data = {}
     data[key] = value
-    tmp = cfg.parent / f".settings.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, cfg)
+    write_small_json(cfg, data)
     return value
 
 
@@ -100,6 +97,8 @@ def set_suite_language(lang: str, paths: SuiteRuntimePaths | None = None, *, per
     global _ACTIVE_LANGUAGE
     clean = normalize_language(lang)
     _ACTIVE_LANGUAGE = clean
+    if os.environ.get("HMS_ESUITE_LANG"):  # the language the program was started with ends here
+        os.environ["HMS_ESUITE_LANG"] = clean
     if persist:
         save_persisted_language(clean, paths)
     return clean

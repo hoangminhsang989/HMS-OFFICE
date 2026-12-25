@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import copy
+from collections.abc import Callable
 import json
 from pathlib import Path
+import time
 from typing import Any
 import uuid
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMarginsF, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMarginsF, QObject, QPoint, QPointF, QRectF, QSize, QSizeF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -27,12 +29,10 @@ from PySide6.QtGui import (
     QPixmap,
     QPolygonF,
     QShortcut,
-    QTextBlockFormat,
-    QTextCharFormat,
     QTextCursor,
-    QTextDocument,
 )
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -66,6 +66,10 @@ from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import atomic_path
+from hms_office.publi import pictures
+from hms_office.publi.pictures import picture
+from hms_office.publi.text_flow import UNITS, flow_texts, frame_font, lay_out
 
 
 PUB_COLOR_SCHEMES: dict[str, dict[str, str]] = {
@@ -92,63 +96,26 @@ def _pub_handle_points(x: float, y: float, w: float, h: float) -> dict[str, QPoi
 
 
 def resolve_linked_text_overflow(frames: list[dict[str, Any]]) -> tuple[dict[str, str], set[str]]:
-    """Resolve Publisher-style multi-frame text overflow chains (A -> B -> C) scaled by font size."""
-    text_frames = {str(f.get("id") or ""): f for f in frames if f.get("kind") == "text"}
-    targeted = {str(f.get("linked_next_id") or "") for f in text_frames.values() if f.get("linked_next_id")}
-    resolved: dict[str, str] = {}
-    overflowed: set[str] = set()
+    """Resolve Publisher-style multi-frame text overflow chains (A -> B -> C)."""
+    return flow_texts(frames)
 
-    def _frame_capacity(f: dict[str, Any]) -> int:
-        w = max(8.0, float(f.get("w_mm", 40.0)))
-        h = max(6.0, float(f.get("h_mm", 20.0)))
-        pt = max(6.0, float(f.get("font_size_pt", 12.0)))
-        char_w_mm = pt * 0.352778 * 0.56
-        lh = max(0.8, min(3.0, float(f.get("line_height", 1.35) or 1.35)))
-        line_h_mm = pt * 0.352778 * lh
-        chars_per_line = max(4, int((w - 3.0) / max(0.8, char_w_mm)))
-        lines = max(1, int((h - 2.0) / max(1.5, line_h_mm)))
-        return max(12, chars_per_line * lines)
 
-    def _split_at_word(text: str, cap: int) -> tuple[str, str]:
-        if len(text) <= cap:
-            return text, ""
-        cut = text.rfind(" ", 0, cap + 1)
-        if cut < max(4, cap // 2):
-            cut = cap
-        return text[:cut].rstrip(), text[cut:].lstrip()
+def _page_texts(
+    pub_doc: dict[str, Any], page_idx: int, frames: list[dict[str, Any]], obstacles: list[dict[str, Any]]
+) -> tuple[dict[str, str], set[str]]:
+    """``flow_texts`` for frames shown on a page, with its page numbers filled in."""
+    total = str(max(1, len(pub_doc.get("pages") or [])))
+    filled = [dict(f, text=str(f.get("text") or "").replace("{{PAGE}}", str(page_idx + 1)).replace("{{TOTAL_PAGES}}", total)) for f in frames]
+    return flow_texts(filled, obstacles)
 
-    # Start from chain heads first, then any standalone/cyclic frames
-    ordered_heads = [fid for fid in text_frames if fid not in targeted] + [fid for fid in text_frames if fid in targeted]
-    visited: set[str] = set()
-    for head_id in ordered_heads:
-        if head_id in visited:
-            continue
-        cur_id = head_id
-        carry = str(text_frames[cur_id].get("text") or "")
-        while cur_id and cur_id in text_frames and cur_id not in visited:
-            visited.add(cur_id)
-            f = text_frames[cur_id]
-            cap = _frame_capacity(f)
-            nxt_id = str(f.get("linked_next_id") or "")
-            if len(carry) > cap:
-                head_chunk, rest = _split_at_word(carry, cap)
-                resolved[cur_id] = head_chunk
-                if nxt_id and nxt_id in text_frames and nxt_id not in visited:
-                    carry = rest
-                    cur_id = nxt_id
-                else:
-                    overflowed.add(cur_id)
-                    break
-            else:
-                resolved[cur_id] = carry
-                carry = ""
-                if nxt_id and nxt_id in text_frames and nxt_id not in visited:
-                    cur_id = nxt_id
-                    # Keep empty downstream linked frame clean unless it already has standalone text
-                    resolved[cur_id] = ""
-                else:
-                    break
-    return resolved, overflowed
+
+def _master_frames_of(pub_doc: dict[str, Any], page: dict[str, Any]) -> list[dict[str, Any]]:
+    mp_id = str(page.get("master_page_id") or "").strip()
+    return next((list(mp.get("frames") or []) for mp in pub_doc.get("master_pages") or [] if mp_id and str(mp.get("id") or "") == mp_id), [])
+
+
+def _wrap_obstacles(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [f for f in frames if not bool(f.get("hidden", False)) and str(f.get("text_wrap") or "").strip() in ("square", "top_bottom")]
 
 
 def paint_publication_page(
@@ -285,32 +252,21 @@ def paint_publication_page(
         slug_lbl = f"{pub_doc.get('title') or 'HMS-EPRINT'} | Page {page_idx + 1}/{max(1, len(pages))} | Trim {pw:.0f}x{ph:.0f}mm | Slug {slug_mm:.1f}mm"
         p.drawText(QRectF(0.0, ph + bleed + 2.2, pw, 4.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, slug_lbl)
 
-    # Multi-hop linked text-frame overflow resolution (A -> B -> C)
-    override_texts, overflowed_ids = resolve_linked_text_overflow(list(page.get("frames") or []))
-
-    named_master_frames: list[dict[str, Any]] = []
-    mp_id = str(page.get("master_page_id") or "").strip()
-    if mp_id:
-        for mp in pub_doc.get("master_pages") or []:
-            if str(mp.get("id") or "") == mp_id:
-                named_master_frames = list(mp.get("frames") or [])
-                break
-    all_frames = (
-        list(pub_doc.get("master_frames") or [])
-        if master_mode
-        else (list(pub_doc.get("master_frames") or []) + named_master_frames + list(page.get("frames") or []))
-    )
-    wrap_obstacles = [
-        fr for fr in all_frames
-        if not bool(fr.get("hidden", False)) and str(fr.get("text_wrap") or "").strip() in ("square", "top_bottom")
-    ]
+    masters = list(pub_doc.get("master_frames") or [])
+    groups = [masters] if master_mode else [masters, _master_frames_of(pub_doc, page), list(page.get("frames") or [])]
+    all_frames = [f for group in groups for f in group]
+    wrap_obstacles = _wrap_obstacles(all_frames)
+    # Each group on its own: a frame pinned by an older version has the same id on the master and on the page
+    shown = [_page_texts(pub_doc, page_idx, [f for f in group if not bool(f.get("hidden", False))], wrap_obstacles) for group in groups]
+    texts_of = [texts for group, (texts, _over) in zip(groups, shown) for _f in group]
+    overflow_of = [over for group, (_texts, over) in zip(groups, shown) for _f in group]
     if master_mode:
         p.save()
         p.setPen(QColor(7, 117, 104, 150))
         p.setFont(QFont("Segoe UI", 4, QFont.Weight.Bold))
         p.drawText(QRectF(4, 2, pw - 8, 8), Qt.AlignmentFlag.AlignRight, "MASTER PAGE")
         p.restore()
-    for f in all_frames:
+    for f, override_texts, overflowed_ids in zip(all_frames, texts_of, overflow_of):
         if bool(f.get("hidden", False)):
             continue
         x = float(f.get("x_mm", 10.0))
@@ -378,7 +334,9 @@ def paint_publication_page(
             b64 = media.get(str(f.get("image_name") or ""), "")
             if b64:
                 try:
-                    im = QImage.fromData(base64.b64decode(b64))
+                    cropped = [max(0.0, min(0.45, float(f.get(f"crop_{side}", 0.0) or 0.0))) for side in ("left", "right", "top", "bottom")]
+                    on_paper = p.deviceTransform().mapRect(r)
+                    im = picture(b64, on_paper.width() / (1.0 - cropped[0] - cropped[1]), on_paper.height() / (1.0 - cropped[2] - cropped[3]))
                     if not im.isNull():
                         cl = max(0.0, min(0.45, float(f.get("crop_left", 0.0) or 0.0)))
                         ct = max(0.0, min(0.45, float(f.get("crop_top", 0.0) or 0.0)))
@@ -572,7 +530,7 @@ def paint_publication_page(
                         p.setPen(tcol)
                         p.drawText(
                             QRectF(cr.left() * 4 + 4, cr.top() * 4 + 2, max(4.0, cr.width() * 4 - 8), max(4.0, cr.height() * 4 - 4)),
-                            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap),
                             cell_txt,
                         )
                         p.restore()
@@ -589,134 +547,11 @@ def paint_publication_page(
         total_pgs = max(1, len(pub_doc.get("pages") or []))
         txt = raw_txt.replace("{{PAGE}}", str(page_idx + 1)).replace("{{TOTAL_PAGES}}", str(total_pgs))
         if txt:
-            pt_to_mm = 0.352778
-            px_h = float(f.get("font_size_pt", 12.0)) * pt_to_mm
-            font = QFont(str(f.get("font_family") or "Segoe UI"))
-            font.setPixelSize(max(2, int(round(px_h * 4))))
+            font = frame_font(f)
             p.save()
-            p.scale(0.25, 0.25)
-            font.setBold(bool(f.get("bold", False)))
-            font.setItalic(bool(f.get("italic", False)))
-            font.setUnderline(bool(f.get("underline", False)))
-            font.setStrikeOut(bool(f.get("strike", False)))
-            if bool(f.get("all_caps", False)):
-                font.setCapitalization(QFont.Capitalization.AllUppercase)
-            ls_pt = float(f.get("letter_spacing_pt", 0.0) or 0.0)
-            if abs(ls_pt) > 0.05:
-                font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, ls_pt * pt_to_mm * 4.0)
-            p.setFont(font)
+            p.scale(1.0 / UNITS, 1.0 / UNITS)
             p.setPen(QColor(str(f.get("text_color") or "#1F1F1F")))
-            al_s = str(f.get("align") or "left").lower()
-            al_fl = Qt.AlignmentFlag.AlignHCenter if al_s == "center" else (Qt.AlignmentFlag.AlignRight if al_s == "right" else Qt.AlignmentFlag.AlignLeft)
-            va_s = str(f.get("vertical_align") or "top").lower()
-            va_fl = (
-                Qt.AlignmentFlag.AlignVCenter
-                if va_s == "middle"
-                else (Qt.AlignmentFlag.AlignBottom if va_s == "bottom" else Qt.AlignmentFlag.AlignTop)
-            )
-            raw_pad = f.get("padding_mm")
-            pad_mm = 1.5 if raw_pad is None else max(0.0, min(20.0, float(raw_pad)))
-            pad4 = pad_mm * 4.0
-            lh_val = max(0.8, min(3.0, float(f.get("line_height", 1.35) or 1.35)))
-            trect = QRectF(x * 4 + pad4, y * 4 + pad4, max(4.0, w * 4 - pad4 * 2), max(4.0, h * 4 - pad4 * 2))
-            dc_lines = int(f.get("drop_cap_lines", 0) or 0)
-            t_cols = max(1, min(3, int(f.get("text_columns", 1) or 1)))
-            if dc_lines >= 2 and al_s == "left" and len(txt) >= 2:
-                first_ch = txt[0].upper() if bool(f.get("all_caps", False)) else txt[0]
-                rest_txt = txt[1:]
-                dc_font = QFont(font)
-                dc_px = max(8, int(round(font.pixelSize() * min(4, dc_lines) * 0.95)))
-                dc_font.setPixelSize(dc_px)
-                dc_font.setBold(True)
-                dc_w = max(dc_px * 0.62, QFontMetricsF(dc_font).horizontalAdvance(first_ch) + 2.5)
-                dc_h = dc_px * 1.12
-                p.setFont(dc_font)
-                p.drawText(QRectF(trect.left(), trect.top(), dc_w, dc_h), int(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft), first_ch)
-                p.setFont(font)
-                side_rect = QRectF(trect.left() + dc_w + 1.5, trect.top(), max(8.0, trect.width() - dc_w - 1.5), trect.height())
-                p.drawText(side_rect, int(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap), rest_txt)
-            elif t_cols > 1:
-                gut_px = max(4.0, min(80.0, float(f.get("text_gutter_mm", 4.0) or 4.0) * 4.0))
-                cw_col = max(12.0, (trect.width() - gut_px * (t_cols - 1)) / t_cols)
-                raw_lines = txt.split("\n")
-                if len(raw_lines) < t_cols:
-                    words = txt.split()
-                    per = max(1, (len(words) + t_cols - 1) // t_cols)
-                    chunks = [" ".join(words[ci * per : (ci + 1) * per]) for ci in range(t_cols)]
-                else:
-                    per = max(1, (len(raw_lines) + t_cols - 1) // t_cols)
-                    chunks = ["\n".join(raw_lines[ci * per : (ci + 1) * per]) for ci in range(t_cols)]
-                p.save()
-                p.setClipRect(trect)
-                for ci, chunk in enumerate(chunks):
-                    if not chunk.strip():
-                        continue
-                    crect = QRectF(trect.left() + ci * (cw_col + gut_px), trect.top(), cw_col, trect.height())
-                    p.drawText(crect, int(al_fl | va_fl | Qt.TextFlag.TextWordWrap), chunk)
-                p.restore()
-            elif abs(lh_val - 1.35) > 0.04:
-                td = QTextDocument()
-                td.setDocumentMargin(0.0)
-                td.setDefaultFont(font)
-                td.setTextWidth(trect.width())
-                cur = QTextCursor(td)
-                bf = QTextBlockFormat()
-                bf.setAlignment(al_fl)
-                bf.setLineHeight(lh_val * 100.0, 1)
-                cf = QTextCharFormat()
-                cf.setForeground(QColor(str(f.get("text_color") or "#1F1F1F")))
-                cur.setBlockFormat(bf)
-                cur.insertText(txt, cf)
-                doc_h = td.size().height()
-                if va_s == "middle":
-                    ty = trect.top() + max(0.0, (trect.height() - doc_h) * 0.5)
-                elif va_s == "bottom":
-                    ty = trect.top() + max(0.0, trect.height() - doc_h)
-                else:
-                    ty = trect.top()
-                p.save()
-                p.setClipRect(trect)
-                p.translate(trect.left(), ty)
-                td.drawContents(p, QRectF(0.0, 0.0, trect.width(), trect.height()))
-                p.restore()
-            else:
-                # Apply Publisher 16 obstacle-aware text wrap when another frame declares square / top_bottom wrap
-                fid_cur = str(f.get("id") or "")
-                active_obs = [
-                    ob for ob in wrap_obstacles
-                    if str(ob.get("id") or "") != fid_cur
-                    and float(ob.get("x_mm", 0.0)) < (x + w)
-                    and (float(ob.get("x_mm", 0.0)) + float(ob.get("w_mm", 0.0))) > x
-                    and float(ob.get("y_mm", 0.0)) < (y + h)
-                    and (float(ob.get("y_mm", 0.0)) + float(ob.get("h_mm", 0.0))) > y
-                ]
-                if kind == "text" and active_obs and al_s == "left":
-                    fm = QFontMetricsF(font)
-                    line_step = max(8.0, fm.lineSpacing() * (lh_val / 1.35))
-                    cur_y_px = trect.top()
-                    p.save()
-                    p.setClipRect(trect)
-                    for raw_ln in txt.split("\n"):
-                        lx_px = trect.left()
-                        lw_px = trect.width()
-                        for ob in active_obs:
-                            ox0 = float(ob.get("x_mm", 0.0)) * 4.0
-                            oy0 = float(ob.get("y_mm", 0.0)) * 4.0
-                            ox1 = ox0 + float(ob.get("w_mm", 0.0)) * 4.0
-                            oy1 = oy0 + float(ob.get("h_mm", 0.0)) * 4.0
-                            if (cur_y_px + line_step) >= oy0 and cur_y_px <= (oy1 + 4.0):
-                                if str(ob.get("text_wrap") or "").strip() == "top_bottom":
-                                    cur_y_px = max(cur_y_px, oy1 + 6.0)
-                                elif (ox0 + ox1) * 0.5 <= (trect.left() + trect.right()) * 0.5:
-                                    lx_px = max(lx_px, ox1 + 8.0)
-                                    lw_px = max(16.0, trect.right() - lx_px)
-                                else:
-                                    lw_px = max(16.0, ox0 - 8.0 - lx_px)
-                        p.drawText(QRectF(lx_px, cur_y_px, lw_px, line_step * 1.4), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop), raw_ln)
-                        cur_y_px += line_step
-                    p.restore()
-                else:
-                    p.drawText(trect, int(al_fl | va_fl | Qt.TextFlag.TextWordWrap), txt)
+            lay_out(f, txt, wrap_obstacles).draw(p, font)
             p.restore()
 
         if show_guides and str(f.get("id") or "") in overflowed_ids:
@@ -787,7 +622,9 @@ def print_publication(printer: QPrinter, pub_doc: dict[str, Any]) -> None:
         k = real_w / target.width()
         w, h = target.width() * k, target.height() * k
         target = QRectF((sheet.width() - w) * 0.5, (sheet.height() - h) * 0.5, w, h)
-    p = QPainter(printer)
+    p = QPainter()
+    if not p.begin(printer):
+        raise OSError("the printer or the file cannot be written to")
     try:
         for idx in range(len(pub_doc.get("pages") or [])):
             if idx > 0:
@@ -817,6 +654,7 @@ class PubliCanvasWidget(QWidget):
         self.edit_master_mode = False
         self.read_only = False
         self._drag_mode = ""
+        self._dragged = False
         self._drag_origin = QPointF()
         self._orig_rect = (0.0, 0.0, 0.0, 0.0)
         self._surround_col = QColor("#CBD5E1")
@@ -916,7 +754,7 @@ class PubliCanvasWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and not self.read_only and sel is not None and not bool(sel.get("locked")):
             handle = self._hit_handle(mm, sel)
             if handle:
-                self.mutation_starting.emit()
+                self._dragged = False
                 self._drag_mode = f"resize:{handle}"
                 self._drag_origin = mm
                 self._orig_rect = (float(sel["x_mm"]), float(sel["y_mm"]), float(sel["w_mm"]), float(sel["h_mm"]))
@@ -931,7 +769,7 @@ class PubliCanvasWidget(QWidget):
         self._selected_id = str(hit["id"]) if hit else None
         self.frame_selected.emit(hit)
         if event.button() == Qt.MouseButton.LeftButton and hit is not None and not self.read_only and not bool(hit.get("locked")):
-            self.mutation_starting.emit()
+            self._dragged = False
             self._drag_mode = "move"
             self._drag_origin = mm
             self._orig_rect = (float(hit["x_mm"]), float(hit["y_mm"]), float(hit["w_mm"]), float(hit["h_mm"]))
@@ -977,6 +815,11 @@ class PubliCanvasWidget(QWidget):
             return
         mm = self._to_mm(event.position())
         dx, dy = mm.x() - self._drag_origin.x(), mm.y() - self._drag_origin.y()
+        if not self._dragged:
+            if dx == dy == 0.0:
+                return
+            self.mutation_starting.emit()
+            self._dragged = True
         ox, oy, ow, oh = self._orig_rect
         gs = max(1.0, float(self.grid_step_mm))
 
@@ -1010,7 +853,8 @@ class PubliCanvasWidget(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._drag_mode:
             self._drag_mode = ""
-            self.doc_mutated.emit()
+            if self._dragged:
+                self.doc_mutated.emit()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self.read_only or self._selected_id is None:
@@ -1030,7 +874,7 @@ class PubliCanvasWidget(QWidget):
             tr("Văn bản:", "Text:", "텍스트:", lang=lang),
             str(f.get("text") or ""),
         )
-        if ok:
+        if ok and txt != str(f.get("text") or ""):
             self.mutation_starting.emit()
             f["text"] = txt
             self.doc_mutated.emit()
@@ -1057,6 +901,9 @@ class PubliMainWindow(OfficeAppMainWindow):
         self._suppress = False
         self._undo_stack: list[tuple[dict[str, Any], int]] = []
         self._redo_stack: list[tuple[dict[str, Any], int]] = []
+        self._undo_burst: tuple[str, str] | None = None  # typing that goes into one undo step
+        self._undo_burst_at = 0.0
+        self._thumbs: dict[str, QIcon] = {}
 
         self._build_workspace()
         self._install_publi_shortcuts()
@@ -1319,10 +1166,11 @@ class PubliMainWindow(OfficeAppMainWindow):
         }
 
     def render_print_preview_pixmap(self):
-        pm = QPixmap(480, 660)
+        page = _fit_page(QRectF(0, 0, 480, 660), self._pub_doc)
+        pm = QPixmap(max(1, round(page.width())), max(1, round(page.height())))
         pm.fill(QColor("#FFFFFF"))
         p = QPainter(pm)
-        paint_publication_page(p, QRectF(0, 0, 480, 660), self._pub_doc, self._page_idx, show_guides=False)
+        paint_publication_page(p, QRectF(pm.rect()), self._pub_doc, self._page_idx, show_guides=False)
         p.end()
         return pm
 
@@ -1358,7 +1206,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         self.canvas = PubliCanvasWidget(split)
         self.canvas.frame_selected.connect(self._on_frame_selected)
         self.canvas.mutation_starting.connect(self._push_undo_snapshot)
-        self.canvas.doc_mutated.connect(self._on_mutated)
+        self.canvas.doc_mutated.connect(self._on_canvas_mutated)
         self.canvas.delete_requested.connect(lambda: self._on_command("pub.del_frame"))
         self.canvas.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.canvas.customContextMenuRequested.connect(self._show_canvas_context_menu)
@@ -1376,6 +1224,8 @@ class PubliMainWindow(OfficeAppMainWindow):
         self.frame_text = QPlainTextEdit(insp)
         self.frame_text.setFixedHeight(52)
         self.frame_text.textChanged.connect(self._apply_frame_text)
+        self.frame_text.setUndoRedoEnabled(False)  # one list of undo steps for the whole publication
+        self.frame_text.installEventFilter(self)
         pt_row = QHBoxLayout()
         pt_row.setSpacing(2)
         self.frame_pt = QSpinBox(insp)
@@ -1612,11 +1462,16 @@ class PubliMainWindow(OfficeAppMainWindow):
         self.frame_y = QDoubleSpinBox(insp)
         self.frame_w = QDoubleSpinBox(insp)
         self.frame_h = QDoubleSpinBox(insp)
-        for sp, prefix in ((self.frame_x, "X "), (self.frame_y, "Y "), (self.frame_w, "W "), (self.frame_h, "H ")):
+        for sp, prefix, field in (
+            (self.frame_x, "X ", "x_mm"),
+            (self.frame_y, "Y ", "y_mm"),
+            (self.frame_w, "W ", "w_mm"),
+            (self.frame_h, "H ", "h_mm"),
+        ):
             sp.setDecimals(1)
             sp.setRange(-50.0, 600.0)
             sp.setPrefix(prefix)
-            sp.valueChanged.connect(self._apply_frame_geom)
+            sp.valueChanged.connect(lambda value, name=field: self._apply_frame_geom(name, value))
         g_row1.addWidget(self.frame_x)
         g_row1.addWidget(self.frame_y)
         g_row2.addWidget(self.frame_w)
@@ -1686,6 +1541,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         il.addLayout(mb_row)
         il.addStretch(1)
 
+        self._frame_controls = [w for name, w in vars(self).items() if name.startswith("frame_") and isinstance(w, QWidget)]
         scroll_side_panel(insp, split)
         split.setSizes([182, 770, 252])
         self.content_layout.addWidget(split, 1)
@@ -1745,15 +1601,45 @@ class PubliMainWindow(OfficeAppMainWindow):
         p.end()
         return QIcon(pm)
 
+    def _page_thumb(self, idx: int, kept: dict[str, QIcon]) -> QIcon:
+        """The small picture of a page, painted again only after something on it has changed."""
+        page = self._pub_doc["pages"][idx]
+        media = self._pub_doc.get("media") or {}
+        masters = _master_frames_of(self._pub_doc, page)
+        settings = {k: v for k, v in self._pub_doc.items() if k not in ("pages", "media", "master_pages")}
+        names = [str(f.get("image_name") or "") for f in (*(self._pub_doc.get("master_frames") or []), *masters, *(page.get("frames") or []))]
+        key = json.dumps([idx, len(self._pub_doc["pages"]), page, masters, settings, [hash(media.get(n, "")) for n in names if n]])
+        kept[key] = self._thumbs.get(key) or self._render_page_thumb(idx)
+        return kept[key]
+
+    def _keep_selection(self) -> None:
+        """The panel shows the selected frame of the page on the screen, also after the document was replaced."""
+        frames, sel = self._active_frame_list(), self._selected_frame
+        if sel is None:
+            if self.frame_text.isEnabled():
+                self._on_frame_selected(None)
+        elif not any(f is sel for f in frames):
+            self._on_frame_selected(next((f for f in frames if f.get("id") == sel.get("id")), None))
+        if self._selected_frame is not None:
+            suppress, self._suppress = self._suppress, True
+            for box, field in ((self.frame_x, "x_mm"), (self.frame_y, "y_mm"), (self.frame_w, "w_mm"), (self.frame_h, "h_mm")):
+                box.setValue(float(self._selected_frame.get(field, 0.0)))
+            self._suppress = suppress
+
     def _refresh_all(self) -> None:
+        self._cur_page()  # never beyond the last page
+        self._keep_selection()
+        self._sync_guide_buttons()
         self._suppress = True
         try:
             self.page_list.clear()
+            kept: dict[str, QIcon] = {}
             for idx, pg in enumerate(self._pub_doc["pages"]):
-                thumb = self._render_page_thumb(idx)
+                thumb = self._page_thumb(idx, kept)
                 it = QListWidgetItem(thumb, f"{idx + 1}")
                 it.setToolTip(f"{idx + 1}. {pg.get('name', f'Page {idx + 1}')}")
                 self.page_list.addItem(it)
+            self._thumbs = kept
             self.page_list.setCurrentRow(self._page_idx)
             self._refresh_layers_list()
             sel_id = self._selected_frame["id"] if self._selected_frame else None
@@ -1783,10 +1669,15 @@ class PubliMainWindow(OfficeAppMainWindow):
 
     def _on_frame_selected(self, f: Any) -> None:
         self._selected_frame = f if isinstance(f, dict) else None
+        for control in self._frame_controls:
+            control.setEnabled(self._selected_frame is not None)
         self._suppress = True
         try:
             if self._selected_frame:
-                self.frame_text.setPlainText(str(self._selected_frame.get("text") or ""))
+                text = str(self._selected_frame.get("text") or "")
+                if text != self.frame_text.toPlainText():
+                    self.frame_text.setPlainText(text)
+                    self.frame_text.moveCursor(QTextCursor.MoveOperation.End)
                 self.frame_pt.setValue(int(round(float(self._selected_frame.get("font_size_pt", 12)))))
                 if hasattr(self, "frame_font"):
                     fam = str(self._selected_frame.get("font_family") or "Segoe UI")
@@ -1876,6 +1767,7 @@ class PubliMainWindow(OfficeAppMainWindow):
 
     def _apply_frame_text(self) -> None:
         if not self._suppress and not self._read_only and self._selected_frame:
+            self._push_undo_snapshot("text")
             self._selected_frame["text"] = self.frame_text.toPlainText()
             self._on_mutated()
 
@@ -2099,6 +1991,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         flags = 0 if case_sensitive else _re.IGNORECASE
         pat = _re.compile(_re.escape(find_text), flags)
         total = 0
+        redo = list(self._redo_stack)
         self._push_undo_snapshot()
         all_buckets = [self._pub_doc.get("master_frames") or []] + [pg.get("frames") or [] for pg in (self._pub_doc.get("pages") or [])]
         for frames in all_buckets:
@@ -2120,6 +2013,9 @@ class PubliMainWindow(OfficeAppMainWindow):
                                     total += n
         if total > 0:
             self._on_mutated()
+        else:
+            self._undo_stack.pop()
+            self._redo_stack = redo
         return total
 
     def set_table_frame_rows(self, rows: list[list[str]], frame: dict[str, Any] | None = None) -> bool:
@@ -2504,7 +2400,11 @@ class PubliMainWindow(OfficeAppMainWindow):
                     )
                 )
             visible_frames = [f for f in frames if not bool(f.get("hidden", False))]
-            _res, overflowed = resolve_linked_text_overflow(visible_frames)
+            named_masters = _master_frames_of(self._pub_doc, pg)
+            obstacles = _wrap_obstacles([*master_frames, *named_masters, *frames])
+            overflowed: set[str] = set()
+            for group in (master_frames, named_masters, visible_frames):
+                overflowed |= _page_texts(self._pub_doc, p_idx - 1, [f for f in group if not bool(f.get("hidden", False))], obstacles)[1]
             for fid in sorted(overflowed):
                 issues.append(
                     tr(
@@ -2535,6 +2435,15 @@ class PubliMainWindow(OfficeAppMainWindow):
                                 f"Trang {p_idx}: Khung ảnh '{fid}' thiếu dữ liệu ảnh '{iname or '(trống)'}'.",
                                 f"Page {p_idx}: Image frame '{fid}' is missing media '{iname or '(empty)'}'.",
                                 f"{p_idx}페이지: 이미지 프레임 '{fid}'의 이미지 '{iname or '(없음)'}'이(가) 누락되었습니다.",
+                                lang=self._lang,
+                            )
+                        )
+                    elif picture(str(media[iname])).isNull():
+                        issues.append(
+                            tr(
+                                f"Trang {p_idx}: Không hiển thị được ảnh '{iname}' (ảnh hỏng hoặc quá lớn).",
+                                f"Page {p_idx}: The picture '{iname}' cannot be shown (damaged or too large).",
+                                f"{p_idx}페이지: 이미지 '{iname}'을(를) 표시할 수 없습니다(손상되었거나 너무 큼).",
                                 lang=self._lang,
                             )
                         )
@@ -3036,8 +2945,39 @@ class PubliMainWindow(OfficeAppMainWindow):
         paint_publication_page(p, QRectF(0, 0, w_px, h_px), self._pub_doc, self._page_idx, show_guides=False)
         p.end()
         dest.parent.mkdir(parents=True, exist_ok=True)
-        img.save(str(dest), "PNG")
+        with atomic_path(dest) as tmp:
+            if not img.save(str(tmp), "PNG"):
+                raise OSError(f"cannot write {dest.name}")
         return dest
+
+    def export_page_svg(self, dest: Path) -> Path:
+        """The current page as it looks on the screen and in the PDF file, for other drawing programs."""
+        w, h = max(20.0, float(self._pub_doc["width_mm"])), max(20.0, float(self._pub_doc["height_mm"]))
+        with atomic_path(dest) as tmp:
+            tmp.touch()  # says why, if it cannot be written
+            svg = QSvgGenerator()
+            svg.setFileName(str(tmp))
+            svg.setTitle(str(self._pub_doc.get("title") or ""))
+            svg.setResolution(254)  # ten units are a millimetre
+            svg.setSize(QSize(round(w * 10), round(h * 10)))
+            svg.setViewBox(QRectF(0, 0, w * 10, h * 10))
+            p = QPainter()
+            if not p.begin(svg):
+                raise OSError(f"cannot write {dest.name}")
+            paint_publication_page(p, QRectF(0, 0, w * 10, h * 10), self._pub_doc, self._page_idx, show_guides=False)
+            p.end()
+            del svg  # closes the file
+        return dest
+
+    def _write_export(self, path: str, write: Callable[[Path], Any]) -> bool:
+        """Write a file the user chose, or tell why it could not be written."""
+        try:
+            write(Path(path))
+        except Exception as exc:
+            self._report_file_error(tr("CHƯA XUẤT ĐƯỢC tệp", "The file was NOT EXPORTED", "파일을 내보내지 못했습니다", lang=self._lang), Path(path), exc)
+            return False
+        self.status_left.setText(tr(f"Đã xuất: {Path(path).name}", f"Exported: {Path(path).name}", f"내보냄: {Path(path).name}", lang=self._lang))
+        return True
 
     def _apply_frame_rot(self, deg: int) -> None:
         if not self._suppress and not self._read_only and self._selected_frame:
@@ -3050,13 +2990,17 @@ class PubliMainWindow(OfficeAppMainWindow):
             return self._pub_doc.setdefault("master_frames", [])
         return self._cur_page()["frames"]
 
-    def _apply_frame_geom(self) -> None:
-        if not self._suppress and not self._read_only and self._selected_frame and not bool(self._selected_frame.get("locked")):
-            self._selected_frame["x_mm"] = float(self.frame_x.value())
-            self._selected_frame["y_mm"] = float(self.frame_y.value())
-            self._selected_frame["w_mm"] = max(4.0, float(self.frame_w.value()))
-            self._selected_frame["h_mm"] = max(4.0, float(self.frame_h.value()))
-            self._on_mutated()
+    def _apply_frame_geom(self, field: str, value: float) -> None:
+        f = self._selected_frame
+        if self._suppress or self._read_only or not f:
+            return
+        if bool(f.get("locked")):
+            self._keep_selection()
+            return
+        self._push_undo_snapshot(field)
+        smallest = 0.2 if f.get("kind") in ("rect", "line") else 4.0
+        f[field] = float(value) if field in ("x_mm", "y_mm") else max(smallest, float(value))
+        self._on_mutated()
 
     def _pick_frame_fill(self) -> None:
         if self._read_only or not self._selected_frame:
@@ -3103,45 +3047,46 @@ class PubliMainWindow(OfficeAppMainWindow):
             b.setChecked(self.canvas.edit_master_mode)
             b.blockSignals(False)
 
-    def _push_undo_snapshot(self) -> None:
+    def _push_undo_snapshot(self, burst: str = "") -> None:
+        """Remember the document before a change. Changes of the same ``burst`` in a row, as typing, are one step."""
         if self._read_only:
+            return
+        key = (burst, str((self._selected_frame or {}).get("id"))) if burst else None
+        now = time.monotonic()
+        goes_on = key is not None and key == self._undo_burst and now - self._undo_burst_at < 1.5 and bool(self._undo_stack)
+        self._undo_burst, self._undo_burst_at = key, now
+        if goes_on:
             return
         self._undo_stack.append((copy.deepcopy(self._pub_doc), self._page_idx))
         if len(self._undo_stack) > 50:
             self._undo_stack = self._undo_stack[-50:]
         self._redo_stack.clear()
 
-    def _undo(self) -> None:
-        if self._read_only or not self._undo_stack:
+    def _step_back(self, taken: list[tuple[dict[str, Any], int]], given: list[tuple[dict[str, Any], int]]) -> None:
+        if self._read_only or not taken:
             return
-        self._redo_stack.append((copy.deepcopy(self._pub_doc), self._page_idx))
-        doc, idx = self._undo_stack.pop()
-        self._pub_doc = doc
+        self._undo_burst = None
+        given.append((copy.deepcopy(self._pub_doc), self._page_idx))
+        self._pub_doc, idx = taken.pop()
         self._page_idx = max(0, min(idx, len(self._pub_doc["pages"]) - 1))
-        self._selected_frame = None
+        sel = self._selected_frame
+        self._on_frame_selected(next((f for f in self._active_frame_list() if sel is not None and f.get("id") == sel.get("id")), None))
         self._on_mutated()
+
+    def _undo(self) -> None:
+        self._step_back(self._undo_stack, self._redo_stack)
 
     def _redo(self) -> None:
-        if self._read_only or not self._redo_stack:
-            return
-        self._undo_stack.append((copy.deepcopy(self._pub_doc), self._page_idx))
-        doc, idx = self._redo_stack.pop()
-        self._pub_doc = doc
-        self._page_idx = max(0, min(idx, len(self._pub_doc["pages"]) - 1))
-        self._selected_frame = None
-        self._on_mutated()
+        self._step_back(self._redo_stack, self._undo_stack)
 
-    def _smart_undo(self) -> None:
-        if self.focusWidget() is self.frame_text:
-            self.frame_text.undo()
-        else:
-            self._undo()
-
-    def _smart_redo(self) -> None:
-        if self.focusWidget() is self.frame_text:
-            self.frame_text.redo()
-        else:
-            self._redo()
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        # The text box keeps Ctrl+Z and Ctrl+Y for itself
+        if event.type() == QEvent.Type.KeyPress and obj is getattr(self, "frame_text", None):
+            for sequence, step in ((QKeySequence.StandardKey.Undo, self._undo), (QKeySequence.StandardKey.Redo, self._redo)):
+                if event.matches(sequence):
+                    step()
+                    return True
+        return super().eventFilter(obj, event)
 
     def _nudge_selected(self, dx: float, dy: float) -> None:
         if self._read_only or self._selected_frame is None or bool(self._selected_frame.get("locked")):
@@ -3165,8 +3110,8 @@ class PubliMainWindow(OfficeAppMainWindow):
             s.activated.connect(cb)
             self._pub_shortcuts.append(s)
 
-        _sc("Ctrl+Z", self._smart_undo)
-        _sc("Ctrl+Y", self._smart_redo)
+        _sc("Ctrl+Z", self._undo)
+        _sc("Ctrl+Y", self._redo)
         _sc("Ctrl+D", self._duplicate_selected_or_page)
         _sc("Ctrl+Shift+O", self._toggle_guides_shortcut)
         _sc("F9", lambda: self.zoom_slider.setValue(100 if self.zoom_slider.value() != 100 else 150))
@@ -3200,8 +3145,11 @@ class PubliMainWindow(OfficeAppMainWindow):
         cloned = copy.deepcopy(self._cur_page())
         cloned["id"] = f"pg_{uuid.uuid4().hex[:6]}"
         cloned["name"] = f"{cloned.get('name', 'Trang')} (2)"
+        new_ids = {str(fr.get("id") or ""): f"f_{uuid.uuid4().hex[:6]}" for fr in cloned.get("frames") or []}
         for fr in cloned.get("frames") or []:
-            fr["id"] = f"f_{uuid.uuid4().hex[:6]}"
+            fr["id"] = new_ids[str(fr.get("id") or "")]
+            if fr.get("linked_next_id"):
+                fr["linked_next_id"] = new_ids.get(str(fr["linked_next_id"]), "")
         self._pub_doc["pages"].insert(self._page_idx + 1, cloned)
         self._page_idx += 1
         self._selected_frame = None
@@ -3350,9 +3298,13 @@ class PubliMainWindow(OfficeAppMainWindow):
     def _apply_doc_margins_bleed(self) -> None:
         if self._suppress or self._read_only:
             return
-        self._push_undo_snapshot()
+        self._push_undo_snapshot("margins")
         self._pub_doc["margin_mm"] = round(float(self.doc_margin_spin.value()), 1)
         self._pub_doc["bleed_mm"] = round(float(self.doc_bleed_spin.value()), 1)
+        self._on_mutated()
+
+    def _on_canvas_mutated(self) -> None:
+        self._on_frame_selected(self._selected_frame)  # its text may have been changed there as well
         self._on_mutated()
 
     def _on_mutated(self) -> None:
@@ -3378,13 +3330,13 @@ class PubliMainWindow(OfficeAppMainWindow):
                 "PNG (*.png)",
             )
             if p:
-                self.export_page_png(Path(p))
-                self.status_left.setText(tr(f"Đã xuất ảnh PNG: {Path(p).name}", f"Exported PNG: {Path(p).name}", f"PNG 내보냄: {Path(p).name}", lang=self._lang))
+                self._write_export(p, self.export_page_png)
         elif cmd_id == "pub.add_page" and not self._read_only:
             self._push_undo_snapshot()
             n = len(self._pub_doc["pages"]) + 1
             self._pub_doc["pages"].append({"id": f"pg{n}", "name": f"Trang {n}", "frames": []})
             self._page_idx = n - 1
+            self._selected_frame = None
             self._on_mutated()
         elif cmd_id == "pub.bring_front" and self._selected_frame and not self._read_only:
             frs = self._active_frame_list()
@@ -3458,7 +3410,7 @@ class PubliMainWindow(OfficeAppMainWindow):
                 "y_mm": max(10.0, ph - 18.0),
                 "w_mm": 30.0,
                 "h_mm": 10.0,
-                "text": str(self._page_idx + 1),
+                "text": "{{PAGE}}",  # stays right when pages are moved
                 "font_size_pt": 11.0,
                 "text_color": "#475569",
                 "stroke_color": "",
@@ -3520,15 +3472,9 @@ class PubliMainWindow(OfficeAppMainWindow):
                 tr("Ảnh (*.png *.jpg *.jpeg)", "Images (*.png *.jpg *.jpeg)", "이미지 (*.png *.jpg *.jpeg)", lang=self._lang),
             )
             if p:
-                ip = Path(p)
-                self._pub_doc["media"][ip.name] = base64.b64encode(ip.read_bytes()).decode("ascii")
-                fr = {"id": f"img_{uuid.uuid4().hex[:6]}", "kind": "image", "x_mm": 25.0, "y_mm": 60.0, "w_mm": 90.0, "h_mm": 60.0, "image_name": ip.name, "stroke_color": ""}
-                self._active_frame_list().append(fr)
-                self._on_frame_selected(fr)
-                self._on_mutated()
+                self.insert_picture(Path(p))
         elif cmd_id == "pub.master_pin" and self._selected_frame and not self._read_only:
-            self._pub_doc.setdefault("master_frames", []).append(dict(self._selected_frame, on_master=True))
-            self._on_mutated()
+            self._move_frame_to_master()
         elif cmd_id == "pub.link_next" and self._selected_frame and not self._read_only:
             candidates = [f["id"] for f in self._cur_page()["frames"] if f["id"] != self._selected_frame["id"] and f["kind"] == "text"]
             if candidates:
@@ -3541,6 +3487,7 @@ class PubliMainWindow(OfficeAppMainWindow):
                     False,
                 )
                 if ok and nxt:
+                    self._push_undo_snapshot()
                     self._selected_frame["linked_next_id"] = nxt
                     self._on_mutated()
         elif cmd_id == "pub.preflight":
@@ -3560,8 +3507,7 @@ class PubliMainWindow(OfficeAppMainWindow):
                 "SVG (*.svg)",
             )
             if p:
-                svg = hms_office_core.publi_page_svg(json.dumps(self._pub_doc), self._page_idx)
-                Path(p).write_text(svg, encoding="utf-8")
+                self._write_export(p, self.export_page_svg)
         elif cmd_id == "pub.lan_share":
             if self._current_path is None:
                 if not self.save_document_as():
@@ -3569,6 +3515,59 @@ class PubliMainWindow(OfficeAppMainWindow):
             assert self._current_path is not None
             self._teardown_lan()
             self._attach_lan_session(self._current_path)
+
+    def insert_picture(self, path: Path) -> bool:
+        """Put a picture on the page in its own proportions."""
+        found = None
+        try:
+            found = pictures.prepare(path.read_bytes(), path.name)
+            if found is None:
+                raise ValueError(f"not a picture: {path.name}")
+        except Exception as exc:
+            self._report_file_error(tr("KHÔNG chèn được ảnh", "The picture was NOT INSERTED", "이미지를 삽입하지 못했습니다", lang=self._lang), path, exc)
+            return False
+        data, size = found
+        self._push_undo_snapshot()
+        name = pictures.store(self._pub_doc.setdefault("media", {}), path.name, data)
+        pw, ph = float(self._pub_doc["width_mm"]), float(self._pub_doc["height_mm"])
+        scale = min(min(90.0, pw * 0.8) / size.width(), min(60.0, ph * 0.8) / size.height())
+        w, h = max(4.0, size.width() * scale), max(4.0, size.height() * scale)
+        fr = {
+            "id": f"img_{uuid.uuid4().hex[:6]}",
+            "kind": "image",
+            "x_mm": round(max(0.0, min(25.0, pw - w)), 1),
+            "y_mm": round(max(0.0, min(60.0, ph - h)), 1),
+            "w_mm": round(w, 1),
+            "h_mm": round(h, 1),
+            "image_name": name,
+            "stroke_color": "",
+        }
+        self._active_frame_list().append(fr)
+        self._on_frame_selected(fr)
+        self._on_mutated()
+        return True
+
+    def _move_frame_to_master(self) -> None:
+        """The frame leaves this page and appears, once, on every page."""
+        f, frames = self._selected_frame, self._cur_page()["frames"]
+        if self.canvas.edit_master_mode or not any(fr is f for fr in frames):
+            return
+        self._push_undo_snapshot()
+        frames[:] = [fr for fr in frames if fr is not f]
+        for fr in frames:
+            if fr.get("linked_next_id") == f.get("id"):
+                fr["linked_next_id"] = ""
+        self._pub_doc.setdefault("master_frames", []).append(dict(f, id=f"m_{uuid.uuid4().hex[:6]}", on_master=True, linked_next_id=""))
+        self._selected_frame = None
+        self._on_mutated()
+        self.status_left.setText(
+            tr(
+                "Khung đã chuyển sang Trang Master và hiện trên mọi trang. Bật 'Trang Master' để sửa.",
+                "The frame is on the master page now and shows on every page. Turn on 'Master Page' to edit it.",
+                "프레임이 마스터 페이지로 옮겨져 모든 페이지에 표시됩니다. 편집하려면 '마스터 페이지'를 켜세요.",
+                lang=self._lang,
+            )
+        )
 
     def _on_toggled(self, cmd_id: str, checked: bool) -> None:
         if cmd_id == "pub.guides":
@@ -3579,8 +3578,12 @@ class PubliMainWindow(OfficeAppMainWindow):
             self._sync_guide_buttons()
             self.canvas.update()
         elif cmd_id == "pub.crop":
+            if self._read_only:
+                self._sync_guide_buttons()
+                return
+            self._push_undo_snapshot()
             self._pub_doc["crop_marks"] = checked
-            self.canvas.update()
+            self._on_mutated()
         elif cmd_id == "pub.edit_master":
             self.canvas.edit_master_mode = bool(checked)
             self._selected_frame = None
@@ -3596,19 +3599,23 @@ class PubliMainWindow(OfficeAppMainWindow):
         return self._pub_doc
 
     def apply_lan_snapshot(self, payload: dict[str, Any]) -> None:
-        if payload and "pages" in payload:
-            self._pub_doc = payload
-            self._refresh_all()
-
-    def apply_lan_delta(self, payload: dict[str, Any]) -> None:
-        if payload.get("type") == "pub_sync" and isinstance(payload.get("doc"), dict):
-            self._pub_doc = payload["doc"]
-            self._refresh_all()
+        """Take over the publication of a colleague and stay on the page; the selected frame is found again by its id."""
+        if not payload or not payload.get("pages"):
+            return
+        page_id = self._cur_page().get("id")
+        self._pub_doc = payload
+        self._page_idx = next((i for i, pg in enumerate(payload["pages"]) if pg.get("id") == page_id), self._page_idx)
+        self._undo_burst = None
+        self._cur_page()
+        sel = self._selected_frame
+        self._on_frame_selected(next((f for f in self._active_frame_list() if sel is not None and f.get("id") == sel.get("id")), None))
+        self._refresh_all()
 
     def on_new_template(self, template_id: str) -> None:
         self._pub_doc = self._make_template_doc(template_id)
         self._page_idx = 0
         self._selected_frame = None
+        self.canvas.edit_master_mode = False
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._refresh_all()
@@ -3617,6 +3624,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         self._pub_doc = json.loads(hms_office_core.publi_read_hpub_json(str(path)))
         self._page_idx = 0
         self._selected_frame = None
+        self.canvas.edit_master_mode = False
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._refresh_all()
@@ -3626,6 +3634,9 @@ class PubliMainWindow(OfficeAppMainWindow):
             self.on_export_pdf(path)
             return
         hms_office_core.publi_write_hpub_json(json.dumps(self._pub_doc, ensure_ascii=False), str(path))
+
+    def document_paper_mm(self) -> tuple[float, float]:
+        return float(self._pub_doc["width_mm"]), float(self._pub_doc["height_mm"])
 
     def on_export_pdf(self, path: Path) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)

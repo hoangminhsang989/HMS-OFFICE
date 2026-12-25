@@ -46,6 +46,7 @@ struct ParsedSeries {
     marker_size: Option<u8>,
     smooth: Option<bool>,
     explosion_pct: Option<u32>,
+    point_colors: std::collections::BTreeMap<u32, u32>,
     data_labels: Option<ChartDataLabels>,
     error_bars: Option<ChartErrorBars>,
     trendlines: Vec<ChartTrendline>,
@@ -149,6 +150,7 @@ enum TextTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ColorOwner {
+    PointFill,
     None,
     SeriesFill,
     SeriesLine,
@@ -514,6 +516,7 @@ pub(crate) fn parse_chart_xml(
     let mut in_ln = false;
     let mut in_marker = false;
     let mut in_dpt = false;
+    let mut cur_dpt: Option<u32> = None;
     let mut in_scaling = false;
     let mut in_disp_units = false;
     let mut in_dtable = false;
@@ -831,7 +834,9 @@ pub(crate) fn parse_chart_xml(
                         match tag {
                             "dPt" => {
                                 in_dpt = true;
+                                cur_dpt = None;
                             }
+                            "idx" if in_dpt => cur_dpt = get_attr_u32(&e, "val"),
                             "idx" if cur_tl.is_none() && cur_dlbls.is_none() && !in_dpt => {
                                 if let Some(v) = get_attr_u32(&e, "val") {
                                     ser.idx = v;
@@ -1136,8 +1141,10 @@ pub(crate) fn parse_chart_xml(
                                     ColorOwner::LeaderLines
                                 } else if cur_tl.is_some() {
                                     ColorOwner::TrendlineLine
-                                } else if in_dpt {
+                                } else if in_dpt && in_ln {
                                     ColorOwner::None
+                                } else if in_dpt {
+                                    ColorOwner::PointFill
                                 } else if in_ln {
                                     ColorOwner::SeriesLine
                                 } else {
@@ -1150,6 +1157,11 @@ pub(crate) fn parse_chart_xml(
                                         ColorOwner::SeriesFill | ColorOwner::SeriesLine => {
                                             if ser.color_rgb.is_none() {
                                                 ser.color_rgb = Some(rgb);
+                                            }
+                                        }
+                                        ColorOwner::PointFill => {
+                                            if let Some(idx) = cur_dpt {
+                                                ser.point_colors.insert(idx, rgb);
                                             }
                                         }
                                         ColorOwner::TrendlineLine => {
@@ -1458,6 +1470,7 @@ pub(crate) fn parse_chart_xml(
                     _ if cur_ser.is_some() => {
                         let ser = cur_ser.as_mut().expect("checked");
                         match tag {
+                            "idx" if in_dpt => cur_dpt = get_attr_u32(&e, "val"),
                             "bubble3D" => {
                                 let flag = get_attr_bool(&e, "val").unwrap_or(true);
                                 if let Some(ref mut plot) = cur_plot {
@@ -1669,6 +1682,11 @@ pub(crate) fn parse_chart_xml(
                                         ColorOwner::SeriesFill | ColorOwner::SeriesLine => {
                                             if ser.color_rgb.is_none() {
                                                 ser.color_rgb = Some(rgb);
+                                            }
+                                        }
+                                        ColorOwner::PointFill => {
+                                            if let Some(idx) = cur_dpt {
+                                                ser.point_colors.insert(idx, rgb);
                                             }
                                         }
                                         ColorOwner::TrendlineLine => {
@@ -2298,6 +2316,7 @@ pub(crate) fn parse_chart_xml(
                 marker_size: ser.marker_size,
                 smooth: ser.smooth,
                 explosion_pct: ser.explosion_pct,
+                point_colors: ser.point_colors,
                 waterfall_totals: wf_totals,
                 data_labels: ser.data_labels,
                 error_bars: ser.error_bars,
@@ -3790,6 +3809,26 @@ fn write_series_elem<W: Write>(
             w.create_element("c:invertIfNegative")
                 .with_attribute(("val", "0"))
                 .write_empty()?;
+        }
+
+        for (idx, rgb) in &ser.point_colors {
+            let idx_s = idx.to_string();
+            let hex = format!("{:06X}", rgb & 0x00FF_FFFF);
+            w.create_element("c:dPt").write_inner_content(|w| {
+                w.create_element("c:idx")
+                    .with_attribute(("val", idx_s.as_str()))
+                    .write_empty()?;
+                w.create_element("c:spPr").write_inner_content(|w| {
+                    w.create_element("a:solidFill").write_inner_content(|w| {
+                        w.create_element("a:srgbClr")
+                            .with_attribute(("val", hex.as_str()))
+                            .write_empty()?;
+                        Ok(())
+                    })?;
+                    Ok(())
+                })?;
+                Ok(())
+            })?;
         }
 
         if let Some(ref dl) = ser.data_labels {

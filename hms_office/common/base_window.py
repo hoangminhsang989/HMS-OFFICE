@@ -10,7 +10,7 @@ import sys
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QMarginsF, Qt, QTimer, Signal
+from PySide6.QtCore import QMarginsF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QPageLayout, QPageSize, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -45,19 +45,12 @@ from hms_office.common.i18n import (
     tr,
 )
 from hms_office.common.icons import load_app_icon
-from hms_office.common.lan_share import (
-    HostApprovalDialog,
-    LanDocumentClient,
-    LanDocumentHub,
-    LanInfoBanner,
-    SharedLanOpenDialog,
-    is_lock_alive,
-    is_network_path,
-    read_sidecar_lock,
-)
+from hms_office.common.co_editing import CoEditingMixin
+from hms_office.common.lan_share import LanInfoBanner, is_lock_alive, is_network_path, read_sidecar_lock
 from hms_office.common.ribbon import OfficeRibbon, RibbonCommandDef, RibbonTabDef
 from hms_office.common.backstage import BackstageTemplateDef, OfficeBackstageView
-from hms_office.common.runtime_paths import SuiteRuntimePaths, resolve_runtime_paths
+from hms_office.common.safe_files import RecoveryStore, explain_file_error
+from hms_office.common.runtime_paths import PORTABLE_VARIABLE, SuiteRuntimePaths, resolve_runtime_paths
 from hms_office.common.theme import OfficeThemePalette, build_global_qss, build_palette, ui_font
 
 
@@ -72,7 +65,7 @@ def scroll_side_panel(panel: QWidget, splitter: QSplitter) -> QScrollArea:
     return area
 
 
-class OfficeAppMainWindow(QMainWindow):
+class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
     """Frameless Office21 main window with Ribbon, Backstage, StatusBar & LAN collab."""
 
     theme_updated = Signal(object)
@@ -90,6 +83,7 @@ class OfficeAppMainWindow(QMainWindow):
         support_lan: bool = True,
     ) -> None:
         super().__init__()
+        self._init_co_editing()
         self._spec = get_app_spec(app_key)
         self._paths = runtime_paths or resolve_runtime_paths(app_key)
         self._lang = get_suite_language(self._paths)
@@ -98,20 +92,18 @@ class OfficeAppMainWindow(QMainWindow):
         self._theme_name = raw_theme if raw_theme in ("colorful", "white", "dark") else "colorful"
         self._palette: OfficeThemePalette = build_palette(app_key, self._theme_name)
         self._dirty = False
-        self._read_only = False
         self._smoke_mode = False
         self._prompt_unsaved_on_close = True
         self._current_path: Path | None = None
         self._support_lan = support_lan
-        self._lan_hub: LanDocumentHub | None = None
-        self._lan_client: LanDocumentClient | None = None
-        self._lan_lock_check_timer = QTimer(self)
-        self._lan_lock_check_timer.setInterval(4000)
+        self._print_paper_filled: tuple[float, float] | None = None
         try:
             saved_ar = int(load_persisted_setting("autorecover_minutes", 10, self._paths) or 10)
         except (TypeError, ValueError):
             saved_ar = 10
         self._autorecover_minutes = max(1, min(120, saved_ar))
+        self._recovery = RecoveryStore(self._paths.data_dir / "autorecover")
+        self._recovered_from: Path | None = None
         self._autorecover_timer = QTimer(self)
         self._autorecover_timer.setInterval(self._autorecover_minutes * 60_000)
         self._autorecover_timer.timeout.connect(self._on_autorecover_tick)
@@ -270,6 +262,9 @@ class OfficeAppMainWindow(QMainWindow):
         self._shortcut_zoom_reset = QShortcut(QKeySequence("Ctrl+0"), self)
         self._shortcut_zoom_reset.activated.connect(lambda: self.zoom_slider.setValue(100))
 
+        self.shared_shortcuts = frozenset(v for k, v in vars(self).items() if k.startswith("_shortcut_"))
+        self.ribbon.command_gate = self._input_lock.allows_command
+
         self.apply_office_theme(self._theme_name)
         self.ribbon.caption_buttons.set_language(self._lang)
         self._refresh_title()
@@ -296,21 +291,121 @@ class OfficeAppMainWindow(QMainWindow):
             save_persisted_setting("autorecover_minutes", clean, self._paths)
         return clean
 
+    def write_recovery_copy(self, path: Path) -> None:
+        """Write the document to ``path`` for the case of a crash. Must not change which file is being edited."""
+        self.on_save_file(path)
+
     def perform_autorecover_snapshot(self) -> Path | None:
         """Persist a non-destructive AutoRecover snapshot if document is dirty."""
-        if not self._dirty or self._read_only or not self._spec.extensions:
+        if not self._dirty or not self._spec.extensions:
             return None
         try:
-            ar_dir = self._paths.data_dir / "autorecover"
-            ar_dir.mkdir(parents=True, exist_ok=True)
-            stem = self._current_path.stem if self._current_path is not None else self._spec.key
-            ext = self._current_path.suffix if (self._current_path is not None and self._current_path.suffix) else self._spec.extensions[0]
-            target = ar_dir / f"autorecover_{stem}{ext}"
-            self.on_save_file(target)
+            source = self._current_path or self._recovered_from
+            stem = source.stem if source is not None else self._spec.key
+            ext = source.suffix if source is not None and self.can_write(source) else self._spec.extensions[0]
+            tmp = self._recovery.folder() / f"writing{ext}"
+            self.write_recovery_copy(tmp)
+            title = source.name if source is not None else app_default_doc_title(self._spec, self._lang)
+            saved = self._recovery.commit(tmp, f"autorecover_{stem}{ext}", source, title)
             self.status_left.setText(t("status.autorecovered", lang=self._lang, time=time.strftime("%H:%M")))
-            return target
-        except Exception:
+            return saved
+        except Exception as exc:
+            self.status_left.setText(
+                tr("Chưa sao lưu khôi phục được: ", "AutoRecover copy failed: ", "자동 복구 저장 실패: ", lang=self._lang)
+                + explain_file_error(exc, self._lang).splitlines()[0]
+            )
             return None
+
+    def offer_recovery(self, only_for: Path | None = None) -> bool:
+        """After a crash: ask what to do with the copies of unsaved work. True if one was opened."""
+        for copy in self._recovery.orphans():
+            if only_for is not None and (not copy.source or Path(copy.source) != only_for.absolute()):
+                continue
+            when = time.strftime("%H:%M %d/%m/%Y", time.localtime(copy.saved_at))
+            box = QMessageBox(self)
+            box.setWindowTitle(self._spec.name)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setText(
+                tr(
+                    f"Lần trước chương trình đã dừng khi '{copy.title}' chưa được lưu.\nCó bản sao lưu lúc {when}. Bạn muốn mở bản này không?",
+                    f"The program stopped last time while '{copy.title}' was not saved.\nThere is a copy from {when}. Open it?",
+                    f"지난번 '{copy.title}'이(가) 저장되지 않은 상태에서 프로그램이 종료되었습니다.\n{when}에 저장된 사본이 있습니다. 여시겠습니까?",
+                    lang=self._lang,
+                )
+            )
+            restore = box.addButton(tr("Mở bản sao lưu", "Open the copy", "사본 열기", lang=self._lang), QMessageBox.ButtonRole.AcceptRole)
+            drop = box.addButton(tr("Xóa bản sao lưu", "Delete the copy", "사본 삭제", lang=self._lang), QMessageBox.ButtonRole.DestructiveRole)
+            later = box.addButton(tr("Để sau", "Later", "나중에", lang=self._lang), QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(restore)
+            box.setEscapeButton(later)
+            box.exec()
+            if box.clickedButton() is drop:
+                self._recovery.forget(copy)
+                continue
+            if box.clickedButton() is not restore:
+                continue
+            try:
+                loaded = self.on_load_file(copy.file) is not False
+            except Exception as exc:
+                self._report_file_error(tr("Không mở được bản sao lưu", "The copy cannot be opened", "사본을 열 수 없습니다", lang=self._lang), copy.file, exc)
+                continue
+            if not loaded:
+                continue
+            # Never written over the original without the user choosing so in "Save as"
+            self._current_path = None
+            self._recovered_from = Path(copy.source) if copy.source else None
+            self.set_dirty(True)
+            self.close_backstage()
+            if self.perform_autorecover_snapshot() is not None:
+                self._recovery.forget(copy)
+            return True
+        return False
+
+    def _is_interactive(self) -> bool:
+        """A person is in front of the window, so questions and messages can be answered."""
+        return not (
+            self._smoke_mode
+            or not self._prompt_unsaved_on_close
+            or not self.isVisible()
+            or self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+            or bool(os.environ.get("PYTEST_CURRENT_TEST"))
+        )
+
+    def _report_file_error(self, what: str, path: Path, exc: Exception) -> None:
+        if not self._is_interactive():
+            raise exc
+        QMessageBox.warning(self, self._spec.name, f"{what}:\n{path}\n\n{explain_file_error(exc, self._lang)}")
+
+    def can_write(self, path: Path) -> bool:
+        """Old Office and Access formats can only be read, and a PDF is a printout, not the document."""
+        suffix = path.suffix.lower()
+        return suffix not in (".doc", ".ppt", ".accdb", ".mdb") and (suffix != ".pdf" or ".pdf" in self._spec.extensions)
+
+    def _write_document(self, path: Path) -> bool:
+        try:
+            return self.on_save_file(path) is not False
+        except Exception as exc:
+            self._report_file_error(tr("CHƯA LƯU ĐƯỢC tệp", "The file was NOT SAVED", "파일이 저장되지 않았습니다", lang=self._lang), path, exc)
+            return False
+
+    def _export_pdf_to(self, path: Path) -> bool:
+        """Export and look whether a file was really written: the PDF printer of Qt fails without a word."""
+        existed = path.exists()
+        before = path.stat() if existed else None
+        try:
+            with open(path, "ab"):
+                pass
+            self.on_export_pdf(path)
+            after = path.stat() if path.exists() else None
+            if after is None or after.st_size == 0 or (before is not None and (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)):
+                raise OSError("no PDF was written")
+        except Exception as exc:
+            if not existed and path.exists() and path.stat().st_size == 0:
+                path.unlink(missing_ok=True)
+            self._report_file_error(tr("CHƯA XUẤT ĐƯỢC PDF", "The PDF was NOT EXPORTED", "PDF를 내보내지 못했습니다", lang=self._lang), path, exc)
+            return False
+        self.status_left.setText(t("status.exported_pdf", lang=self._lang, name=path.name))
+        return True
 
     def _on_autorecover_tick(self) -> None:
         self.perform_autorecover_snapshot()
@@ -327,9 +422,13 @@ class OfficeAppMainWindow(QMainWindow):
             "letter": QPageSize.PageSizeId.Letter,
             "a5": QPageSize.PageSizeId.A5,
         }
-        ps_id = paper_map.get(str(cfg.get("paper", "a4")).lower(), QPageSize.PageSizeId.A4)
+        paper = str(cfg.get("paper", "a4")).lower()
+        size = QPageSize(paper_map.get(paper, QPageSize.PageSizeId.A4))
+        if paper == "document" and self._print_paper_filled is not None:
+            short, long = sorted(self._print_paper_filled)
+            size = QPageSize(QSizeF(short, long), QPageSize.Unit.Millimeter)
         try:
-            printer.setPageSize(QPageSize(ps_id))
+            printer.setPageSize(size)
         except Exception:
             pass
         orient = (
@@ -486,6 +585,8 @@ class OfficeAppMainWindow(QMainWindow):
     def set_dirty(self, dirty: bool = True) -> None:
         self._dirty = bool(dirty)
         self._refresh_title()
+        if self._dirty:
+            self._lan_note_change()
 
     def _refresh_title(self) -> None:
         name = self._current_path.name if self._current_path else app_default_doc_title(self._spec, self._lang)
@@ -508,8 +609,24 @@ class OfficeAppMainWindow(QMainWindow):
             return None
         return self.content_host.grab()
 
+    def document_paper_mm(self) -> tuple[float, float] | None:
+        """Width and height of the paper of the document as it lies, so that printing starts with it. None: unknown."""
+        setup = getattr(self, "_page_setup", None)
+        if not isinstance(setup, dict):
+            return None
+        width, height = float(setup.get("width_twips") or 0), float(setup.get("height_twips") or 0)
+        return (width * 25.4 / 1440, height * 25.4 / 1440) if width > 0 and height > 0 else None
+
+    def _fill_print_settings(self) -> None:
+        """Paper and direction of the document go to the print page; what the user chose there since then stays."""
+        paper = self.document_paper_mm()
+        if paper is not None and paper != self._print_paper_filled:
+            self._print_paper_filled = paper
+            self.backstage.set_document_paper(*paper, lang=self._lang)
+
     def open_backstage(self, section: str | None = None) -> None:
         self._refresh_title()
+        self._fill_print_settings()
         self.backstage.set_print_preview_pixmap(self.render_print_preview_pixmap())
         if section:
             self.backstage.select_section(section)
@@ -541,23 +658,6 @@ class OfficeAppMainWindow(QMainWindow):
     def on_print_document(self) -> None:  # pragma: no cover
         pass
 
-    def serialize_lan_snapshot(self) -> dict[str, Any]:
-        return {}
-
-    def apply_lan_snapshot(self, payload: dict[str, Any]) -> None:
-        pass
-
-    def apply_lan_delta(self, payload: dict[str, Any]) -> None:
-        pass
-
-    def broadcast_lan_change(self, payload: dict[str, Any]) -> None:
-        if self._read_only:
-            return
-        if self._lan_hub is not None:
-            self._lan_hub.broadcast_doc_update(payload)
-        elif self._lan_client is not None:
-            self._lan_client.send_doc_update(payload)
-
     def _handle_new_template(self, template_id: str) -> None:
         if not self.confirm_close_if_dirty():
             return
@@ -566,6 +666,8 @@ class OfficeAppMainWindow(QMainWindow):
         self._read_only = False
         self.lan_banner.setVisible(False)
         self.on_new_template(template_id)
+        self._recovered_from = None
+        self._recovery.clear()
         self.set_dirty(False)
         self.close_backstage()
 
@@ -596,140 +698,39 @@ class OfficeAppMainWindow(QMainWindow):
             return
         if not self.confirm_close_if_dirty():
             return
+        was_shared = self._lan_hub is not None or self._lan_client is not None
         self._teardown_lan()
-        self._read_only = False
-        self.lan_banner.setVisible(False)
-        if self.on_load_file(p) is False:
+        was_read_only, self._read_only = self._read_only, False  # the apps build their editors by it
+        try:
+            loaded = self.on_load_file(p) is not False
+        except Exception as exc:
+            loaded = False
+            self._report_file_error(tr("Không mở được tệp", "The file cannot be opened", "파일을 열 수 없습니다", lang=self._lang), p, exc)
+        if not loaded:
+            self._read_only = was_read_only
+            if was_shared and self._current_path is not None:
+                self._attach_lan_session(self._current_path)
             return
+        self.lan_banner.setVisible(False)
+        self._recovered_from = None
+        self._recovery.clear()
         self._current_path = p
         record_suite_recent_file(self._spec.key, p)
         self.set_dirty(False)
         self.close_backstage()
-        if self._support_lan and (is_network_path(p) or os.environ.get("HMS_FORCE_LAN_SHARE") == "1"):
+        self.status_lan.setText("")
+        if self._shares_over_lan(p):
             self._attach_lan_session(p)
 
-    def _attach_lan_session(self, path: Path) -> None:
-        existing = read_sidecar_lock(path)
-        if existing is not None and is_lock_alive(existing):
-            dlg = SharedLanOpenDialog(path.name, existing, self)
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-            if dlg.choice == "readonly":
-                self._read_only = True
-                self.status_lan.setText(t("status.lan_readonly", lang=self._lang, host=existing.host_machine))
-                self.lan_banner.show_banner(
-                    t("status.lan_ro_banner", lang=self._lang, host=existing.host_machine),
-                    action_label=t("status.lan_ro_action", lang=self._lang),
-                )
-                self._refresh_title()
-                return
-            # Co-edit request
-            self._read_only = True
-            self.status_lan.setText(t("status.lan_waiting", lang=self._lang, host=existing.host_machine))
-            self._start_lan_client(existing)
-            return
+    def _shares_over_lan(self, path: Path) -> bool:
+        return self._support_lan and (is_network_path(path) or os.environ.get("HMS_FORCE_LAN_SHARE") == "1")
 
-        # Become LAN Host
-        hub = LanDocumentHub(self._spec.key, path, self)
-        try:
-            lock = hub.start(self.serialize_lan_snapshot)
-        except RuntimeError:
-            self._read_only = True
-            self._refresh_title()
-            return
-        hub.access_requested.connect(self._on_host_access_request)
-        hub.remote_doc_updated.connect(lambda msg: self.apply_lan_delta(msg.get("payload") or {}))
-        hub.remote_save_requested.connect(self._on_host_save_requested)
-        hub.peer_count_changed.connect(
-            lambda n: self.status_lan.setText(
-                tr(f"LAN Máy chủ ({n} máy cùng sửa)", f"LAN Host ({n} co-editors)", f"LAN 호스트 ({n}대 공동 편집)", lang=self._lang)
-            )
-        )
-        self._lan_hub = hub
-        url = f"{lock.host_ips[0]}:{lock.port}"
-        self.status_lan.setText(t("status.lan_host", lang=self._lang, url=url))
-        self.lan_banner.show_banner(
-            t("status.lan_host_banner", lang=self._lang, url=url),
-            bg=self._palette.accent_tint,
-        )
-
-    def _start_lan_client(self, lock: Any) -> None:
-        client = LanDocumentClient(lock, self)
-        client.snapshot_received.connect(self.apply_lan_snapshot)
-        client.doc_update_received.connect(self.apply_lan_delta)
-        client.decision_received.connect(self._on_guest_decision)
-        client.save_status_received.connect(self._on_guest_save_status)
-        client.host_closed.connect(self._on_host_closed_for_guest)
-        self._lan_client = client
-        client.connect_and_request()
-
-    def _on_host_access_request(self, req: dict[str, Any]) -> None:
-        if self._lan_hub is None:
-            return
-        doc_name = self._current_path.name if self._current_path else self._spec.default_doc_title
-        dlg = HostApprovalDialog(req, doc_name, self)
-        dlg.exec()
-        self._lan_hub.respond_access_request(str(req.get("req_id", "")), dlg.decision)
-
-    def _on_host_save_requested(self, msg: dict[str, Any]) -> None:
-        if self._current_path is None or self._lan_hub is None:
-            return
-        try:
-            payload = msg.get("payload") or {}
-            if payload:
-                self.apply_lan_delta(payload)
-            self.on_save_file(self._current_path)
-            self.set_dirty(False)
-            self._lan_hub.notify_save_committed(True, tr("Máy chủ đã lưu tệp thành công.", "Host saved the file.", "호스트가 파일을 저장했습니다.", lang=self._lang))
-        except Exception as exc:
-            self._lan_hub.notify_save_committed(False, str(exc))
-
-    def _on_guest_decision(self, decision: str, _tok: str) -> None:
-        if decision == "approve":
-            self._read_only = False
-            self.status_lan.setText(tr("LAN Đồng chỉnh sửa", "LAN Co-Editing", "LAN 공동 편집", lang=self._lang))
-            self.lan_banner.show_banner(
-                tr("Đã được Máy chủ duyệt — bạn có thể cùng chỉnh sửa thời gian thực.", "Approved by Host — real-time co-editing is active.", "호스트가 승인했습니다 — 실시간 공동 편집이 가능합니다.", lang=self._lang),
-                bg=self._palette.accent_tint,
-            )
-        else:
-            self._read_only = True
-            self.status_lan.setText(tr("LAN Chỉ đọc", "LAN Read-Only", "LAN 읽기 전용", lang=self._lang))
-            self.lan_banner.show_banner(
-                tr("Máy chủ chỉ cho phép bạn xem Chỉ đọc.", "Host granted Read-Only access.", "호스트가 읽기 전용 권한만 허용했습니다.", lang=self._lang),
-                action_label=tr("Xin lại quyền", "Request Again", "권한 다시 요청", lang=self._lang),
-            )
-        self._refresh_title()
-
-    def _on_guest_save_status(self, ok: bool, msg: str) -> None:
-        if ok:
-            self.set_dirty(False)
-            self.status_left.setText(msg or tr("Đã lưu lên Máy chủ LAN", "Saved to LAN Host", "LAN 호스트에 저장됨", lang=self._lang))
-        else:
-            QMessageBox.warning(self, self._spec.name, tr(f"Máy chủ không lưu được tệp: {msg}", f"Host failed to save: {msg}", f"호스트 저장 실패: {msg}", lang=self._lang))
-
-    def _on_host_closed_for_guest(self) -> None:
-        self._read_only = True
-        self.status_lan.setText(tr("Máy chủ LAN đã đóng", "LAN Host closed", "LAN 호스트 종료됨", lang=self._lang))
-        self.lan_banner.show_banner(
-            tr("Máy chủ đã đóng tệp. Bạn có thể nhận làm Máy chủ để tiếp tục sửa.", "Host closed the file. You can take over as Host.", "호스트가 파일을 닫았습니다. 호스트로 전환하여 편집할 수 있습니다.", lang=self._lang),
-            action_label=tr("Nhận làm Máy chủ", "Become Host", "호스트로 전환", lang=self._lang),
-        )
-        self._refresh_title()
-
-    def _on_lan_banner_action(self) -> None:
-        if self._current_path is None:
-            return
-        self._teardown_lan()
-        self._attach_lan_session(self._current_path)
-
-    def _teardown_lan(self) -> None:
-        if self._lan_hub is not None:
-            self._lan_hub.stop()
-            self._lan_hub = None
-        if self._lan_client is not None:
-            self._lan_client.close()
-            self._lan_client = None
+    def _after_saving(self, path: Path) -> None:
+        self._recovery.clear()
+        record_suite_recent_file(self._spec.key, path)
+        self.set_dirty(False)
+        self.status_left.setText(t("status.saved", lang=self._lang, name=path.name))
+        self._lan_tell_saved()
 
     def save_document(self) -> bool:
         if self._read_only:
@@ -738,17 +739,14 @@ class OfficeAppMainWindow(QMainWindow):
                 self._spec.name,
                 tr("Tài liệu đang ở chế độ Chỉ đọc. Dùng 'Lưu thành...' để lưu bản sao.", "Document is Read-Only. Use 'Save As...' for a copy.", "읽기 전용 문서입니다. 사본을 저장하려면 '다른 이름으로 저장...'을 사용하세요.", lang=self._lang),
             )
-            return False
+            return self.save_document_as() if self._dirty else False
         if self._lan_client is not None:
-            self._lan_client.send_save_request(self.serialize_lan_snapshot())
-            self.status_left.setText(tr("Đã gửi yêu cầu lưu tới Máy chủ LAN...", "Sent save request to LAN Host...", "LAN 호스트에 저장 요청 전송 중...", lang=self._lang))
-            return True
-        if self._current_path is None:
+            return self._save_at_host()
+        if self._current_path is None or not self.can_write(self._current_path):
             return self.save_document_as()
-        self.on_save_file(self._current_path)
-        record_suite_recent_file(self._spec.key, self._current_path)
-        self.set_dirty(False)
-        self.status_left.setText(t("status.saved", lang=self._lang, name=self._current_path.name))
+        if not self._write_document(self._current_path):
+            return False
+        self._after_saving(self._current_path)
         return True
 
     def _build_save_filters(self) -> str:
@@ -766,6 +764,8 @@ class OfficeAppMainWindow(QMainWindow):
             )
         )
         for ext in exts[1:]:
+            if not self.can_write(Path(f"x{ext}")):
+                continue
             up = ext.lstrip(".").upper()
             parts.append(f"{up} (*{ext})")
         parts.append(tr("Tất cả tệp (*.*)", "All Files (*.*)", "모든 파일 (*.*)", lang=self._lang))
@@ -773,11 +773,17 @@ class OfficeAppMainWindow(QMainWindow):
 
     def save_document_as(self) -> bool:
         flt = self._build_save_filters()
-        default_dir = str(self._current_path.parent) if self._current_path else ""
+        source = self._current_path or self._recovered_from
+        if source is None:
+            suggested = ""
+        elif self.can_write(source):
+            suggested = str(source)
+        else:
+            suggested = str(source.with_suffix(self._spec.extensions[0]))
         path_str, selected_filter = QFileDialog.getSaveFileName(
             self,
             tr(f"Lưu tệp {self._spec.name}", f"Save {self._spec.name}", f"{self._spec.name} 저장", lang=self._lang),
-            default_dir,
+            suggested,
             flt,
         )
         if not path_str:
@@ -790,12 +796,44 @@ class OfficeAppMainWindow(QMainWindow):
                     chosen_ext = ext
                     break
             p = p.with_suffix(chosen_ext)
-        self.on_save_file(p)
+        if p.suffix.lower() == ".pdf" and not self.can_write(p):
+            self._export_pdf_to(p)  # a printout: the document itself is still where it was, saved or not
+            self.close_backstage()
+            return not self._dirty
+        if not self.can_write(p):
+            p = p.with_name(p.name + self._spec.extensions[0])
+        same = self._current_path is not None and os.path.normcase(self._current_path.absolute()) == os.path.normcase(p.absolute())
+        if self._lan_client is not None and same:
+            return self._save_at_host()  # this file is the host's to write
+        holder = read_sidecar_lock(p) if self._support_lan and not (same and self._lan_hub is not None) else None
+        if holder is not None and is_lock_alive(holder):
+            text = tr(
+                f"CHƯA LƯU: máy {holder.host_machine} đang giữ tệp này. Hãy chọn tên khác.",
+                f"NOT SAVED: {holder.host_machine} holds this file. Please choose another name.",
+                f"저장되지 않음: {holder.host_machine}에서 이 파일을 사용 중입니다. 다른 이름을 선택하세요.",
+                lang=self._lang,
+            )
+            self.status_left.setText(text)
+            if self._is_interactive():
+                QMessageBox.warning(self, self._spec.name, text)
+            return False
+        if not self._write_document(p):
+            return False
+        was_read_only = self._read_only
+        moved = not same or was_read_only
+        if moved:  # it is a document of its own from here on
+            self._teardown_lan()
+            self._read_only = False
+            self.status_lan.setText("")
+            self.lan_banner.setVisible(False)
+        self._recovered_from = None
         self._current_path = p
-        self._read_only = False
-        record_suite_recent_file(self._spec.key, p)
-        self.set_dirty(False)
+        if was_read_only:  # the apps may have built editors that refuse input: build them anew from the copy
+            self._reload_in_place(p)
+        self._after_saving(p)
         self.close_backstage()
+        if moved and self._shares_over_lan(p):
+            self._attach_lan_session(p)
         return True
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -803,14 +841,14 @@ class OfficeAppMainWindow(QMainWindow):
             for url in event.mimeData().urls():
                 if url.isLocalFile():
                     suf = Path(url.toLocalFile()).suffix.lower()
-                    if suf in {e.lower() for e in self._spec.extensions}:
+                    if suf in (*self._spec.extensions, *self._spec.refused_extensions):
                         event.acceptProposedAction()
                         return
         event.ignore()
 
     def dropEvent(self, event: QDropEvent) -> None:
         if event.mimeData().hasUrls() and self._spec.extensions:
-            allowed = {e.lower() for e in self._spec.extensions}
+            allowed = (*self._spec.extensions, *self._spec.refused_extensions)  # the refused ones for the explanation
             for url in event.mimeData().urls():
                 if url.isLocalFile():
                     p = Path(url.toLocalFile())
@@ -822,17 +860,10 @@ class OfficeAppMainWindow(QMainWindow):
 
     def confirm_close_if_dirty(self, *, force_prompt: bool = False) -> bool:
         """Prompt user to Save / Don't Save / Cancel when closing a dirty interactive window."""
-        if not self._dirty or self._read_only:
+        if not self._dirty:
             return True
-        if not force_prompt:
-            if (
-                self._smoke_mode
-                or not self._prompt_unsaved_on_close
-                or not self.isVisible()
-                or self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
-                or os.environ.get("PYTEST_CURRENT_TEST")
-            ):
-                return True
+        if not force_prompt and not self._is_interactive():
+            return True
         doc_name = self._current_path.name if self._current_path else app_default_doc_title(self._spec, self._lang)
         box = QMessageBox(self)
         box.setWindowTitle(t("close.unsaved_title", lang=self._lang))
@@ -853,13 +884,15 @@ class OfficeAppMainWindow(QMainWindow):
     def export_pdf_dialog(self) -> None:
         default = str(self._current_path.with_suffix(".pdf")) if self._current_path else f"{app_default_doc_title(self._spec, self._lang)}.pdf"
         path_str, _ = QFileDialog.getSaveFileName(self, tr("Xuất PDF", "Export PDF", "PDF 내보내기", lang=self._lang), default, "PDF (*.pdf)")
-        if path_str:
-            self.on_export_pdf(Path(path_str))
-            self.status_left.setText(t("status.exported_pdf", lang=self._lang, name=Path(path_str).name))
+        if path_str and self._export_pdf_to(Path(path_str)):
             self.close_backstage()
 
     def print_document(self) -> None:
+        self._fill_print_settings()
         self.on_print_document()
+
+    def on_window_closed(self) -> None:
+        """The user has answered all questions and the window goes away: let go of files here, not in closeEvent."""
 
     def closeEvent(self, event: object) -> None:
         if not self.confirm_close_if_dirty():
@@ -867,6 +900,9 @@ class OfficeAppMainWindow(QMainWindow):
             return
         self._autorecover_timer.stop()
         self._teardown_lan()
+        self._input_lock.set_engaged(False)
+        self._recovery.clear()
+        self.on_window_closed()
         super().closeEvent(event)  # type: ignore[misc]
 
 
@@ -942,13 +978,30 @@ def run_suite_app_cli(
 
     t0 = time.perf_counter()
     qt_app = QApplication.instance() or QApplication([sys.argv[0] if sys.argv else spec.exe_name])
-    paths = resolve_runtime_paths(app_key, cli_portable=bool(args.portable))
+    if args.portable:
+        os.environ[PORTABLE_VARIABLE] = "1"  # for the recent files, too, and for programs started from here
+    paths = resolve_runtime_paths(app_key)
     if args.lang:
         persist_suite_language(args.lang, paths, persist=False)
-    win = window_factory(paths)
-    if args.file:
-        win.open_document_path(args.file)
+    try:
+        win = window_factory(paths)
+    except Exception as exc:
+        if args.smoke or args.profile_boot or os.environ.get("PYTEST_CURRENT_TEST"):
+            raise
+        QMessageBox.critical(
+            None,
+            spec.name,
+            tr("Chương trình không khởi động được", "The program cannot start", "프로그램을 시작할 수 없습니다")
+            + f":\n{paths.data_dir}\n\n{explain_file_error(exc)}",
+        )
+        return 1
+    # Shown first, so that a file that cannot be opened gives a message and not a program that never appears
     win.show()
+    if args.file:
+        if not win.offer_recovery(only_for=Path(args.file)):
+            win.open_document_path(args.file)
+    elif not args.smoke:
+        win.offer_recovery()
     qt_app.processEvents()
     t1 = time.perf_counter()
     if args.profile_boot:

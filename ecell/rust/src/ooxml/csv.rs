@@ -556,6 +556,12 @@ fn validate_rows_bounds(
     Ok(())
 }
 
+/// Phone numbers, codes and card numbers would lose their zeros or digits as numbers.
+fn is_code_not_number(raw: &str) -> bool {
+    let t = raw.trim();
+    t.bytes().all(|b| b.is_ascii_digit()) && ((t.len() > 1 && t.starts_with('0')) || t.len() > 15)
+}
+
 fn populate_sheet_from_rows(
     wb: &mut Workbook,
     sheet: &str,
@@ -566,6 +572,10 @@ fn populate_sheet_from_rows(
     validate_rows_bounds(&rows, start_row, start_col)?;
     let mut max_cols = 0usize;
     let total_rows = rows.len();
+    let text_style = wb.styles_mut().intern(crate::grid::CellStyle {
+        num_format: "@".to_string(),
+        ..Default::default()
+    });
 
     for (r_idx, row_vals) in rows.into_iter().enumerate() {
         let row_u32 = start_row + (r_idx as u32);
@@ -573,6 +583,16 @@ fn populate_sheet_from_rows(
         for (c_idx, raw) in row_vals.into_iter().enumerate() {
             let col_u16 = start_col + (c_idx as u16);
             if !raw.is_empty() {
+                if is_code_not_number(&raw) {
+                    let coord = CellCoord::new(row_u32, col_u16)?;
+                    let ws = wb.sheet_mut(sheet)?;
+                    if ws.effective_style_id(coord) == 0 {
+                        ws.set_record(
+                            coord,
+                            Some(crate::grid::CellRecord::empty_with_style(text_style)),
+                        );
+                    }
+                }
                 wb.set_cell_input_direct(sheet, row_u32, col_u16, &raw)?;
             }
         }
@@ -782,9 +802,9 @@ pub fn export_sheet_csv(
         )));
     }
 
-    let entries = wb.iter_non_empty_cells(sheet, 0, 0, ur1, uc1)?;
+    let entries = wb.export_cell_texts(sheet, ur1, uc1)?;
     let mut grid = vec![vec![String::new(); uc1 as usize + 1]; ur1 as usize + 1];
-    for (r, c, disp, _) in entries {
+    for (r, c, disp) in entries {
         grid[r as usize][c as usize] = quote_csv_field(&disp, delim);
     }
 
@@ -820,7 +840,7 @@ pub fn export_sheet_csv_path(
     options: CsvOptions,
 ) -> Result<(), GridError> {
     let bytes = export_sheet_csv(wb, sheet, options)?;
-    fs::write(path, bytes)?;
+    crate::safe_write::write_file(path, &bytes)?;
     Ok(())
 }
 

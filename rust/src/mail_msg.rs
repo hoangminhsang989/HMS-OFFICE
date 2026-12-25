@@ -193,6 +193,56 @@ fn parse_msg_properties_stream(raw: &[u8]) -> (String, i32) {
     (sent_at, importance)
 }
 
+fn attachment_dirs(comp: &cfb::CompoundFile<File>) -> Vec<String> {
+    let entries: Vec<String> = comp
+        .walk()
+        .map(|e| e.path().to_string_lossy().to_string())
+        .collect();
+    let mut attach_dirs: Vec<String> = Vec::new();
+    for p in &entries {
+        if let Some(pos) = p.find("__attach_version1.0_") {
+            let norm = p.replace('\\', "/");
+            if let Some(slash) = norm[pos..].find('/') {
+                let dir = norm[..pos + slash].to_string();
+                if !attach_dirs.contains(&dir) {
+                    attach_dirs.push(dir);
+                }
+            }
+        }
+    }
+    attach_dirs
+}
+
+fn attachment_name(comp: &mut cfb::CompoundFile<File>, dir: &str) -> String {
+    let name = read_cfb_string(comp, &format!("{dir}/__substg1.0_3707"));
+    if name.is_empty() {
+        read_cfb_string(comp, &format!("{dir}/__substg1.0_3704"))
+    } else {
+        name
+    }
+}
+
+/// Name and content of every file attached to a `.msg`; attached Outlook items have no file and are left out.
+pub fn read_msg_attachments(path: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let f = File::open(path).map_err(|e| format!("Cannot open .msg: {e}"))?;
+    let mut comp = cfb::CompoundFile::open(f).map_err(|e| format!("Invalid CFB .msg: {e}"))?;
+    let mut out = Vec::new();
+    for dir in attachment_dirs(&comp) {
+        let mut raw = Vec::new();
+        let Ok(mut st) = comp.open_stream(format!("{dir}/__substg1.0_37010102")) else {
+            continue;
+        };
+        st.read_to_end(&mut raw)
+            .map_err(|e| format!("Cannot read attachment: {e}"))?;
+        drop(st);
+        let name = attachment_name(&mut comp, &dir);
+        if !name.is_empty() {
+            out.push((name, raw));
+        }
+    }
+    Ok(out)
+}
+
 pub fn read_msg_file(path: &Path) -> Result<ParsedMsg, String> {
     let f = File::open(path).map_err(|e| format!("Cannot open .msg: {e}"))?;
     let mut comp = cfb::CompoundFile::open(f).map_err(|e| format!("Invalid CFB .msg: {e}"))?;
@@ -224,27 +274,8 @@ pub fn read_msg_file(path: &Path) -> Result<ParsedMsg, String> {
         in_reply_to: read_cfb_string(&mut comp, "/__substg1.0_1042"),
         attachment_names: Vec::new(),
     };
-    let entries: Vec<String> = comp
-        .walk()
-        .map(|e| e.path().to_string_lossy().to_string())
-        .collect();
-    let mut attach_dirs: Vec<String> = Vec::new();
-    for p in &entries {
-        if let Some(pos) = p.find("__attach_version1.0_") {
-            let norm = p.replace('\\', "/");
-            if let Some(slash) = norm[pos..].find('/') {
-                let dir = norm[..pos + slash].to_string();
-                if !attach_dirs.contains(&dir) {
-                    attach_dirs.push(dir);
-                }
-            }
-        }
-    }
-    for dir in attach_dirs {
-        let mut name = read_cfb_string(&mut comp, &format!("{dir}/__substg1.0_3707"));
-        if name.is_empty() {
-            name = read_cfb_string(&mut comp, &format!("{dir}/__substg1.0_3704"));
-        }
+    for dir in attachment_dirs(&comp) {
+        let name = attachment_name(&mut comp, &dir);
         if !name.is_empty() && !msg.attachment_names.contains(&name) {
             msg.attachment_names.push(name);
         }

@@ -8,6 +8,7 @@ import struct
 import subprocess
 import zipfile
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 from hms_office.axess.app import AxessMainWindow
@@ -48,7 +49,7 @@ def test_os_file_associations_roundtrip_and_cleanup() -> None:
     try:
         reg_stats = register_suite_file_associations(include_ecell=False, class_prefix=prefix)
         assert reg_stats["apps"] == 7
-        assert reg_stats["extensions"] >= 21
+        assert reg_stats["extensions"] >= 20  # .accdb and .mdb are not offered: HMS-EDATA cannot read them
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, f"{prefix}\\.docx") as ek:
             val, _ = winreg.QueryValueEx(ek, "")
             assert val == "HMSEdoc.Document.1.DOCX"
@@ -265,3 +266,12 @@ def test_portable_zip_and_inno_setup_outputs() -> None:
         assert "HMS-ESUITE-Portable/ecell/.portable" in names
         assert "HMS-ESUITE-Portable/hms-esuite.exe" in names
         assert "HMS-ESUITE-Portable/ecell/hms-ecell.exe" in names
+
+
+def test_the_suite_ships_one_version_of_the_excel_core() -> None:
+    """HMS-EDATA calculates with the core of HMS-ECELL; once an older one from the build PC was packed with it."""
+    dist = Path(__file__).resolve().parents[2] / "dist" / "hms-esuite-win64"
+    if not (dist / "hms-edata.exe").is_file():
+        pytest.skip("not packaged")
+    rel = Path("_internal") / "hms_excel_core" / "hms_excel_core.pyd"
+    assert (dist / rel).read_bytes() == (dist / "ecell" / rel).read_bytes()

@@ -6,11 +6,12 @@ import base64
 import copy
 import json
 from pathlib import Path
+import time
 from typing import Any
 import uuid
 
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPageLayout, QPageSize, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeyEvent, QKeySequence, QPainter, QPageLayout, QPageSize, QPen, QPixmap, QShortcut
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -46,14 +47,61 @@ from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.ribbon_helpers import mount_group_top_combos
 from hms_office.common.runtime_paths import SuiteRuntimePaths
+from hms_office.common.safe_files import atomic_path
 from hms_office.common.theme import ui_font
-from hms_office.ppoint.canvas import SlideCanvasWidget, SlideShowWindow, paint_slide, print_slides, render_slide_thumbnail_b64
+from hms_office.ppoint.canvas import SlideCanvasWidget, SlideShowWindow, paint_slide, print_slides, render_slide_thumbnail_b64, takes_text
 from hms_office.ppoint.slide_look import share_looks
 
 
+def _luminance(color: str) -> float:
+    c = QColor(color)
+    parts = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (c.redF(), c.greenF(), c.blueF()))
+    return sum(w * v for w, v in zip((0.2126, 0.7152, 0.0722), parts))
+
+
+def _is_dark(bg_color: str) -> bool:
+    """Whether white text is easier to read on it than black text."""
+    return QColor(bg_color).isValid() and _luminance(bg_color) < 0.179
+
+
+def _text_color(bg_color: str) -> str:
+    return "#F8FAFC" if _is_dark(bg_color) else "#1F1F1F"
+
+
+def _keep_text_readable(slide: dict[str, Any]) -> None:
+    """Give text without a fill of its own another colour if it can hardly be seen on the new background."""
+    bg = str(slide.get("bg_color") or "#FFFFFF")
+    for el in slide.get("elements") or []:
+        if not takes_text(el) or el.get("fill_color") or el.get("fill_image_name") or el.get("fill_pattern"):
+            continue
+        now = str(el.get("text_color") or "#1F1F1F")
+        light, dark = sorted((_luminance(now), _luminance(bg)), reverse=True)
+        if (light + 0.05) / (dark + 0.05) < 2.5:
+            el["text_color"] = _text_color(bg)
+
+
+class _DeckTextEdit(QPlainTextEdit):
+    """Text that belongs to the presentation: undo is that of the presentation, not one of its own."""
+
+    undo_requested = Signal()
+    redo_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setUndoRedoEnabled(False)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.Undo):
+            self.undo_requested.emit()
+        elif event.matches(QKeySequence.StandardKey.Redo):
+            self.redo_requested.emit()
+        else:
+            super().keyPressEvent(event)
+
+
 def _new_slide(layout: str = "content", bg_color: str = "#FFFFFF") -> dict[str, Any]:
-    fg = "#F8FAFC" if bg_color.upper() in ("#1E293B", "#0F172A") else "#1F1F1F"
-    accent = "#FB923C" if bg_color.upper() in ("#1E293B", "#0F172A") else "#C43E1C"
+    fg = _text_color(bg_color)
+    accent = "#FB923C" if _is_dark(bg_color) else "#C43E1C"
     if layout == "title":
         return {
             "bg_color": bg_color,
@@ -284,6 +332,9 @@ class PPointMainWindow(OfficeAppMainWindow):
         self._suppress = False
         self._undo_stack: list[tuple[dict[str, Any], int]] = []
         self._redo_stack: list[tuple[dict[str, Any], int]] = []
+        self._typing: tuple[tuple[str, Any], float] | None = None
+        self._panel_el: dict[str, Any] | None = None  # shown in the panel on the right
+        self._thumbs: dict[tuple[int, int, int], QIcon] = {}
         self._show_grid = False
 
         self._build_workspace()
@@ -544,10 +595,43 @@ class PPointMainWindow(OfficeAppMainWindow):
         if self._read_only:
             return
         self._push_undo_snapshot()
-        bg = self._cur_slide().get("bg_color", "#FFFFFF")
-        self._deck["slides"][self._cur_idx] = _new_slide(layout_id, bg)
-        self._selected_el = None
+        self._set_layout(self._cur_slide(), layout_id)
         self._on_mutated()
+
+    @staticmethod
+    def _set_layout(slide: dict[str, Any], layout: str) -> None:
+        """Give a slide another layout. Everything that the user made stays; only sample texts are replaced."""
+        bg = str(slide.get("bg_color") or "#FFFFFF")
+        geometry = ("x_pt", "y_pt", "w_pt", "h_pt")
+        old = _new_slide(str(slide.get("layout_type") or "content"), bg)["elements"]
+        new = _new_slide(layout, bg)["elements"]
+        samples = {el["text"] for kind in ("title", "content", "section", "two_col", "title_only") for el in _new_slide(kind)["elements"]}
+
+        def slot_of(el: dict[str, Any]) -> int | None:
+            for i, slot in enumerate(old):
+                if el.get("kind") == "textbox" and all(abs(float(el.get(k) or 0.0) - slot[k]) < 0.5 for k in geometry):
+                    return i
+            return None
+
+        kept: list[dict[str, Any]] = []
+        used: set[int] = set()
+        follows = not slide.get("elements")
+        for el in slide.get("elements") or []:
+            slot = slot_of(el)
+            follows = follows or slot is not None
+            if slot is not None and str(el.get("text") or "") in samples:
+                continue
+            kept.append(el)
+            if slot is not None and slot < len(new) and slot not in used:
+                used.add(slot)
+                for name in geometry:
+                    el[name] = new[slot][name]
+                for name in ("font_size_pt", "align"):
+                    if el.get(name) == old[slot][name]:
+                        el[name] = new[slot][name]
+        empty = [el for i, el in enumerate(new) if i not in used] if follows else []
+        slide["elements"] = empty + kept
+        slide["layout_type"] = layout
 
     def _on_toggled(self, cmd_id: str, checked: bool) -> None:
         if cmd_id == "ppt.toggle_grid":
@@ -636,7 +720,9 @@ class PPointMainWindow(OfficeAppMainWindow):
         nwl.setContentsMargins(8, 4, 8, 6)
         self._notes_hdr = QLabel(tr("<b>Ghi chú diễn giả (Speaker Notes)</b>", "<b>Speaker Notes</b>", "<b>발표자 노트</b>", lang=self._lang), self.notes_wrap)
         nwl.addWidget(self._notes_hdr)
-        self.notes_edit = QPlainTextEdit(self.notes_wrap)
+        self.notes_edit = _DeckTextEdit(self.notes_wrap)
+        self.notes_edit.undo_requested.connect(self._undo)
+        self.notes_edit.redo_requested.connect(self._redo)
         self.notes_edit.setFixedHeight(80)
         self.notes_edit.textChanged.connect(self._on_notes_changed)
         nwl.addWidget(self.notes_edit)
@@ -645,12 +731,14 @@ class PPointMainWindow(OfficeAppMainWindow):
 
         self.sorter_list = QListWidget(self.center_stack)
         self.sorter_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.sorter_list.setMovement(QListWidget.Movement.Static)
         self.sorter_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.sorter_list.setIconSize(QSize(220, 124))
         self.sorter_list.setGridSize(QSize(244, 162))
         self.sorter_list.setSpacing(12)
         self.sorter_list.itemDoubleClicked.connect(self._on_sorter_pick)
         self.center_stack.addWidget(self.sorter_list)
+        self.center_stack.currentChanged.connect(lambda _idx: self._refresh_slide_lists())
 
         # Right element inspector
         insp = QFrame(self.splitter)
@@ -663,7 +751,9 @@ class PPointMainWindow(OfficeAppMainWindow):
         il.addWidget(self._insp_hdr)
         form = QFormLayout()
         form.setVerticalSpacing(5)
-        self.prop_text = QPlainTextEdit(insp)
+        self.prop_text = _DeckTextEdit(insp)
+        self.prop_text.undo_requested.connect(self._undo)
+        self.prop_text.redo_requested.connect(self._redo)
         self.prop_text.setFixedHeight(58)
         self.prop_text.textChanged.connect(self._apply_prop_text)
         sz_row = QHBoxLayout()
@@ -1087,18 +1177,62 @@ class PPointMainWindow(OfficeAppMainWindow):
     def _on_sorter_pick(self, item: QListWidgetItem) -> None:
         row = self.sorter_list.row(item)
         if row >= 0:
-            self._cur_idx = row
+            self._show_slide(row)
             self.center_stack.setCurrentIndex(0)
             self.set_active_status_view("normal")
-            self._refresh_all()
 
-    def _refresh_all(self) -> None:
-        self._suppress = True
+    def _show_slide(self, idx: int) -> None:
+        """Go to another slide. What was selected belongs to the old one."""
+        self._cur_idx = idx
+        self._selected_el = None
+        self._refresh_all()
+
+    def _check_selection(self) -> None:
+        """Only an element of the current slide can be selected. After undo it is a copy with the same ID."""
+        now = self._selected_el
+        if now is not None:
+            own = self._cur_slide().get("elements") or []
+            same = [el for el in own if el is now] or [el for el in own if el.get("id") == now.get("id")]
+            now = same[0] if same else None
+        if now is not self._selected_el or now is not self._panel_el:
+            self._on_el_selected(now)
+
+    def _slide_state(self, sl: dict[str, Any]) -> int:
+        """Changes when the slide looks different."""
+        elements = []
+        for el in sl.get("elements") or []:
+            seen = {k: v for k, v in el.items() if k not in ("source_frame", "object")}
+            if el.get("object"):
+                seen["object"] = hash(el["object"].get("xml"))
+            elements.append(seen)
+        text = json.dumps({**sl, "elements": elements, "notes": "", "comments": []}, ensure_ascii=False, default=str)
+        # Strings remember their hash, so this does not read the pictures again
+        media = tuple(hash(data) for name, data in (self._deck.get("media") or {}).items() if name in text)
+        size = (self._deck.get("slide_width_pt"), self._deck.get("slide_height_pt"), id(self._deck.get("looks")))
+        return hash((text, media, size))
+
+    def _refresh_slide_lists(self) -> None:
+        """Show the slides in the strip, and in the sorter if it is open. Only changed slides are drawn again."""
+        slides = self._deck["slides"]
+        states = [self._slide_state(sl) for sl in slides]
+        sorter = self.center_stack.currentWidget() is self.sorter_list
+        old, self._thumbs = self._thumbs, {}
+
+        def icon(idx: int, w: int, h: int) -> QIcon:
+            key = (states[idx], w, h)
+            if key not in self._thumbs:
+                self._thumbs[key] = old.get(key) or self._render_slide_thumb_icon(slides[idx], w, h)
+            return self._thumbs[key]
+
+        suppressed, self._suppress = self._suppress, True
         try:
-            self.slide_list.clear()
-            self.sorter_list.clear()
+            for lst in (self.slide_list, self.sorter_list):
+                while lst.count() > len(slides):
+                    lst.takeItem(lst.count() - 1)
+                while lst.count() < len(slides):
+                    lst.addItem(QListWidgetItem())
             prev_sec = ""
-            for idx, sl in enumerate(self._deck["slides"]):
+            for idx, sl in enumerate(slides):
                 trans_tag = f"\n✦ {sl['transition']}" if sl.get("transition") else ""
                 hid_tag = " ⊘" if sl.get("hidden") else ""
                 sec_raw = str(sl.get("section_title") or "").strip()
@@ -1106,22 +1240,30 @@ class PPointMainWindow(OfficeAppMainWindow):
                 sec_tag = f"▸{sec_short}\n" if sec_raw and sec_raw != prev_sec else ""
                 if sec_raw:
                     prev_sec = sec_raw
-                icon_thumb = self._render_slide_thumb_icon(sl, 142, 80)
-                item = QListWidgetItem(icon_thumb, f"{sec_tag}{idx + 1}{hid_tag}{trans_tag}")
-                if sec_raw:
-                    item.setToolTip(f"{sec_raw} — Slide {idx + 1}")
-                if sl.get("hidden"):
-                    item.setForeground(QColor("#94A3B8"))
-                self.slide_list.addItem(item)
-                s_icon = self._render_slide_thumb_icon(sl, 220, 124)
-                first_txt = next((str(e.get("text") or "").splitlines()[0][:18] for e in (sl.get("elements") or []) if e.get("text")), "")
-                s_item = QListWidgetItem(s_icon, f"{idx + 1}{hid_tag}. {first_txt or 'Slide'}")
-                if sl.get("hidden"):
-                    s_item.setForeground(QColor("#94A3B8"))
-                self.sorter_list.addItem(s_item)
+                item, s_item = self.slide_list.item(idx), self.sorter_list.item(idx)
+                item.setIcon(icon(idx, 142, 80))
+                item.setText(f"{sec_tag}{idx + 1}{hid_tag}{trans_tag}")
+                item.setToolTip(f"{sec_raw} — Slide {idx + 1}" if sec_raw else "")
+                first_txt = next((str(e["text"]).strip().splitlines()[0][:18] for e in (sl.get("elements") or []) if str(e.get("text") or "").strip()), "")
+                s_item.setText(f"{idx + 1}{hid_tag}. {first_txt or 'Slide'}")
+                if sorter:
+                    s_item.setIcon(icon(idx, 220, 124))
+                for it in (item, s_item):
+                    it.setData(Qt.ItemDataRole.ForegroundRole, QColor("#94A3B8") if sl.get("hidden") else None)
+        finally:
+            self._suppress = suppressed
+
+    def _refresh_all(self) -> None:
+        self._cur_slide()
+        self._check_selection()
+        self._suppress = True
+        try:
+            self._refresh_slide_lists()
             self.slide_list.setCurrentRow(self._cur_idx)
             sl = self._cur_slide()
-            self.notes_edit.setPlainText(str(sl.get("notes") or ""))
+            notes = str(sl.get("notes") or "")
+            if self.notes_edit.toPlainText() != notes:
+                self.notes_edit.setPlainText(notes)
             tr_raw = str(sl.get("transition") or "")
             tr_val = tr_raw or tr("Không", "None", "없음", lang=self._lang)
             self.prop_trans.setText(tr(f"Hiệu ứng: {tr_val}", f"Transition: {tr_val}", f"전환: {tr_val}", lang=self._lang))
@@ -1193,14 +1335,14 @@ class PPointMainWindow(OfficeAppMainWindow):
     def _on_slide_row_changed(self, row: int) -> None:
         if self._suppress or row < 0:
             return
-        self._cur_idx = row
-        self._selected_el = None
-        self._refresh_all()
+        self._show_slide(row)
 
     def _on_el_selected(self, el: Any) -> None:
         self._selected_el = el if isinstance(el, dict) else None
+        self._panel_el = self._selected_el
         self._suppress = True
         try:
+            self.prop_text.setReadOnly(not takes_text(self._selected_el))
             if self._selected_el is not None:
                 self.prop_text.setPlainText(str(self._selected_el.get("text") or ""))
                 pt_i = int(round(float(self._selected_el.get("font_size_pt", 20.0))))
@@ -1308,6 +1450,9 @@ class PPointMainWindow(OfficeAppMainWindow):
     def _apply_prop_text(self) -> None:
         if self._suppress or self._read_only or self._selected_el is None:
             return
+        if not takes_text(self._selected_el):
+            return
+        self._push_typing_snapshot(("text", self._selected_el.get("id")))
         self._selected_el["text"] = self.prop_text.toPlainText()
         self._on_mutated()
 
@@ -1654,7 +1799,9 @@ class PPointMainWindow(OfficeAppMainWindow):
             False,
         )
         if ok:
-            self.insert_chart(chart_type=choice, show_data_labels=True)
+            el = self.insert_chart(chart_type=choice, show_data_labels=True)
+            if el:
+                self.canvas.edit_chart_dialog(el)
 
     # ── Round 20 PowerPoint 16 Parity: Accessibility Alt-Text & Summary Zoom TOC Slide ──
 
@@ -2360,6 +2507,14 @@ class PPointMainWindow(OfficeAppMainWindow):
         if len(self._undo_stack) > 50:
             self._undo_stack = self._undo_stack[-50:]
         self._redo_stack.clear()
+        self._typing = None
+
+    def _push_typing_snapshot(self, what: tuple[str, Any]) -> None:
+        """One undo step for the letters typed into one text without a longer pause."""
+        now = time.monotonic()
+        if self._typing is None or self._typing[0] != what or now - self._typing[1] > 2.0:
+            self._push_undo_snapshot()
+        self._typing = (what, now)
 
     def _undo(self) -> None:
         if self._read_only or not self._undo_stack:
@@ -2368,7 +2523,7 @@ class PPointMainWindow(OfficeAppMainWindow):
         deck, idx = self._undo_stack.pop()
         self._deck = deck
         self._cur_idx = max(0, min(idx, len(self._deck["slides"]) - 1))
-        self._selected_el = None
+        self._typing = None
         self._on_mutated()
 
     def _redo(self) -> None:
@@ -2378,22 +2533,8 @@ class PPointMainWindow(OfficeAppMainWindow):
         deck, idx = self._redo_stack.pop()
         self._deck = deck
         self._cur_idx = max(0, min(idx, len(self._deck["slides"]) - 1))
-        self._selected_el = None
+        self._typing = None
         self._on_mutated()
-
-    def _smart_undo(self) -> None:
-        fw = self.focusWidget()
-        if fw in (self.notes_edit, self.prop_text):
-            fw.undo()
-        else:
-            self._undo()
-
-    def _smart_redo(self) -> None:
-        fw = self.focusWidget()
-        if fw in (self.notes_edit, self.prop_text):
-            fw.redo()
-        else:
-            self._redo()
 
     def _install_ppoint_shortcuts(self) -> None:
         self._ppt_shortcuts: list[QShortcut] = []
@@ -2407,8 +2548,8 @@ class PPointMainWindow(OfficeAppMainWindow):
         _sc("Shift+F5", lambda: self._start_slideshow(self._cur_idx))
         _sc("Ctrl+M", lambda: self._on_command("ppt.new_slide"))
         _sc("Ctrl+D", self._duplicate_selected_or_slide)
-        _sc("Ctrl+Z", self._smart_undo)
-        _sc("Ctrl+Y", self._smart_redo)
+        _sc("Ctrl+Z", self._undo)
+        _sc("Ctrl+Y", self._redo)
         _sc("Ctrl+B", lambda: self._on_command("ppt.bold"))
         _sc("Ctrl+I", lambda: self._on_command("ppt.italic"))
         _sc("Ctrl+U", lambda: self._on_command("ppt.underline"))
@@ -2498,6 +2639,9 @@ class PPointMainWindow(OfficeAppMainWindow):
             act_edit_tbl = None
             if self._selected_el.get("kind") == "table":
                 act_edit_tbl = menu.addAction(tr("Chỉnh sửa Bảng...", "Edit Table...", "표 편집...", lang=l))
+            act_edit_chart = None
+            if self._selected_el.get("kind") == "chart":
+                act_edit_chart = menu.addAction(tr("Sửa dữ liệu biểu đồ...", "Edit Chart Data...", "차트 데이터 편집...", lang=l))
             menu.addSeparator()
             act_link = menu.addAction(tr("Liên kết khối (Ctrl+K)...", "Shape Hyperlink (Ctrl+K)...", "도형 링크 (Ctrl+K)...", lang=l))
             act_fill = menu.addAction(tr("Màu nền khối...", "Shape Fill...", "도형 채우기...", lang=l))
@@ -2529,6 +2673,8 @@ class PPointMainWindow(OfficeAppMainWindow):
                 self._on_command("ppt.el_align_bottom")
             elif act_edit_tbl is not None and chosen is act_edit_tbl:
                 self.canvas.edit_table_dialog(self._selected_el)
+            elif act_edit_chart is not None and chosen is act_edit_chart:
+                self.canvas.edit_chart_dialog(self._selected_el)
             elif chosen is act_link:
                 self._on_command("ppt.hyperlink")
             elif chosen is act_fill:
@@ -2560,6 +2706,7 @@ class PPointMainWindow(OfficeAppMainWindow):
     def _on_notes_changed(self) -> None:
         if self._suppress or self._read_only:
             return
+        self._push_typing_snapshot(("notes", self._cur_idx))
         self._cur_slide()["notes"] = self.notes_edit.toPlainText()
         self.set_dirty(True)
 
@@ -2586,7 +2733,7 @@ class PPointMainWindow(OfficeAppMainWindow):
             "bold": False,
             "italic": False,
             "strike": False,
-            "text_color": "#1F1F1F",
+            "text_color": _text_color(str(self._cur_slide().get("bg_color") or "#FFFFFF")) if kind == "textbox" else "#1F1F1F",
             "align": "center",
             "vertical_align": "top" if kind == "textbox" else "middle",
             "fill_color": "" if kind == "textbox" else "#FCECE7",
@@ -2757,8 +2904,15 @@ class PPointMainWindow(OfficeAppMainWindow):
         elif cmd_id == "ppt.dup_slide" and not self._read_only:
             self._push_undo_snapshot()
             cloned = copy.deepcopy(self._cur_slide())
+            new_ids = {str(el.get("id")): f"el_{uuid.uuid4().hex[:6]}" for el in cloned.get("elements") or []}
+            for el in cloned.get("elements") or []:
+                el["id"] = new_ids[str(el.get("id"))]
+                for end in ("start_conn_id", "end_conn_id"):
+                    if el.get(end) in new_ids:
+                        el[end] = new_ids[el[end]]
             self._deck["slides"].insert(self._cur_idx + 1, cloned)
             self._cur_idx += 1
+            self._selected_el = None
             self._on_mutated()
         elif cmd_id == "ppt.del_slide" and not self._read_only:
             if len(self._deck["slides"]) > 1:
@@ -2873,9 +3027,7 @@ class PPointMainWindow(OfficeAppMainWindow):
             idx = getattr(self, "_layout_cycle_idx", 0)
             nxt = layouts[(idx + 1) % len(layouts)]
             self._layout_cycle_idx = idx + 1
-            bg = self._cur_slide().get("bg_color", "#FFFFFF")
-            self._deck["slides"][self._cur_idx] = _new_slide(nxt, bg)
-            self._selected_el = None
+            self._set_layout(self._cur_slide(), nxt)
             self._on_mutated()
         elif cmd_id.startswith("ppt.anim_") and not self._read_only:
             aname = cmd_id.split("_", 1)[1]
@@ -2917,22 +3069,7 @@ class PPointMainWindow(OfficeAppMainWindow):
                 tr("Ảnh (*.png *.jpg *.jpeg *.bmp)", "Images (*.png *.jpg *.jpeg *.bmp)", "이미지 (*.png *.jpg *.jpeg *.bmp)", lang=self._lang),
             )
             if p:
-                self._push_undo_snapshot()
-                img_path = Path(p)
-                b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
-                self._deck["media"][img_path.name] = b64
-                el = {
-                    "id": f"img_{uuid.uuid4().hex[:6]}",
-                    "kind": "image",
-                    "x_pt": 180.0,
-                    "y_pt": 130.0,
-                    "w_pt": 420.0,
-                    "h_pt": 280.0,
-                    "image_name": img_path.name,
-                }
-                self._cur_slide()["elements"].append(el)
-                self._selected_el = el
-                self._on_mutated()
+                self._insert_picture(Path(p))
         elif cmd_id == "ppt.hyperlink" and not self._read_only:
             target_el = self._selected_el or (self._cur_slide().get("elements") or [None])[0]
             if isinstance(target_el, dict):
@@ -2954,6 +3091,7 @@ class PPointMainWindow(OfficeAppMainWindow):
                 sl["bg_color"] = "#FFFFFF"
                 sl["bg_gradient_end"] = ""
                 sl["bg_image_name"] = ""
+                _keep_text_readable(sl)
             self._on_mutated()
         elif cmd_id == "ppt.theme_dark" and not self._read_only:
             self._push_undo_snapshot()
@@ -2961,6 +3099,7 @@ class PPointMainWindow(OfficeAppMainWindow):
                 sl["bg_color"] = "#1E293B"
                 sl["bg_gradient_end"] = ""
                 sl["bg_image_name"] = ""
+                _keep_text_readable(sl)
             self._on_mutated()
         elif cmd_id == "ppt.slide_bg" and not self._read_only:
             c = QColorDialog.getColor(
@@ -2973,6 +3112,7 @@ class PPointMainWindow(OfficeAppMainWindow):
                 self._cur_slide()["bg_color"] = c.name()
                 self._cur_slide()["bg_gradient_end"] = ""
                 self._cur_slide()["bg_image_name"] = ""
+                _keep_text_readable(self._cur_slide())
                 self._on_mutated()
         elif cmd_id == "ppt.slide_gradient" and not self._read_only:
             self._slide_gradient_dialog()
@@ -3002,14 +3142,11 @@ class PPointMainWindow(OfficeAppMainWindow):
                 tr("Chọn thư mục lưu ảnh PNG từng slide", "Select Folder for Slide PNG Images", "슬라이드 PNG 저장 폴더 선택", lang=self._lang),
             )
             if out_dir:
-                sw = int(self._deck["slide_width_pt"] * 2)
-                sh = int(self._deck["slide_height_pt"] * 2)
-                for idx, sl in enumerate(self._deck["slides"], start=1):
-                    img = QImage(sw, sh, QImage.Format.Format_ARGB32)
-                    p = QPainter(img)
-                    paint_slide(p, QRectF(0, 0, sw, sh), sl, self._deck["slide_width_pt"], self._deck["slide_height_pt"], self._deck.get("media") or {}, slide_number=idx, looks=self._deck.get("looks"))
-                    p.end()
-                    img.save(str(Path(out_dir) / f"Slide_{idx:02d}.png"), "PNG")
+                try:
+                    self._export_png_files(Path(out_dir))
+                except OSError as exc:
+                    self._report_file_error(tr("CHƯA XUẤT ĐƯỢC hết ảnh PNG", "Not all PNG images were exported", "일부 PNG 이미지를 내보내지 못했습니다", lang=self._lang), Path(out_dir), exc)
+                    return
                 QMessageBox.information(
                     self,
                     "HMS-ESHOW",
@@ -3054,6 +3191,64 @@ class PPointMainWindow(OfficeAppMainWindow):
                 self.status_notes_btn.blockSignals(True)
                 self.status_notes_btn.setChecked(vis)
                 self.status_notes_btn.blockSignals(False)
+
+    def _insert_picture(self, path: Path) -> dict[str, Any] | None:
+        try:
+            raw = path.read_bytes()
+            picture = QImage.fromData(raw)
+            if picture.isNull():
+                raise ValueError("not a picture")
+        except (OSError, ValueError) as exc:
+            self._report_file_error(tr("Không chèn được ảnh", "The picture cannot be inserted", "그림을 삽입할 수 없습니다", lang=self._lang), path, exc)
+            return None
+        self._push_undo_snapshot()
+        # As large as fits into the usual place, in its own proportions
+        scale = min(420.0 / picture.width(), 280.0 / picture.height())
+        w, h = round(picture.width() * scale, 1), round(picture.height() * scale, 1)
+        el = {
+            "id": f"img_{uuid.uuid4().hex[:6]}",
+            "kind": "image",
+            "x_pt": round(180.0 + (420.0 - w) / 2, 1),
+            "y_pt": round(130.0 + (280.0 - h) / 2, 1),
+            "w_pt": w,
+            "h_pt": h,
+            "image_name": self._add_media(path.name, raw),
+        }
+        self._cur_slide()["elements"].append(el)
+        self._selected_el = el
+        self._on_mutated()
+        return el
+
+    def _add_media(self, name: str, raw: bytes) -> str:
+        """Put a file into the presentation. Another one with this name, in any case of letters, keeps its own."""
+        media = self._deck.setdefault("media", {})
+        data = base64.b64encode(raw).decode("ascii")
+        taken = {n.lower() for n in media}
+        path, new, n = Path(name), name, 2
+        while new.lower() in taken and media.get(new) != data:
+            new = f"{path.stem}_{n}{path.suffix}"
+            n += 1
+        media[new] = data
+        return new
+
+    def _export_png_files(self, folder: Path) -> int:
+        """Write each slide as a picture. Raises OSError with the file that could not be written."""
+        sw = int(self._deck["slide_width_pt"] * 2)
+        sh = int(self._deck["slide_height_pt"] * 2)
+        for idx, sl in enumerate(self._deck["slides"], start=1):
+            img = QImage(sw, sh, QImage.Format.Format_ARGB32)
+            img.fill(QColor("#FFFFFF"))
+            p = QPainter(img)
+            paint_slide(p, QRectF(0, 0, sw, sh), sl, self._deck["slide_width_pt"], self._deck["slide_height_pt"], self._deck.get("media") or {}, slide_number=idx, looks=self._deck.get("looks"))
+            p.end()
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            if not img.save(buffer, "PNG"):
+                raise OSError(f"cannot make the picture of slide {idx}")
+            with atomic_path(folder / f"Slide_{idx:02d}.png") as tmp:
+                tmp.write_bytes(bytes(data))
+        return len(self._deck["slides"])
 
     def _start_slideshow(self, start_idx: int) -> None:
         self._show_win = SlideShowWindow(self._deck, start_idx, self)
@@ -3469,7 +3664,18 @@ class PPointMainWindow(OfficeAppMainWindow):
         self._selected_el = None
         self._undo_stack.clear()
         self._redo_stack.clear()
+        self._typing = None
         self._refresh_all()
+        if path.suffix.lower() == ".ppt":
+            text = tr(
+                "Từ tệp .ppt cũ, HMS-ESHOW chỉ đọc được chữ và ghi chú. Hình ảnh, bảng, biểu đồ và màu sắc không có ở đây; tệp gốc không bị thay đổi.",
+                "From an old .ppt file, HMS-ESHOW reads only the text and the notes. Pictures, tables, charts and colours are missing here; the file itself is not changed.",
+                "이전 .ppt 파일에서는 텍스트와 노트만 읽습니다. 그림, 표, 차트, 색은 여기에 없으며 원본 파일은 변경되지 않습니다.",
+                lang=self._lang,
+            )
+            self.status_left.setText(text)
+            if self._is_interactive():
+                QMessageBox.information(self, "HMS-ESHOW", text)
 
     def on_save_file(self, path: Path) -> None:
         ext = path.suffix.lower()
@@ -3481,12 +3687,18 @@ class PPointMainWindow(OfficeAppMainWindow):
             self._deck["thumbnail_b64"] = thumb
         hms_office_core.ppt_write_pptx_json(json.dumps(self._deck, ensure_ascii=False), str(path), ext == ".potx")
 
+    def document_paper_mm(self) -> tuple[float, float]:
+        """A4, lying or standing like the slides."""
+        upright = float(self._deck.get("slide_height_pt") or 540.0) > float(self._deck.get("slide_width_pt") or 960.0)
+        return (210.0, 297.0) if upright else (297.0, 210.0)
+
     def on_export_pdf(self, path: Path) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
         printer.setOutputFileName(str(path))
         self.apply_backstage_print_settings(printer)
-        printer.setPageOrientation(QPageLayout.Orientation.Landscape)
+        width, height = self.document_paper_mm()
+        printer.setPageOrientation(QPageLayout.Orientation.Landscape if width >= height else QPageLayout.Orientation.Portrait)
         print_slides(printer, self._deck)
 
     def export_handout_pdf(self, path: str | Path) -> Path:

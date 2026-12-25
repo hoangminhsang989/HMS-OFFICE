@@ -114,7 +114,7 @@ class GridCellAccessible(QAccessibleInterface):
     def setText(self, t: QAccessible.Text, text: str) -> None:
         if t == QAccessible.Text.Value and _widget_valid(self._grid):
             try:
-                self._grid._bridge.set_cell_input(self._row, self._col, text)
+                self._grid._bridge.enter_user_texts([(self._row, self._col, text)])
             except (ValueError, RuntimeError):
                 pass
 

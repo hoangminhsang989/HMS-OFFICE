@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
@@ -1869,6 +1868,6 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
 /// Writes a [`Workbook`] to disk as a native `.xls` (BIFF8 OLE2) file.
 pub fn write_xls_path(wb: &Workbook, path: &Path, password: Option<&str>) -> Result<(), GridError> {
     let bytes = write_xls_bytes(wb, password)?;
-    fs::write(path, bytes)?;
+    crate::safe_write::write_file(path, &bytes)?;
     Ok(())
 }

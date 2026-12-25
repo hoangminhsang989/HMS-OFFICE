@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
@@ -1393,6 +1392,6 @@ pub fn write_xlsb_path(
     password: Option<&str>,
 ) -> Result<(), GridError> {
     let bytes = write_xlsb_bytes(wb, password)?;
-    fs::write(path, bytes)?;
+    crate::safe_write::write_file(path, &bytes)?;
     Ok(())
 }

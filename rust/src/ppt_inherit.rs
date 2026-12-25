@@ -958,7 +958,7 @@ pub fn restore_text(
 ) -> Option<String> {
     let mut body = Node::parse(xml)?;
     if let Some(text) = edited {
-        set_text(&mut body, text);
+        set_text(&mut body, text, true);
     }
     body.visit_mut(&mut |n| {
         if n.name == "a:hlinkClick" || n.name == "a:hlinkMouseOver" {
@@ -968,6 +968,16 @@ pub fn restore_text(
         }
     });
     Some(body.to_xml())
+}
+
+/// Text without the characters that XML does not allow. Other programs put a vertical tab into the
+/// clipboard for a line break.
+pub fn clean(text: &str) -> String {
+    let allowed = |c: char| !matches!(c, '\0'..='\u{8}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}');
+    text.replace('\u{b}', "\n")
+        .chars()
+        .filter(|c| allowed(*c))
+        .collect()
 }
 
 /// The text of a run, field or line break.
@@ -994,7 +1004,10 @@ fn para_text(para: &Node) -> String {
 
 /// Change the text of `body`. Paragraphs that are the same keep everything. A changed one keeps
 /// the format of what is left of it, and a new one gets the format of the one before it.
-fn set_text(body: &mut Node, text: &str) {
+///
+/// With `bullets`, a line that starts with "• " has a bullet.
+pub fn set_text(body: &mut Node, text: &str, bullets: bool) {
+    let text = &clean(text);
     let is_para = |k: &Item| matches!(k, Item::Node(n) if n.name == "a:p");
     let Some(first) = body.kids.iter().position(is_para) else {
         return;
@@ -1006,7 +1019,7 @@ fn set_text(body: &mut Node, text: &str) {
         let bullet = para.at(&["a:pPr", "a:buChar"]).and_then(|b| b.attr("char"));
         other_bullet |= bullet.is_some_and(|b| b != "•");
         let own = para_text(para);
-        let shown = bullet.is_some() && !other_bullet && !own.trim().is_empty();
+        let shown = bullets && bullet.is_some() && !other_bullet && !own.trim().is_empty();
         old.push((para.clone(), shown && !own.starts_with("• ")));
     }
     while old.len() > 1 && old.last().is_some_and(|(p, _)| para_text(p).is_empty()) {
@@ -1037,7 +1050,7 @@ fn set_text(body: &mut Node, text: &str) {
     let spare = head.last().or(tail.last()).cloned().unwrap_or(blank);
     for (i, line) in lines.iter().enumerate() {
         let (model, shown) = old.get(i).or(old.last()).unwrap_or(&spare);
-        let plain = line.strip_prefix("• ");
+        let plain = line.strip_prefix("• ").filter(|_| bullets);
         let mut para = with_line(model, plain.unwrap_or(line));
         let bulleted = model.at(&["a:pPr", "a:buChar"]).is_some();
         if *shown && plain.is_none() && !line.is_empty() {

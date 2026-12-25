@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import datetime as _dt
 import html as _html
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPageLayout, QPainter, QPdfWriter, QPen, QShortcut, QTextDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -42,7 +44,33 @@ from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
-from hms_office.axess.db_engine import AxessDatabase, safe_ident
+from hms_office.common.safe_files import UserFileError
+from hms_office.axess.db_engine import AxessDatabase, file_stamp, safe_ident
+
+_RAW = Qt.ItemDataRole.UserRole + 1  # the value in the database, where a cell shows it formatted
+_GRID_ROWS = 5000  # a table shows this many rows first: every cell is an object of its own
+
+
+def _shown(value: Any) -> str:
+    """A value as grids and reports show it."""
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return f"[{len(value):,} byte]"
+    if isinstance(value, float) and value.is_integer() and abs(value) >= 1000:
+        return f"{int(value):,}"
+    if isinstance(value, int) and abs(value) >= 10000:
+        return f"{value:,}"
+    return str(value)
+
+
+def _sort_key(value: Any) -> tuple[int, Any]:
+    """The order SQLite uses: empty, numbers, text, binary."""
+    if value is None:
+        return 0, 0
+    if isinstance(value, (int, float)):
+        return 1, value
+    return (3, value) if isinstance(value, bytes) else (2, str(value).casefold())
 
 
 class _RelationshipsCanvas(QWidget):
@@ -117,7 +145,10 @@ class AxessMainWindow(OfficeAppMainWindow):
         lang = get_suite_language(runtime_paths)
         tabs, qat = self.build_ribbon_defs(lang)
         super().__init__("edata", tabs, qat_commands=qat, runtime_paths=runtime_paths, support_lan=False)
-        self.db = AxessDatabase(str(db_path) if db_path else ":memory:")
+        # The window works on a copy; the user's file is read when it is opened and written by Save, never in between
+        self.db = AxessDatabase(load_from=db_path) if db_path and Path(db_path).is_file() else AxessDatabase()
+        self._current_path = Path(db_path) if db_path else None
+        self._file_stamp = file_stamp(self._current_path) if self._current_path else None
         self._cur_table = self.db.list_tables()[0] if self.db.list_tables() else ""
         self._cur_table_stats: tuple[str, int, int] | None = None
         self._ds_loading = False
@@ -126,16 +157,23 @@ class AxessMainWindow(OfficeAppMainWindow):
         self._ds_sort_col: str = ""
         self._ds_sort_desc: bool = False
         self._form_rows: list[list[Any]] = []
-        self._form_rowids: list[int] = []
+        self._form_rowids: list[int | None] = []
         self._form_cols: list[str] = []
-        self._form_inputs: dict[str, QLineEdit] = {}
+        self._form_inputs: dict[str, QLineEdit | QComboBox] = {}
+        self._form_table = ""
+        self._form_before: dict[str, str] = {}
+        self._grid_limit = _GRID_ROWS
+        self._report_name = ""
+        self._closed = False
         self._form_idx = 0
 
         self._build_workspace()
         self._install_axess_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
+        self._saved_mark = self.db.change_mark()
         self._refresh_objects()
+        self._refresh_title()
 
     def build_ribbon_defs(self, lang: str) -> tuple[tuple[RibbonTabDef, ...], tuple[RibbonCommandDef, ...]]:
         tabs = (
@@ -290,7 +328,7 @@ class AxessMainWindow(OfficeAppMainWindow):
             if self.work_stack.currentIndex() == 5:
                 self._open_design_view()
             elif self.work_stack.currentIndex() == 4:
-                self._open_saved_report(getattr(self, "_last_report_item", None))
+                self._show_report()
         self._update_datasheet_labels()
 
     def _install_status_views(self, lang: str) -> None:
@@ -316,8 +354,18 @@ class AxessMainWindow(OfficeAppMainWindow):
     def _update_datasheet_labels(self) -> None:
         if not self._cur_table_stats:
             self.ds_title.setText(tr("Bảng: —", "Table: —", "테이블: —", lang=self._lang))
+            self._more_rows_btn.hide()
             return
         table, nrows, ncols = self._cur_table_stats
+        self._more_rows_btn.setVisible(nrows > self._grid_limit)
+        self._more_rows_btn.setText(
+            tr(
+                f"Đang hiện {self._grid_limit:,} dòng đầu — hiện tất cả",
+                f"Showing the first {self._grid_limit:,} rows — show all",
+                f"처음 {self._grid_limit:,}행 표시 중 — 모두 표시",
+                lang=self._lang,
+            )
+        )
         self.ds_title.setText(
             tr(
                 f"Bảng: {table} ({nrows} bản ghi)",
@@ -434,8 +482,12 @@ class AxessMainWindow(OfficeAppMainWindow):
         self.ds_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ds_table.customContextMenuRequested.connect(self._show_ds_cell_context_menu)
         self._ds_sel_filter: tuple[str, Any, bool] | None = None
+        self._more_rows_btn = QPushButton("", ds_page)
+        self._more_rows_btn.clicked.connect(self._show_all_rows)
+        self._more_rows_btn.hide()
         dl.addLayout(drow)
         dl.addWidget(self.ds_table, 3)
+        dl.addWidget(self._more_rows_btn)
         # Access 16 Subdatasheet preview panel (auto-shows related child FK rows for selected parent record)
         self.subds_panel = QFrame(ds_page)
         sub_lay = QVBoxLayout(self.subds_panel)
@@ -492,6 +544,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         sbar.addWidget(self._vqd_btn)
         sbar.addStretch(1)
         self.sql_result = QTableWidget(0, 0, sql_page)
+        self.sql_result.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.sql_result.horizontalHeader().sectionClicked.connect(self._sort_sql_result)
         sl.addWidget(self.sql_edit)
         sl.addLayout(sbar)
         sl.addWidget(self.sql_result, 1)
@@ -602,6 +656,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         self.design_hdr = QLabel(tr("Thiết kế cấu trúc bảng", "Table Design View", "테이블 디자인 보기", lang=self._lang), des_page)
         dl_des.addWidget(self.design_hdr)
         self.design_table = QTableWidget(0, 6, des_page)
+        self.design_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         dl_des.addWidget(self.design_table, 1)
         add_col_bar = QHBoxLayout()
         self._des_lbl = QLabel(tr("Tên cột mới:", "New Field:", "새 필드:", lang=self._lang), des_page)
@@ -644,7 +699,6 @@ class AxessMainWindow(OfficeAppMainWindow):
 
         split.setSizes([230, 970])
         self.content_layout.addWidget(split, 1)
-        self._last_report_item = None
         self._install_status_views(self._lang)
         self._apply_edata_styles()
 
@@ -674,14 +728,58 @@ class AxessMainWindow(OfficeAppMainWindow):
             self.obj_reports.addItem(str(r["name"]))
         if self._cur_table:
             self._load_table_datasheet(self._cur_table)
+        else:
+            self._cur_table_stats = None
+            self.ds_table.clear()
+            self.ds_table.setRowCount(0)
+            self.ds_table.setColumnCount(0)
+            self._update_datasheet_labels()
         self.rel_canvas.update()
+        self._notice_changes()
+
+    def _notice_changes(self) -> None:
+        """Mark the document as changed after anything that changed it, also SQL, imports and macros."""
+        if not self._dirty and self.db.change_mark() != self._saved_mark:
+            super().set_dirty(True)
+
+    def set_dirty(self, dirty: bool = True) -> None:
+        if not dirty:
+            self._saved_mark = self.db.change_mark()
+        super().set_dirty(dirty)
+
+    def _finish_typing(self) -> bool:
+        """Take over what is still being typed in a cell or form. ``False`` if it was refused."""
+        for editor in self.ds_table.viewport().findChildren(QLineEdit):
+            if editor.isVisible():
+                self.ds_table.commitData(editor)
+                self.ds_table.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        return self._keep_form_edits()
 
     def _on_table_pick(self, name: str) -> None:
-        if name:
-            self._cur_table = name
-            self._ds_sort_col = ""
-            self._ds_sort_desc = False
-            self._load_table_datasheet(name)
+        if not name:
+            return
+        if not self._keep_form_edits():
+            tables = self.db.list_tables()
+            self.obj_tables.blockSignals(True)
+            self.obj_tables.setCurrentRow(tables.index(self._form_table) if self._form_table in tables else -1)
+            self.obj_tables.blockSignals(False)
+            return
+        self._cur_table = name
+        self._ds_sort_col = ""
+        self._ds_sort_desc = False
+        self._ds_sel_filter = None
+        self._grid_limit = _GRID_ROWS
+        self._load_table_datasheet(name)
+        # The form and design pages must not go on showing the table before this one
+        if self.work_stack.currentIndex() == 2:
+            self._form_idx = 0
+            self._open_form_view()
+        elif self.work_stack.currentIndex() == 5:
+            self._open_design_view()
+
+    def _show_all_rows(self) -> None:
+        self._grid_limit = max(_GRID_ROWS, self._cur_table_stats[1] if self._cur_table_stats else 0)
+        self._load_table_datasheet(self._cur_table)
 
     def sort_datasheet_column(self, col_name: str = "", *, desc: bool = False) -> None:
         """Sort active Datasheet by ``col_name`` (or currently focused column / first column)."""
@@ -703,28 +801,23 @@ class AxessMainWindow(OfficeAppMainWindow):
             tr(f"Đã sắp xếp {self._cur_table}.{col_name} ({arrow})", f"Sorted {self._cur_table}.{col_name} ({arrow})", f"{self._cur_table}.{col_name} 정렬됨 ({arrow})", lang=self._lang)
         )
 
+    def _table_rows(self) -> tuple[list[str], list[int | None], list[list[Any]]]:
+        """The current table, filtered and sorted as the user asked."""
+        table = self._cur_table
+        flt = self.ds_filter_in.text()
+        order = {"sort_col": self._ds_sort_col, "sort_desc": self._ds_sort_desc}
+        if self._ds_sel_filter is not None and not flt.strip():
+            col, val, exclude = self._ds_sel_filter
+            if col in {str(c["name"]) for c in self.db.table_columns(table)}:
+                return self.db.filter_by_selection(table, col, val, exclude=exclude, **order)
+            self._ds_sel_filter = None
+        return self.db.select_table_with_rowid(table, flt, **order)
+
     def _load_table_datasheet(self, table: str) -> None:
         if not table:
             return
         self._cur_table = table
-        flt = self.ds_filter_in.text() if hasattr(self, "ds_filter_in") else ""
-        sel_flt = getattr(self, "_ds_sel_filter", None)
-        if sel_flt is not None and not flt.strip():
-            scol, sval, sexcl = sel_flt
-            tcol_names = {str(c["name"]) for c in self.db.table_columns(table)}
-            if scol in tcol_names:
-                cols, rowids, rows = self.db.filter_by_selection(
-                    table, scol, sval, exclude=sexcl, sort_col=self._ds_sort_col, sort_desc=self._ds_sort_desc
-                )
-            else:
-                self._ds_sel_filter = None
-                cols, rowids, rows = self.db.select_table_with_rowid(
-                    table, flt, sort_col=self._ds_sort_col, sort_desc=self._ds_sort_desc
-                )
-        else:
-            cols, rowids, rows = self.db.select_table_with_rowid(
-                table, flt, sort_col=self._ds_sort_col, sort_desc=self._ds_sort_desc
-            )
+        cols, rowids, rows = self._table_rows()
         self._ds_pk_cols = {
             str(c["name"])
             for c in self.db.table_columns(table)
@@ -737,10 +830,9 @@ class AxessMainWindow(OfficeAppMainWindow):
             self._populate_grid(
                 self.ds_table,
                 cols,
-                rows,
+                rows[: self._grid_limit],
                 rowids=rowids,
                 editable_pk_lock=self._ds_pk_cols,
-                preserve_order=bool(self._ds_sort_col),
             )
             if self._ds_sort_col and self._ds_sort_col in cols:
                 s_idx = cols.index(self._ds_sort_col)
@@ -748,8 +840,7 @@ class AxessMainWindow(OfficeAppMainWindow):
                 self.ds_table.horizontalHeader().setSortIndicatorShown(True)
                 self.ds_table.horizontalHeader().setSortIndicator(s_idx, order)
             if self._show_totals and cols:
-                self.ds_table.setSortingEnabled(False)
-                totals = self.db.table_column_totals(table, flt)
+                totals = self.db.table_column_totals(table, shown=(cols, rows))
                 r_idx = self.ds_table.rowCount()
                 self.ds_table.insertRow(r_idx)
                 bg_tot = QColor("#3A2426" if self._palette.is_dark else "#FDF2F2")
@@ -808,7 +899,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         super().apply_office_theme(theme_name)
         self._apply_edata_styles()
         if hasattr(self, "work_stack") and self.work_stack.currentIndex() == 4:
-            self._open_saved_report(getattr(self, "_last_report_item", None))
+            self._show_report()
 
     def _populate_grid(
         self,
@@ -818,9 +909,11 @@ class AxessMainWindow(OfficeAppMainWindow):
         *,
         rowids: list[int] | None = None,
         editable_pk_lock: set[str] | None = None,
-        preserve_order: bool = False,
     ) -> None:
-        tbl.setSortingEnabled(False)
+        """Fill a grid in the order given. Qt does not sort it: it only knows the texts, and 10,000 < 9."""
+        if tbl is self.sql_result:
+            self._last_sql_cols, self._last_sql_rows = list(cols), [list(r) for r in rows]
+        tbl.horizontalHeader().setSortIndicatorShown(False)
         tbl.setAlternatingRowColors(True)
         tbl.setStyleSheet(self._table_qss())
         tbl.clear()
@@ -830,18 +923,16 @@ class AxessMainWindow(OfficeAppMainWindow):
         for ri, row in enumerate(rows):
             rid = rowids[ri] if rowids and ri < len(rowids) else None
             for ci, val in enumerate(row):
-                if val is None:
-                    disp = ""
-                elif isinstance(val, float) and val.is_integer() and abs(val) >= 1000:
-                    disp = f"{int(val):,}"
-                elif isinstance(val, int) and abs(val) >= 10000:
-                    disp = f"{val:,}"
-                else:
-                    disp = str(val)
-                item = QTableWidgetItem(disp)
+                item = QTableWidgetItem(_shown(val))
                 if rid is not None:
                     item.setData(Qt.ItemDataRole.UserRole, rid)
-                if editable_pk_lock is not None and ci < len(cols) and cols[ci] in editable_pk_lock:
+                if rowids is not None:
+                    item.setData(_RAW, None if isinstance(val, bytes) else (val,))
+                if (
+                    (rowids is not None and rid is None)
+                    or isinstance(val, bytes)
+                    or (editable_pk_lock is not None and ci < len(cols) and cols[ci] in editable_pk_lock)
+                ):
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if isinstance(val, (int, float)):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -849,8 +940,15 @@ class AxessMainWindow(OfficeAppMainWindow):
         tbl.resizeColumnsToContents()
         for ci in range(tbl.columnCount()):
             tbl.setColumnWidth(ci, max(80, min(320, tbl.columnWidth(ci) + 18)))
-        if not preserve_order:
-            tbl.setSortingEnabled(True)
+
+    def _sort_sql_result(self, col: int) -> None:
+        head = self.sql_result.horizontalHeader()
+        ascending = Qt.SortOrder.AscendingOrder
+        again = head.isSortIndicatorShown() and head.sortIndicatorSection() == col and head.sortIndicatorOrder() == ascending
+        rows = sorted(self._last_sql_rows, key=lambda r: _sort_key(r[col]), reverse=again)
+        self._populate_grid(self.sql_result, self._last_sql_cols, rows)
+        head.setSortIndicator(col, Qt.SortOrder.DescendingOrder if again else ascending)
+        head.setSortIndicatorShown(True)
 
     def _on_ds_current_cell_changed(self, row: int, col: int, _pr: int, _pc: int) -> None:
         if self._ds_loading or not self._cur_table or col < 0:
@@ -875,11 +973,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         if it is None:
             self.subds_panel.setVisible(False)
             return []
-        raw_val: Any = it.text()
-        try:
-            raw_val = int(raw_val)
-        except ValueError:
-            pass
+        raw_val: Any = (it.data(_RAW) or (it.text(),))[0]
         child_groups = self.db.query_child_records(self._cur_table, raw_val)
         if not child_groups:
             self.subds_panel.setVisible(False)
@@ -957,6 +1051,15 @@ class AxessMainWindow(OfficeAppMainWindow):
         try:
             self.db.update_cell(self._cur_table, rid, col_name, item.text())
             self.set_dirty(True)
+            # Show what was stored: "12,5" is now 12.5, and a trigger may have changed other columns
+            self._ds_loading = True
+            try:
+                for ci, val in enumerate(self.db.fetch_row(self._cur_table, rid).values()):
+                    cell = self.ds_table.item(item.row(), ci)
+                    cell.setText(_shown(val))
+                    cell.setData(_RAW, None if isinstance(val, bytes) else (val,))
+            finally:
+                self._ds_loading = False
             self.status_left.setText(
                 tr(
                     f"Đã cập nhật {self._cur_table}.{col_name}",
@@ -1038,6 +1141,25 @@ class AxessMainWindow(OfficeAppMainWindow):
         self.sql_tpl_cb.setCurrentIndex(0)
         self.sql_tpl_cb.blockSignals(False)
 
+    def _ask(self, text: str) -> bool:
+        if not self._is_interactive():
+            return True
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        return QMessageBox.question(self, "HMS-EDATA", text, yes | no, no) == yes
+
+    def _ask_delete_row(self, table: str, rowid: int) -> bool:
+        linked = self.db.count_linked_rows(table, rowid)
+        if linked:
+            return self._ask(
+                tr(
+                    f"Xóa bản ghi này cùng {linked} dòng liên kết ở bảng khác?",
+                    f"Delete this record together with {linked} linked row(s) in other tables?",
+                    f"이 레코드와 다른 테이블의 연결된 {linked}개 행을 함께 삭제할까요?",
+                    lang=self._lang,
+                )
+            )
+        return self._ask(tr("Xóa bản ghi này?", "Delete this record?", "이 레코드를 삭제할까요?", lang=self._lang))
+
     def _delete_selected_ds_row(self) -> None:
         if not self._cur_table:
             return
@@ -1048,6 +1170,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         rid = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
         if isinstance(rid, int):
             try:
+                if not self._ask_delete_row(self._cur_table, rid):
+                    return
                 self.db.delete_row(self._cur_table, rid)
                 self._load_table_datasheet(self._cur_table)
                 if self.work_stack.currentIndex() == 2:
@@ -1066,7 +1190,7 @@ class AxessMainWindow(OfficeAppMainWindow):
             self._ax_shortcuts.append(s)
 
         _sc("F5", self._on_f5_shortcut)
-        _sc("F9", self._refresh_objects)
+        _sc("F9", self._refresh_from_file)
         _sc("Ctrl+F", self._focus_ds_filter)
         _sc("Ctrl+H", self._find_replace_table_dialog)
         _sc("Ctrl+Return", lambda: self._exec_sql_box() if self.work_stack.currentIndex() == 1 else None)
@@ -1075,7 +1199,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         if self.work_stack.currentIndex() == 1:
             self._exec_sql_box()
         else:
-            self._refresh_objects()
+            self._refresh_from_file()
 
     def _focus_ds_filter(self) -> None:
         self.work_stack.setCurrentIndex(0)
@@ -1120,10 +1244,12 @@ class AxessMainWindow(OfficeAppMainWindow):
         act_eq = act_ne = None
         col_name = ""
         cell_val = ""
+        raw_val: Any = ""
         if it is not None:
             hdr = self.ds_table.horizontalHeaderItem(it.column())
             col_name = hdr.text() if hdr is not None else ""
             cell_val = it.text()
+            raw_val = (it.data(_RAW) or (cell_val,))[0]
             if col_name:
                 act_eq = menu.addAction(tr(f"Lọc bằng '{cell_val[:24]}' (=)", f"Filter Equals '{cell_val[:24]}'", f"'{cell_val[:24]}' 일치 필터", lang=l))
                 act_ne = menu.addAction(tr(f"Loại trừ '{cell_val[:24]}' (≠)", f"Filter Excluding '{cell_val[:24]}'", f"'{cell_val[:24]}' 제외 필터", lang=l))
@@ -1134,9 +1260,9 @@ class AxessMainWindow(OfficeAppMainWindow):
         act_doc = menu.addAction(tr("Tài liệu hóa CSDL (Database Documenter)", "Database Documenter", "데이터베이스 문서화 도구", lang=l))
         chosen = menu.exec(self.ds_table.viewport().mapToGlobal(pos))
         if chosen is not None and chosen is act_eq and col_name:
-            self.apply_selection_filter(col_name, cell_val, exclude=False)
+            self.apply_selection_filter(col_name, raw_val, exclude=False)
         elif chosen is not None and chosen is act_ne and col_name:
-            self.apply_selection_filter(col_name, cell_val, exclude=True)
+            self.apply_selection_filter(col_name, raw_val, exclude=True)
         elif chosen is act_clr:
             self.clear_selection_filter()
         elif chosen is act_ct:
@@ -1181,7 +1307,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         cols, rows = self.db.crosstab_summary(table, row_col, col_col, val_col, agg=agg)
         self.work_stack.setCurrentIndex(1)
         self.set_active_status_view("sql")
-        self._populate_grid(self.sql_result, cols, rows, preserve_order=True)
+        self._populate_grid(self.sql_result, cols, rows)
         self.status_left.setText(
             tr(
                 f"Crosstab {table} ({row_col} × {col_col}, {agg}({val_col})): {len(rows)} dòng",
@@ -1307,6 +1433,17 @@ class AxessMainWindow(OfficeAppMainWindow):
                     QMessageBox.warning(self, "HMS-EDATA", str(exc))
         elif chosen is act_doc:
             self.open_database_documenter()
+        elif chosen is act_drop and (children := self.db.tables_referring_to(tname)):
+            QMessageBox.information(
+                self,
+                "HMS-EDATA",
+                tr(
+                    f"Bảng {', '.join(children)} đang liên kết tới '{tname}'. Hãy xóa quan hệ đó trước.",
+                    f"{', '.join(children)} is linked to '{tname}'. Delete that relationship first.",
+                    f"{', '.join(children)} 테이블이 '{tname}'에 연결되어 있습니다. 먼저 관계를 삭제하세요.",
+                    lang=l,
+                ),
+            )
         elif chosen is act_drop:
             ans = QMessageBox.question(
                 self,
@@ -1344,26 +1481,40 @@ class AxessMainWindow(OfficeAppMainWindow):
             inputs[c["name"]] = ed
         ok = QPushButton(tr("Thêm", "Add", "추가", lang=self._lang), dlg)
         ok.setProperty("accent", True)
-        ok.clicked.connect(dlg.accept)
-        fl.addRow(ok)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            cnames = ", ".join(safe_ident(k) for k in inputs)
-            phs = ", ".join("?" for _ in inputs)
-            vals = [v.text() for v in inputs.values()]
+
+        def _add() -> bool:
             try:
-                self.db.conn.execute(f"INSERT INTO {safe_ident(self._cur_table)} ({cnames}) VALUES ({phs})", vals)
-                self.db.conn.commit()
+                self.db.insert_row(self._cur_table, {k: v.text() for k, v in inputs.items()})
+                self.set_dirty(True)
                 self._load_table_datasheet(self._cur_table)
                 if self.work_stack.currentIndex() == 2:
                     self._open_form_view()
                     self._jump_form(max(0, len(self._form_rows) - 1))
-                self.set_dirty(True)
+                return True
             except Exception as exc:
                 QMessageBox.warning(
                     self,
                     "HMS-EDATA",
                     tr(f"Lỗi ràng buộc dữ liệu: {exc}", f"Constraint error: {exc}", f"제약 조건 오류: {exc}", lang=self._lang),
                 )
+                return False
+
+        fl.addRow(ok)
+        self._run_dialog(dlg, ok, _add)
+
+    @staticmethod
+    def _run_dialog(dlg: QDialog, ok: QPushButton, action: Callable[[], bool]) -> None:
+        """Close the dialog only after ``action`` worked, so that nothing typed is lost by a mistake in one field."""
+        done: list[bool] = []
+
+        def _try() -> None:
+            if action():
+                done.append(True)
+                dlg.accept()
+
+        ok.clicked.connect(_try)
+        if dlg.exec() == QDialog.DialogCode.Accepted and not done:
+            action()
 
     def run_sql_with_params(self, sql_text: str, params: dict[str, Any] | None = None) -> tuple[list[str], list[list[Any]]]:
         """Run regular or Access-style ``[Param]`` SQL query and display results in SQL grid."""
@@ -1371,8 +1522,6 @@ class AxessMainWindow(OfficeAppMainWindow):
             cols, rows = self.db.execute_parameterized_sql(sql_text, params)
         else:
             cols, rows = self.db.execute_sql(sql_text)
-        self._last_sql_cols = list(cols)
-        self._last_sql_rows = [list(r) for r in rows]
         self._populate_grid(self.sql_result, cols, rows)
         self._refresh_objects()
         self.status_left.setText(
@@ -1409,7 +1558,7 @@ class AxessMainWindow(OfficeAppMainWindow):
     def export_sql_results(self, dest: Path) -> int:
         if not self._last_sql_cols:
             cols, rows = self.db.execute_sql(self.sql_edit.toPlainText())
-            self._last_sql_cols, self._last_sql_rows = list(cols), [list(r) for r in rows]
+            self._populate_grid(self.sql_result, cols, rows)
         if dest.suffix.lower() == ".csv":
             return self.db.export_rows_to_csv(self._last_sql_cols, self._last_sql_rows, dest)
         return self.db.export_rows_to_xlsx(self._last_sql_cols, self._last_sql_rows, dest, sheet_name="QueryResult")
@@ -1476,6 +1625,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         if ok and name.strip():
             self.db.save_query(name.strip(), self.sql_edit.toPlainText())
             self._refresh_objects()
+            self.set_dirty(True)
 
     def create_sql_view(self, name: str, select_sql: str) -> str:
         """Create a persistent SQLite VIEW and refresh the Navigation Pane."""
@@ -1489,7 +1639,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         name, ok = QInputDialog.getText(
             self,
             tr("Lưu thành SQL View", "Save as SQL View", "SQL 뷰로 저장", lang=self._lang),
-            tr("Tên View (chỉ chữ/số/_):", "View name (alphanumeric/_):", "뷰 이름:", lang=self._lang),
+            tr("Tên View:", "View name:", "뷰 이름:", lang=self._lang),
             text=f"v_{self._cur_table or 'Summary'}",
         )
         if ok and name.strip():
@@ -1504,7 +1654,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         vname = item.text().strip()
         if not vname:
             return
-        self.sql_edit.setPlainText(f'SELECT * FROM "{vname}";')
+        self.sql_edit.setPlainText(f"SELECT * FROM {safe_ident(vname)};")
         self.work_stack.setCurrentIndex(1)
         self._exec_sql_box()
 
@@ -1545,7 +1695,11 @@ class AxessMainWindow(OfficeAppMainWindow):
             ddl,
         )
         if ok and sql_txt.strip():
-            self.db.update_view(view_name, sql_txt.strip())
+            try:
+                self.db.update_view(view_name, sql_txt.strip())
+            except Exception as exc:
+                QMessageBox.warning(self, "HMS-EDATA", str(exc))
+                return False
             self._refresh_objects()
             self.set_dirty(True)
             return True
@@ -1577,7 +1731,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         self._open_form_view()
         custom_title = str((fdef.get("layout") or {}).get("title") or "").strip()
         if custom_title:
-            self.form_hdr.setText(f"<b>{custom_title}</b> ({src})")
+            self.form_hdr.setText(f"<b>{_html.escape(custom_title)}</b> ({_html.escape(src)})")
         self.status_left.setText(tr(f"Đang mở biểu mẫu: {fdef['name']}", f"Opened form: {fdef['name']}", f"폼 열림: {fdef['name']}", lang=self._lang))
         return True
 
@@ -1717,8 +1871,9 @@ class AxessMainWindow(OfficeAppMainWindow):
                 break
 
     def _open_form_view(self) -> None:
-        if not self._cur_table:
+        if not self._cur_table or not self._keep_form_edits():
             return
+        self._form_table = self._cur_table
         self._form_cols, self._form_rowids, self._form_rows = self.db.select_table_with_rowid(self._cur_table)
         self._form_idx = max(0, min(self._form_idx, max(0, len(self._form_rows) - 1)))
         self._render_form_record()
@@ -1730,11 +1885,13 @@ class AxessMainWindow(OfficeAppMainWindow):
             if item.widget():
                 item.widget().deleteLater()
         self._form_inputs.clear()
+        self._form_before.clear()
+        name = _html.escape(self._form_table)
         self.form_hdr.setText(
             tr(
-                f"<b>Biểu mẫu nhập liệu: {self._cur_table}</b>",
-                f"<b>Data Entry Form: {self._cur_table}</b>",
-                f"<b>데이터 입력 폼: {self._cur_table}</b>",
+                f"<b>Biểu mẫu nhập liệu: {name}</b>",
+                f"<b>Data Entry Form: {name}</b>",
+                f"<b>데이터 입력 폼: {name}</b>",
                 lang=self._lang,
             )
         )
@@ -1743,11 +1900,12 @@ class AxessMainWindow(OfficeAppMainWindow):
             return
         pk_cols = {
             str(c["name"])
-            for c in self.db.table_columns(self._cur_table)
+            for c in self.db.table_columns(self._form_table)
             if c["pk"] and "INT" in str(c["type"]).upper()
         }
-        fk_map = self.db.table_foreign_keys(self._cur_table)
+        fk_map = self.db.table_foreign_keys(self._form_table)
         rec = self._form_rows[self._form_idx]
+        can_edit = self._form_rowids[self._form_idx] is not None
         for cname, val in zip(self._form_cols, rec):
             if cname in fk_map and cname not in pk_cols:
                 p_tbl, p_col = fk_map[cname]
@@ -1768,12 +1926,40 @@ class AxessMainWindow(OfficeAppMainWindow):
                 self.form_layout.addRow(f"{cname} (🔗 {p_tbl}):", cb)
                 self._form_inputs[cname] = cb  # type: ignore[assignment]
             else:
-                ed = QLineEdit(str("" if val is None else val), self.form_area)
-                if cname in pk_cols:
+                ed = QLineEdit(_shown(val) if isinstance(val, bytes) else str("" if val is None else val), self.form_area)
+                if cname in pk_cols or isinstance(val, bytes) or not can_edit:
                     ed.setReadOnly(True)
                 self.form_layout.addRow(f"{cname}:", ed)
                 self._form_inputs[cname] = ed
+        self._form_before = {c: self._form_text(w) for c, w in self._form_inputs.items()}
         self.form_pos_lbl.setText(f"{self._form_idx + 1} / {len(self._form_rows)}")
+
+    @staticmethod
+    def _form_text(w: QLineEdit | QComboBox) -> str:
+        """What a field of the form stands for; a list shows "1 — Công ty HMS" and means 1."""
+        if not isinstance(w, QComboBox):
+            return w.text()
+        idx = w.currentIndex()
+        txt = w.currentText().strip()
+        if idx >= 0 and w.itemText(idx).strip() == txt and w.itemData(idx) is not None:
+            return str(w.itemData(idx))
+        return txt.split(" — ", 1)[0].strip()
+
+    def _keep_form_edits(self) -> bool:
+        """Store the fields changed in the form, and only those. ``False`` if the database refuses them."""
+        changed = {c: text for c, w in self._form_inputs.items() if (text := self._form_text(w)) != self._form_before.get(c)}
+        if not changed or not 0 <= self._form_idx < len(self._form_rowids):
+            return True
+        rid = self._form_rowids[self._form_idx]
+        try:
+            self.db.update_row(self._form_table, rid, changed)
+        except Exception as exc:
+            QMessageBox.warning(self, "HMS-EDATA", str(exc))
+            return False
+        self._form_before.update(changed)
+        self._form_rows[self._form_idx] = list(self.db.fetch_row(self._form_table, rid).values())
+        self.set_dirty(True)
+        return True
 
     def _on_form_search(self, needle: str) -> None:
         q = needle.strip().lower()
@@ -1785,50 +1971,34 @@ class AxessMainWindow(OfficeAppMainWindow):
                 return
 
     def _jump_form(self, idx: int) -> None:
-        if self._form_rows:
+        if self._form_rows and self._keep_form_edits():
             self._form_idx = max(0, min(len(self._form_rows) - 1, idx))
             self._render_form_record()
 
     def _save_current_form_record(self) -> None:
-        if not self._cur_table or not self._form_rowids or not (0 <= self._form_idx < len(self._form_rowids)):
+        if not self._form_table or not self._form_rowids or not self._keep_form_edits():
             return
-        rid = self._form_rowids[self._form_idx]
-        vals: dict[str, Any] = {}
-        for c, w in self._form_inputs.items():
-            if isinstance(w, QComboBox):
-                idx = w.currentIndex()
-                txt = w.currentText().strip()
-                if idx >= 0 and w.itemText(idx) == txt and w.itemData(idx) is not None:
-                    vals[c] = str(w.itemData(idx))
-                else:
-                    vals[c] = txt.split(" — ", 1)[0].strip()
-            elif not w.isReadOnly():
-                vals[c] = w.text()
-        try:
-            self.db.update_row(self._cur_table, rid, vals)
-            self.set_dirty(True)
-            self._open_form_view()
-            self._load_table_datasheet(self._cur_table)
-            self.status_left.setText(tr("Đã lưu bản ghi biểu mẫu", "Form record saved", "폼 레코드 저장됨", lang=self._lang))
-        except Exception as exc:
-            QMessageBox.warning(self, "HMS-EDATA", str(exc))
+        self._open_form_view()
+        self._load_table_datasheet(self._form_table)
+        self.status_left.setText(tr("Đã lưu bản ghi biểu mẫu", "Form record saved", "폼 레코드 저장됨", lang=self._lang))
 
     def _delete_current_form_record(self) -> None:
-        if not self._cur_table or not self._form_rowids or not (0 <= self._form_idx < len(self._form_rowids)):
+        if not self._form_table or not (0 <= self._form_idx < len(self._form_rowids)):
             return
         rid = self._form_rowids[self._form_idx]
         try:
-            self.db.delete_row(self._cur_table, rid)
+            if rid is None or not self._ask_delete_row(self._form_table, rid):
+                return
+            self.db.delete_row(self._form_table, rid)
             self.set_dirty(True)
+            self._form_inputs.clear()
             self._open_form_view()
-            self._load_table_datasheet(self._cur_table)
+            self._load_table_datasheet(self._form_table)
         except Exception as exc:
             QMessageBox.warning(self, "HMS-EDATA", str(exc))
 
     def _step_form(self, delta: int) -> None:
-        if self._form_rows:
-            self._form_idx = max(0, min(len(self._form_rows) - 1, self._form_idx + delta))
-            self._render_form_record()
+        self._jump_form(self._form_idx + delta)
 
     def _open_design_view(self) -> None:
         if not self._cur_table:
@@ -1861,7 +2031,7 @@ class AxessMainWindow(OfficeAppMainWindow):
             ]
             for c in cols
         ]
-        self._populate_grid(self.design_table, hdrs, rows_out, preserve_order=True)
+        self._populate_grid(self.design_table, hdrs, rows_out)
         self.design_table.horizontalHeader().setStretchLastSection(True)
         self._refresh_design_indexes_label()
         self.work_stack.setCurrentIndex(5)
@@ -1929,7 +2099,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         self.sql_edit.setPlainText(sql)
         self.work_stack.setCurrentIndex(1)
         cols, rows = self.db.execute_sql(sql)
-        self._populate_grid(self.sql_result, cols, rows, preserve_order=True)
+        self._populate_grid(self.sql_result, cols, rows)
         self.status_left.setText(
             tr(f"Visual Query: {len(rows)} dòng", f"Visual Query: {len(rows)} row(s)", f"시각적 쿼리: {len(rows)}행", lang=self._lang)
         )
@@ -2045,7 +2215,15 @@ class AxessMainWindow(OfficeAppMainWindow):
         col = self._selected_design_col_name()
         if not self._cur_table or not col:
             return
+        question = tr(
+            f"Xóa trường '{col}' cùng toàn bộ dữ liệu của nó?",
+            f"Delete field '{col}' and all its data?",
+            f"'{col}' 필드와 모든 데이터를 삭제할까요?",
+            lang=self._lang,
+        )
         try:
+            if not self._ask(question):
+                return
             self.db.drop_column(self._cur_table, col)
             self._open_design_view()
             self._load_table_datasheet(self._cur_table)
@@ -2100,22 +2278,44 @@ class AxessMainWindow(OfficeAppMainWindow):
                 QMessageBox.warning(self, "HMS-EDATA", str(exc))
 
     def _open_saved_report(self, item: Any = None) -> None:
-        self._last_report_item = item
-        reps = self.db.list_saved("reports")
-        rep = reps[0] if reps else None
-        if item is not None:
-            rep = next((r for r in reps if r["name"] == item.text()), rep)
-        sql = rep["sql_text"] if (rep and "sql_text" in rep) else (rep["source_sql"] if rep else f"SELECT * FROM {safe_ident(self._cur_table)}")
-        title = rep["title"] if rep else f"BÁO CÁO BẢNG {self._cur_table}"
-        cols, rows = self.db.execute_sql(sql)
-        pal = self._palette
-        bg = "#26282C" if pal.is_dark else "#FFFFFF"
-        fg = "#F1F5F9" if pal.is_dark else "#1F1F1F"
-        alt = "#2F3238" if pal.is_dark else "#FAF9F8"
-        bdr = "#4B4E56" if pal.is_dark else "#E1DFDD"
-        sub = "#A3ACB9" if pal.is_dark else "#605E5C"
-        th_bg = "#4A2326" if pal.is_dark else "#F3E8E8"
-        th_fg = "#FECACA" if pal.is_dark else "#7B2629"
+        """Show the report picked in the list, or the first one."""
+        names = [str(r["name"]) for r in self.db.list_saved("reports")]
+        self._report_name = item.text() if item is not None else (names[0] if names else "")
+        self._show_report()
+
+    def _show_report(self) -> None:
+        try:
+            title, cols, rows = self._report_data(4)
+        except Exception as exc:
+            QMessageBox.warning(self, tr("Lỗi báo cáo", "Report Error", "보고서 오류", lang=self._lang), str(exc))
+            return
+        self.report_view.setHtml(self._report_html(title, cols, rows, dark=self._palette.is_dark))
+        self.work_stack.setCurrentIndex(4)
+        self._install_status_views(self._lang)
+
+    def _report_data(self, page: int) -> tuple[str, list[str], list[list[Any]]]:
+        """Title and rows for paper, taken from what this page of the window shows."""
+        if page == 4:
+            rep = next((r for r in self.db.list_saved("reports") if r["name"] == self._report_name), None)
+            if rep is not None:
+                return (str(rep["title"]), *self.db.read_sql(str(rep["source_sql"])))
+        if page == 1 and self._last_sql_cols:
+            return tr("KẾT QUẢ TRUY VẤN", "QUERY RESULT", "쿼리 결과", lang=self._lang), self._last_sql_cols, self._last_sql_rows
+        table = self._cur_table
+        if not table:
+            raise UserFileError(tr("Chưa có bảng nào để in.", "There is no table to print.", "인쇄할 테이블이 없습니다.", lang=self._lang))
+        title = tr(f"BÁO CÁO BẢNG {table}", f"TABLE {table}", f"{table} 테이블", lang=self._lang)
+        return title, *self._table_rows()[::2]
+
+    def _report_html(self, title: str, cols: list[str], rows: list[list[Any]], *, dark: bool = False) -> str:
+        bg = "#26282C" if dark else "#FFFFFF"
+        fg = "#F1F5F9" if dark else "#1F1F1F"
+        alt = "#2F3238" if dark else "#FAF9F8"
+        bdr = "#4B4E56" if dark else "#E1DFDD"
+        sub = "#A3ACB9" if dark else "#605E5C"
+        th_bg = "#4A2326" if dark else "#F3E8E8"
+        th_fg = "#FECACA" if dark else "#7B2629"
+        wide = len(cols) > 8
         now_s = _dt.datetime.now().strftime("%d/%m/%Y %H:%M")
         rec_lbl = tr("Tổng số bản ghi", "Total records", "총 레코드", lang=self._lang)
         gen_lbl = tr("Ngày lập", "Generated", "생성 일시", lang=self._lang)
@@ -2125,36 +2325,31 @@ class AxessMainWindow(OfficeAppMainWindow):
             row_bg = alt if idx % 2 else bg
             tds = []
             for v in row:
-                if v is None:
-                    s = ""
-                    cls = ""
-                elif isinstance(v, float) and v.is_integer() and abs(v) >= 1000:
-                    s = f"{int(v):,}"
-                    cls = " style='text-align:right'"
-                elif isinstance(v, (int, float)):
-                    s = f"{v:,}" if isinstance(v, int) and abs(v) >= 10000 else str(v)
-                    cls = " style='text-align:right'"
-                else:
-                    s = _html.escape(str(v))
-                    cls = ""
-                tds.append(f"<td{cls}>{s}</td>")
+                cls = " style='text-align:right'" if isinstance(v, (int, float)) else ""
+                tds.append(f"<td{cls}>{_html.escape(_shown(v))}</td>")
             trs.append(f"<tr style='background:{row_bg}'>{''.join(tds)}</tr>")
-        html_doc = (
+        return (
             f"<html><body style='background:{bg};color:{fg};font-family:Segoe UI,Arial,sans-serif;margin:18px'>"
             f"<div style='background:#A4373A;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
             f"<div style='font-size:15pt;font-weight:700'>{_html.escape(title)}</div>"
             f"<div style='font-size:9pt;opacity:0.9;margin-top:2px'>{gen_lbl}: {now_s} &nbsp;|&nbsp; {rec_lbl}: {len(rows)}</div>"
             f"</div>"
-            f"<table width='100%' cellspacing='0' cellpadding='6' style='border-collapse:collapse;margin-top:14px;border:1px solid {bdr}'>"
-            f"<tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #A4373A'>{ths}</tr>"
+            f"<table width='100%' cellspacing='0' cellpadding='{2 if wide else 6}' style='font-size:{7 if wide else 10}pt;border-collapse:collapse;margin-top:14px;border:1px solid {bdr}'>"
+            f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #A4373A'>{ths}</tr></thead>"
             f"{''.join(trs)}"
             f"</table>"
             f"<div style='margin-top:12px;font-size:8.5pt;color:{sub};text-align:right'>HMS-EDATA Report Engine</div>"
             f"</body></html>"
         )
-        self.report_view.setHtml(html_doc)
-        self.work_stack.setCurrentIndex(4)
-        self._install_status_views(self._lang)
+
+    def _print_report(self, printer: QPrinter | QPdfWriter) -> None:
+        """Put on paper what the window shows, always in light colours."""
+        title, cols, rows = self._report_data(self.work_stack.currentIndex())
+        if len(cols) > 8:
+            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
+        doc = QTextDocument()
+        doc.setHtml(self._report_html(title, cols, rows))
+        doc.print_(printer)
 
     def render_print_preview_pixmap(self):
         return self.work_stack.grab()
@@ -2171,7 +2366,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         elif cmd_id == "ax.add_row":
             self._add_row_dialog()
         elif cmd_id == "ax.refresh":
-            self._refresh_objects()
+            self._refresh_from_file()
         elif cmd_id == "ax.sql":
             self.work_stack.setCurrentIndex(1)
             self.set_active_status_view("sql")
@@ -2196,115 +2391,132 @@ class AxessMainWindow(OfficeAppMainWindow):
                 tr(f"Nén & Sửa CSDL hoàn tất: {res}", f"Compact & Repair complete: {res}", f"압축 및 복구 완료: {res}", lang=self._lang)
             )
         elif cmd_id == "ax.export_xlsx" and self._cur_table:
-            p, _ = QFileDialog.getSaveFileName(
-                self,
+            self._export_to(
                 tr("Xuất Excel (.xlsx)", "Export Excel (.xlsx)", "Excel 내보내기 (.xlsx)", lang=self._lang),
                 f"{self._cur_table}.xlsx",
                 "Excel (*.xlsx)",
+                lambda p: self.db.export_table_xlsx(self._cur_table, p),
             )
-            if p:
-                cnt = self.db.export_table_xlsx(self._cur_table, Path(p))
-                self.status_left.setText(
-                    tr(f"Đã xuất {cnt} dòng ra {Path(p).name}", f"Exported {cnt} row(s) to {Path(p).name}", f"{Path(p).name}에 {cnt}행 내보냄", lang=self._lang)
-                )
         elif cmd_id == "ax.export_csv" and self._cur_table:
-            import csv
-
-            p, _ = QFileDialog.getSaveFileName(
-                self,
+            self._export_to(
                 tr("Xuất CSV", "Export CSV", "CSV 내보내기", lang=self._lang),
                 f"{self._cur_table}.csv",
                 "CSV (*.csv)",
+                lambda p: self.db.export_rows_to_csv(*self.db.execute_sql(f"SELECT * FROM {safe_ident(self._cur_table)}"), p),
             )
-            if p:
-                cols, rows = self.db.execute_sql(f"SELECT * FROM {safe_ident(self._cur_table)}")
-                with open(p, "w", encoding="utf-8", newline="") as fp:
-                    w = csv.writer(fp)
-                    w.writerow(cols)
-                    w.writerows(rows)
-                self.status_left.setText(t_path := f"CSV: {Path(p).name}")
-                _ = t_path
         elif cmd_id == "ax.export_json" and self._cur_table:
-            p, _ = QFileDialog.getSaveFileName(
-                self,
+            self._export_to(
                 tr("Xuất JSON (.json)", "Export JSON (.json)", "JSON 내보내기 (.json)", lang=self._lang),
                 f"{self._cur_table}.json",
                 "JSON (*.json)",
+                lambda p: self.db.export_table_json(self._cur_table, p),
             )
-            if p:
-                cnt = self.db.export_table_json(self._cur_table, Path(p))
-                self.status_left.setText(
-                    tr(f"Đã xuất {cnt} bản ghi ra {Path(p).name}", f"Exported {cnt} record(s) to {Path(p).name}", f"{Path(p).name}에 {cnt}건 내보냄", lang=self._lang)
-                )
-        elif cmd_id == "ax.import_json":
-            p, _ = QFileDialog.getOpenFileName(
-                self,
-                tr("Nhập JSON vào Bảng", "Import JSON to Table", "JSON 테이블 가져오기", lang=self._lang),
-                "",
-                "JSON (*.json)",
-            )
-            if p:
-                try:
-                    path = Path(p)
-                    tname = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in path.stem) or "ImportedJson"
-                    cnt = self.db.import_json_table(path, tname)
-                    self._cur_table = tname
-                    self._refresh_objects()
-                    self.set_dirty(True)
-                    self.status_left.setText(
-                        tr(f"Đã nhập {cnt} bản ghi JSON vào bảng {tname}", f"Imported {cnt} JSON record(s) into {tname}", f"{tname}에 JSON {cnt}건 가져옴", lang=self._lang)
-                    )
-                except Exception as exc:
-                    QMessageBox.warning(self, "HMS-EDATA", str(exc))
-        elif cmd_id == "ax.import_sql":
-            p, _ = QFileDialog.getOpenFileName(
-                self,
-                tr("Nhập kịch bản SQL (.sql)", "Import SQL Script (.sql)", "SQL 스크립트 가져오기 (.sql)", lang=self._lang),
-                "",
-                "SQL Script (*.sql)",
-            )
-            if p:
-                try:
-                    cnt = self.db.import_sql_script(Path(p))
-                    self._refresh_objects()
-                    self.set_dirty(True)
-                    self.status_left.setText(
-                        tr(f"Đã thực thi {cnt} lệnh từ {Path(p).name}", f"Executed {cnt} SQL statement(s) from {Path(p).name}", f"{Path(p).name}에서 SQL {cnt}개 실행됨", lang=self._lang)
-                    )
-                except Exception as exc:
-                    QMessageBox.warning(self, "HMS-EDATA", str(exc))
         elif cmd_id == "ax.export_sql":
-            p, _ = QFileDialog.getSaveFileName(
-                self,
+            self._export_to(
                 tr("Xuất toàn bộ CSDL ra kịch bản SQL (.sql)", "Export Database SQL Dump (.sql)", "SQL 덤프 내보내기 (.sql)", lang=self._lang),
                 "database_dump.sql",
                 "SQL Script (*.sql)",
+                self.db.export_sql_dump,
             )
-            if p:
-                lines = self.db.export_sql_dump(Path(p))
-                self.status_left.setText(
-                    tr(f"Đã xuất {lines} dòng lệnh SQL ra {Path(p).name}", f"Exported {lines} SQL statement(s) to {Path(p).name}", f"{Path(p).name}에 SQL {lines}줄 내보냄", lang=self._lang)
-                )
-        elif cmd_id == "ax.new_table":
-            self._new_table_dialog()
+        elif cmd_id == "ax.import_json":
+            self._import_table(tr("Nhập JSON vào Bảng", "Import JSON to Table", "JSON 테이블 가져오기", lang=self._lang), "JSON (*.json)")
         elif cmd_id == "ax.import_xlsx":
-            p, _ = QFileDialog.getOpenFileName(
-                self,
+            self._import_table(
                 tr("Nhập Excel/CSV vào Bảng", "Import Excel/CSV to Table", "Excel/CSV 테이블 가져오기", lang=self._lang),
-                "",
                 tr("Bảng (*.xlsx *.csv)", "Tables (*.xlsx *.csv)", "테이블 (*.xlsx *.csv)", lang=self._lang),
             )
-            if p:
-                path = Path(p)
-                tname = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in path.stem) or "ImportedTable"
-                cnt = self.db.import_xlsx_or_csv(path, tname)
-                self._cur_table = tname
-                self._refresh_objects()
-                self.status_left.setText(
-                    tr(f"Đã nhập {cnt} dòng vào bảng {tname}", f"Imported {cnt} rows into {tname}", f"{tname}에 {cnt}행 가져옴", lang=self._lang)
-                )
+        elif cmd_id == "ax.import_sql":
+            self._import_sql()
+        elif cmd_id == "ax.new_table":
+            self._new_table_dialog()
         elif cmd_id == "ax.export_pdf":
             self.export_pdf_dialog()
+
+    def _export_to(self, title: str, name: str, kinds: str, write: Callable[[Path], int]) -> None:
+        chosen, _ = QFileDialog.getSaveFileName(self, title, name, kinds)
+        if not chosen:
+            return
+        path = Path(chosen)
+        self.status_left.clear()
+        try:
+            count = write(path)
+        except Exception as exc:
+            self._report_file_error(tr("CHƯA XUẤT ĐƯỢC tệp", "The file was NOT EXPORTED", "파일을 내보내지 못했습니다", lang=self._lang), path, exc)
+            return
+        self.status_left.setText(tr(f"Đã xuất {count} dòng ra {path.name}", f"Exported {count} row(s) to {path.name}", f"{path.name}에 {count}행 내보냄", lang=self._lang))
+
+    def _import_table(self, title: str, kinds: str) -> None:
+        """Import a file into a table named after it. A table that is there already is never lost without asking."""
+        chosen, _ = QFileDialog.getOpenFileName(self, title, "", kinds)
+        if not chosen:
+            return
+        path = Path(chosen)
+        table = path.stem.strip() or "ImportedTable"
+        append = False
+        existing = {t.casefold(): t for t in self.db.list_tables()}
+        if table.casefold() in existing:
+            table = existing[table.casefold()]
+            n = 2
+            while f"{table}_{n}".casefold() in existing:
+                n += 1
+            ways = [
+                tr(f"Tạo bảng mới '{table}_{n}'", f"Create a new table '{table}_{n}'", f"새 테이블 '{table}_{n}' 만들기", lang=self._lang),
+                tr(f"Thêm vào cuối bảng '{table}'", f"Add to the end of '{table}'", f"'{table}' 끝에 추가", lang=self._lang),
+                tr(f"Xóa bảng '{table}' cũ và thay bằng tệp này", f"Delete the old '{table}' and use this file", f"기존 '{table}'을(를) 삭제하고 이 파일로 바꾸기", lang=self._lang),
+            ]
+            way, ok = QInputDialog.getItem(
+                self,
+                title,
+                tr(f"Bảng '{table}' đã có. Bạn muốn làm gì?", f"Table '{table}' exists. What do you want to do?", f"'{table}' 테이블이 이미 있습니다. 어떻게 할까요?", lang=self._lang),
+                ways,
+                0,
+                False,
+            )
+            if not ok or way not in ways:
+                return
+            append = way == ways[1]
+            if way == ways[0]:
+                table = f"{table}_{n}"
+        try:
+            read = self.db.import_json_table if path.suffix.lower() == ".json" else self.db.import_xlsx_or_csv
+            count = read(path, table, append=append)
+        except Exception as exc:
+            self._report_file_error(tr("CHƯA NHẬP ĐƯỢC tệp", "The file was NOT IMPORTED", "파일을 가져오지 못했습니다", lang=self._lang), path, exc)
+            return
+        if table in self.db.list_tables():
+            self._ds_sel_filter = None
+            self._cur_table = table
+        self._refresh_objects()
+        self.status_left.setText(tr(f"Đã nhập {count} dòng vào bảng {table}", f"Imported {count} rows into {table}", f"{table}에 {count}행 가져옴", lang=self._lang))
+
+    def _import_sql(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            tr("Nhập kịch bản SQL (.sql)", "Import SQL Script (.sql)", "SQL 스크립트 가져오기 (.sql)", lang=self._lang),
+            "",
+            "SQL Script (*.sql)",
+        )
+        if not chosen or not self._finish_typing():
+            return
+        path = Path(chosen)
+        self._notice_changes()
+        # A new database only has the sample tables, which would be in the way of a backup made from it
+        untouched = self._current_path is None and self._recovered_from is None and not self._dirty
+        db = AxessDatabase(seed=False) if untouched else self.db
+        try:
+            count = db.import_sql_script(path)
+        except Exception as exc:
+            if db is not self.db:
+                db.close()
+            elif not self._dirty:
+                self._saved_mark = self.db.change_mark()  # everything was undone
+            self._report_file_error(tr("CHƯA NHẬP ĐƯỢC tệp", "The file was NOT IMPORTED", "파일을 가져오지 못했습니다", lang=self._lang), path, exc)
+            return
+        if db is not self.db:
+            self._show_database(db)
+            self.set_dirty(True)
+        self._refresh_objects()
+        self.status_left.setText(tr(f"Đã thực thi {count} lệnh từ {path.name}", f"Executed {count} SQL statement(s) from {path.name}", f"{path.name}에서 SQL {count}개 실행됨", lang=self._lang))
 
     def _new_table_dialog(self) -> None:
         l = self._lang
@@ -2355,14 +2567,13 @@ class AxessMainWindow(OfficeAppMainWindow):
 
         b_add.clicked.connect(_add_col_row)
         b_del.clicked.connect(lambda: grid.removeRow(grid.currentRow() if grid.currentRow() >= 0 else grid.rowCount() - 1) if grid.rowCount() > 1 else None)
-        b_ok.clicked.connect(dlg.accept)
         crow.addWidget(b_add)
         crow.addWidget(b_del)
         crow.addStretch(1)
         crow.addWidget(b_ok)
         vl.addLayout(crow)
 
-        if dlg.exec() == QDialog.DialogCode.Accepted and tname_in.text().strip():
+        def _create() -> bool:
             cols_spec: list[tuple[str, str]] = []
             for r in range(grid.rowCount()):
                 cname = (grid.item(r, 0).text() if grid.item(r, 0) else "").strip()
@@ -2371,14 +2582,19 @@ class AxessMainWindow(OfficeAppMainWindow):
                 extra = (grid.item(r, 2).text() if grid.item(r, 2) else "").strip()
                 if cname:
                     cols_spec.append((cname, f"{ctype} {extra}".strip()))
-            if cols_spec:
-                try:
-                    self.db.create_table(tname_in.text().strip(), cols_spec)
-                    self._cur_table = tname_in.text().strip()
-                    self._refresh_objects()
-                    self.set_dirty(True)
-                except Exception as exc:
-                    QMessageBox.warning(self, "HMS-EDATA", str(exc))
+            if not cols_spec:
+                return False
+            try:
+                self.db.create_table(tname_in.text().strip(), cols_spec)
+                self._cur_table = tname_in.text().strip()
+                self._refresh_objects()
+                self.set_dirty(True)
+                return True
+            except Exception as exc:
+                QMessageBox.warning(self, "HMS-EDATA", str(exc))
+                return False
+
+        self._run_dialog(dlg, b_ok, _create)
 
     def _create_relationship_dialog(self) -> None:
         tables = self.db.list_tables()
@@ -2465,40 +2681,117 @@ class AxessMainWindow(OfficeAppMainWindow):
             except Exception as exc:
                 QMessageBox.warning(self, "HMS-EDATA", str(exc))
 
+    # The document: a working copy in self.db, read from the file when it is opened and written by Save
+
     def on_new_template(self, template_id: str) -> None:
         _ = template_id
-        self._show_database(AxessDatabase(":memory:"))
+        self._show_database(AxessDatabase())
 
     def on_load_file(self, path: Path) -> None:
-        self._show_database(AxessDatabase(path))
+        stamp = file_stamp(path)
+        self._show_database(AxessDatabase(load_from=path))
+        self._file_stamp = stamp
 
     def _show_database(self, db: AxessDatabase) -> None:
-        self.db.close()
-        self.db = db
-        tables = self.db.list_tables()
-        self._cur_table = tables[0] if tables else ""
+        """Put ``db`` in the window. If it cannot be shown, the window keeps the one it has."""
+        old, old_table, old_mark = self.db, self._cur_table, self._saved_mark
+        self._form_inputs.clear()
+        self._ds_sel_filter = None
+        self.ds_filter_in.blockSignals(True)
+        self.ds_filter_in.clear()
+        self.ds_filter_in.blockSignals(False)
+        self._ds_sort_col = ""
+        self._grid_limit = _GRID_ROWS
+        try:
+            self.db = db
+            self._saved_mark = db.change_mark()
+            tables = db.list_tables()
+            self._cur_table = old_table if old_table in tables else (tables[0] if tables else "")
+            self._refresh_objects()
+        except BaseException:
+            self.db, self._cur_table, self._saved_mark = old, old_table, old_mark
+            db.close()
+            self._refresh_objects()
+            if self.work_stack.currentIndex() == 2:
+                self._open_form_view()
+            raise
+        old.close()
+        self._form_table = ""
+        self._form_rows, self._form_rowids, self._form_idx = [], [], 0
+        self._report_name = ""
+        self.report_view.clear()
+        self._populate_grid(self.sql_result, [], [])
+        self.subds_panel.hide()
+        self.work_stack.setCurrentIndex(0)
+        self._install_status_views(self._lang)
+
+    def _refresh_from_file(self) -> None:
+        """Refresh also shows what others saved in the file, unless there are own changes to lose."""
+        if not self._finish_typing():
+            return
+        self._notice_changes()
+        path = self._current_path
+        if path is not None and not self._dirty and path.is_file() and file_stamp(path) != self._file_stamp:
+            page = self.work_stack.currentIndex()
+            try:
+                self.on_load_file(path)
+            except Exception as exc:
+                self._report_file_error(tr("Không mở được tệp", "The file cannot be opened", "파일을 열 수 없습니다", lang=self._lang), path, exc)
+                return
+            self.set_dirty(False)
+            self.work_stack.setCurrentIndex(page if page in (1, 3) else 0)
+            return
         self._refresh_objects()
 
-    def on_save_file(self, path: Path) -> None:
-        if path.suffix.lower() == ".pdf":
-            self.on_export_pdf(path)
-            return
+    def on_save_file(self, path: Path) -> bool | None:
+        if not self._finish_typing():
+            return False
+        if path == self._current_path and path.is_file() and file_stamp(path) != self._file_stamp:
+            # Two people may have the same file open: the later one must not silently undo the earlier one's work
+            question = tr(
+                f"'{path.name}' đã được người hoặc chương trình khác sửa sau khi bạn mở.\n"
+                "Ghi đè và bỏ các thay đổi của họ? (Chọn 'Không' rồi dùng 'Lưu thành...' để giữ cả hai.)",
+                f"'{path.name}' was changed by someone else after you opened it.\n"
+                "Overwrite it and lose their changes? (Choose 'No' and use 'Save As...' to keep both.)",
+                f"'{path.name}'을(를) 연 뒤 다른 사용자나 프로그램이 변경했습니다.\n"
+                "덮어쓰고 그 변경 내용을 버릴까요? (둘 다 유지하려면 '아니요'를 누르고 '다른 이름으로 저장...'을 사용하세요.)",
+                lang=self._lang,
+            )
+            if not self._is_interactive() or not self._ask(question):
+                return False
+        self.db.save_to_path(path)
+        self._file_stamp = file_stamp(path)
+        return None
+
+    def write_recovery_copy(self, path: Path) -> None:
         self.db.save_to_path(path)
 
+    def perform_autorecover_snapshot(self) -> Path | None:
+        self._notice_changes()
+        return super().perform_autorecover_snapshot()
+
+    def confirm_close_if_dirty(self, *, force_prompt: bool = False) -> bool:
+        if self._closed:
+            return True
+        if not self._finish_typing():
+            return False
+        self._notice_changes()
+        return super().confirm_close_if_dirty(force_prompt=force_prompt)
+
     def on_export_pdf(self, path: Path) -> None:
-        self._open_saved_report()
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(str(path))
-        self.apply_backstage_print_settings(printer)
-        self.report_view.document().print_(printer)
+        writer = QPdfWriter(str(path))  # unlike QPrinter it does not first look for every printer in the network
+        self.apply_backstage_print_settings(writer)
+        self._print_report(writer)
 
     def on_print_document(self) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         self.apply_backstage_print_settings(printer)
         dlg = QPrintDialog(printer, self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.report_view.document().print_(printer)
+            try:
+                self._print_report(printer)
+            except Exception as exc:
+                QMessageBox.warning(self, "HMS-EDATA", str(exc))
 
     # ── Round 18 Access 16 Wizards (Query Plan, Find Duplicates, Find Unmatched) ──
 
@@ -2530,8 +2823,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         return headers, rows
 
     def _populate_query_grid(self, headers: list[str], rows: list[list[Any]]) -> None:
-        if not hasattr(self, "sql_result"):
-            return
+        self._last_sql_cols, self._last_sql_rows = list(headers), [list(r) for r in rows]
+        self.sql_result.horizontalHeader().setSortIndicatorShown(False)
         self.sql_result.clear()
         self.sql_result.setColumnCount(len(headers))
         self.sql_result.setHorizontalHeaderLabels([str(h) for h in headers])
@@ -3680,6 +3973,6 @@ class AxessMainWindow(OfficeAppMainWindow):
     ) -> dict[str, Any]:
         return self.db.export_table_data_dictionary_er_mermaid_and_json(dest_mermaid, dest_json)
 
-    def closeEvent(self, event: object) -> None:
+    def on_window_closed(self) -> None:
         self.db.close()
-        super().closeEvent(event)
+        self._closed = True

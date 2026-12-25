@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from io import BytesIO
+from collections.abc import Iterator
 import json
 from pathlib import Path
 from typing import Any
@@ -13,12 +13,15 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QImage,
+    QTextBlock,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
+    QTextFrame,
     QTextFrameFormat,
     QTextImageFormat,
+    QTextList,
     QTextListFormat,
     QTextOption,
     QTextTable,
@@ -32,6 +35,17 @@ FILLER_BLOCK = 0x100000 + 189
 INDENT_TWIPS = 0x100000 + 190
 SECTION_MARGINS = 0x100000 + 191
 REVISION_LOOK = 0x100000 + 192  # JSON: colour, underline and strike that a tracked change hides
+COMMENT_IDS = 0x100000 + 193  # "1,2": comments on this text, or on an empty paragraph
+FOOTNOTE_REF = 0x100000 + 194  # ID of the note that the marker "[1]" stands for
+ENDNOTE_REF = 0x100000 + 195
+SRC = 0x100000 + 196  # Number of the paragraph or table in the file it came from
+LIST_ID = 0x100000 + 197
+LIST_FMT = 0x100000 + 198
+LIST_TEXT = 0x100000 + 199
+LIST_START = 0x100000 + 200
+NO_BORDERS = 0x100000 + 201
+# IDs from here on belong to lists that were made in the editor
+NEW_LIST = 1_000_000
 REVISION_COLORS = {"ins": "#185abd", "del": "#c4314b", "moveFrom": "#0f766e", "moveTo": "#0f766e"}
 
 # Document property: image name -> [base64 as read, key of the image made from it]
@@ -65,6 +79,131 @@ ALIGN_TO_QT = {
 }
 
 
+_LIST = QTextListFormat.Style
+NUMBER_STYLES = {
+    "decimal": _LIST.ListDecimal,
+    "lowerLetter": _LIST.ListLowerAlpha,
+    "upperLetter": _LIST.ListUpperAlpha,
+    "lowerRoman": _LIST.ListLowerRoman,
+    "upperRoman": _LIST.ListUpperRoman,
+}
+# What a numbered list looks like when nothing else is set, by level
+USUAL_NUMBERS = (("decimal", "%1."), ("lowerLetter", "%2."), ("lowerRoman", "%3."), ("decimal", "(%4)"))
+
+
+def blocks_text(blocks: list[dict[str, Any]]) -> str:
+    """Return the plain text of the content of a table cell, as the core does."""
+    lines: list[str] = []
+    for blk in blocks:
+        if blk.get("kind") == "table":
+            lines += [blocks_text(c.get("blocks") or []) for row in blk.get("rows") or [] for c in row]
+        else:
+            lines.append("".join(str(run.get("text") or "") for run in blk.get("runs") or []))
+    return "\n".join(lines)
+
+
+def all_paragraphs(blocks: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Return the paragraphs of a model, also those in tables."""
+    for blk in blocks:
+        if blk.get("kind") == "table":
+            for row in blk.get("rows") or []:
+                for cell in row:
+                    yield from all_paragraphs(cell.get("blocks") or [])
+        else:
+            yield blk
+
+
+def note_marker(kind: int, note_id: int) -> str:
+    return f"[{note_id}]" if kind == FOOTNOTE_REF else f"[e{note_id}]"
+
+
+def _ids(value: Any) -> list[int]:
+    return [int(v) for v in str(value or "").split(",") if v]
+
+
+def _filler_beside_table(blk: QTextBlock) -> bool:
+    """Tell whether ``blk`` is an empty block that exists only because of the table next to it."""
+    if blk.text() or not blk.blockFormat().property(FILLER_BLOCK):
+        return False
+    frame = QTextCursor(blk).currentFrame()
+    for other in (blk.previous(), blk.next()):
+        inner = QTextCursor(other).currentFrame() if other.isValid() else None
+        if isinstance(inner, QTextTable) and inner != frame and inner.parentFrame() == frame:
+            return True
+    return False
+
+
+def _list_to_model(qlist: QTextList, level: int) -> dict[str, Any]:
+    lf = qlist.format()
+    out = {"list_kind": "bullet", "list_id": int(lf.property(LIST_ID) or 0) or NEW_LIST + qlist.objectIndex()}
+    fmt = next((name for name, style in NUMBER_STYLES.items() if style == lf.style()), "")
+    if fmt:
+        out["list_kind"] = "numbered"
+        own = str(lf.property(LIST_FMT) or "")
+        out["list_fmt"] = own or ("" if fmt == USUAL_NUMBERS[level][0] else fmt)
+        out["list_text"] = str(lf.property(LIST_TEXT) or "")
+        out["list_start"] = int(lf.property(LIST_START) or 0)
+    return out
+
+
+def _numbers_like(lf: QTextListFormat, blk: dict[str, Any], level: int, above: list[int]) -> None:
+    """Make ``lf`` show the numbers as the file defines them. ``above`` are the numbers of the outer levels."""
+    lf.setStyle(NUMBER_STYLES[USUAL_NUMBERS[level][0]])
+    fmt, text = str(blk.get("list_fmt") or ""), str(blk.get("list_text") or "")
+    if fmt:
+        lf.setProperty(LIST_FMT, fmt)
+        lf.setStyle(NUMBER_STYLES.get(fmt, _LIST.ListDecimal))
+    if text:
+        lf.setProperty(LIST_TEXT, text)
+        for i, number in enumerate(above, 1):
+            text = text.replace(f"%{i}", str(number))
+        prefix, _, suffix = text.partition(f"%{level + 1}")
+        lf.setNumberPrefix(prefix)
+        lf.setNumberSuffix(suffix)
+    start = int(blk.get("list_start") or 0)
+    if start > 0:
+        lf.setProperty(LIST_START, start)
+        lf.setStart(start)
+
+
+def _tie_notes(model: dict[str, Any]) -> None:
+    """Find out which comments and notes have a mark in the text; without it they are gone."""
+    blocks = model.get("blocks") or []
+    runs = [run for p in all_paragraphs(blocks) for run in p.get("runs") or []]
+    marked = {
+        "comments": {i for run in runs for i in run.get("comment_ids") or []},
+        "footnotes": {run.get("footnote_ref") for run in runs},
+        "endnotes": {run.get("endnote_ref") for run in runs},
+    }
+    from_file = any(p.get("src") for p in blocks)
+    for kind, ids in marked.items():
+        for note in model.get(kind) or []:
+            if note.get("id") in ids:
+                note["anchored"] = True
+            elif from_file:
+                # In a text box, for example, which the editor does not show
+                note["elsewhere"] = not note.get("anchored")
+            elif kind == "comments":
+                at = int(note.get("block_index") or 0)
+                blk = blocks[at] if at < len(blocks) else {}
+                own = [run for p in all_paragraphs([blk]) for run in p.get("runs") or [] if run.get("text")]
+                for run in own:
+                    run["comment_ids"] = [*(run.get("comment_ids") or []), int(note.get("id") or 0)]
+                note["anchored"] = bool(own)
+
+
+def _notes_at(notes: list[dict[str, Any]] | None, places: dict[int, int]) -> list[dict[str, Any]]:
+    """Return the notes with the number of the block they are in now, without those whose text is gone."""
+    out = []
+    for note in notes or []:
+        at = places.get(int(note.get("id") or 0))
+        if at is not None:
+            out.append({**note, "block_index": at})
+        elif not note.get("anchored"):
+            out.append(note)
+    return out
+
+
 def qt_align_to_str(align: Qt.AlignmentFlag) -> str:
     if align & Qt.AlignmentFlag.AlignHCenter:
         return "center"
@@ -75,141 +214,9 @@ def qt_align_to_str(align: Qt.AlignmentFlag) -> str:
     return "left"
 
 
-def qtextdocument_to_model(
-    qdoc: QTextDocument,
-    *,
-    header_text: str = "",
-    footer_text: str = "",
-    different_first_page: bool = False,
-    first_header_text: str = "",
-    first_footer_text: str = "",
-    different_odd_even: bool = False,
-    even_header_text: str = "",
-    even_footer_text: str = "",
-    comments: list[dict[str, Any]] | None = None,
-    footnotes: list[dict[str, Any]] | None = None,
-    endnotes: list[dict[str, Any]] | None = None,
-    footnote_num_fmt: str = "",
-    page_setup: dict[str, Any] | None = None,
-    track_changes: bool = False,
-    read_only_protection: bool = False,
-    mirror_margins: bool = False,
-    auto_hyphenation: bool = False,
-    hyphenation_zone_twips: int = 0,
-    default_tab_stop_twips: int = 0,
-    page_color: str = "",
-    watermark: str = "",
-    doc_title: str = "",
-    doc_author: str = "",
-    doc_subject: str = "",
-    doc_keywords: str = "",
-    doc_category: str = "",
-    doc_description: str = "",
-    doc_status: str = "",
-    custom_props: dict[str, str] | None = None,
-    text_boxes: list[dict[str, Any]] | None = None,
-    read_only_recommended: bool = False,
-    book_fold_printing: bool = False,
-    book_fold_sheets: int = 0,
-    gutter_at_top: bool = False,
-    consecutive_hyphen_limit: int = 0,
-    do_not_hyphenate_caps: bool = False,
-    update_fields_on_open: bool = False,
-    hide_spelling_errors: bool = False,
-    hide_grammar_errors: bool = False,
-    custom_xml_parts: list[dict[str, Any]] | None = None,
-    glossary_entries: list[dict[str, Any]] | None = None,
-    view_mode: str = "",
-    zoom_percent: int = 0,
-    zoom_fit: str = "",
-    do_not_track_moves: bool = False,
-    do_not_track_formatting: bool = False,
-    no_punctuation_kerning: bool = False,
-    char_spacing_control: str = "",
-    do_not_display_page_boundaries: bool = False,
-    embed_truetype_fonts: bool = False,
-    save_subset_fonts: bool = False,
-    borders_do_not_surround_header: bool = False,
-    borders_do_not_surround_footer: bool = False,
-    rev_view_hide_ins_del: bool = False,
-    rev_view_hide_formatting: bool = False,
-    rev_view_hide_comments: bool = False,
-    decimal_symbol: str = "",
-    list_separator: str = "",
-    remove_personal_information: bool = False,
-    remove_date_and_time: bool = False,
-    print_postscript_over_text: bool = False,
-    print_forms_data: bool = False,
-    do_not_auto_compress_pictures: bool = False,
-    link_styles: bool = False,
-    print_two_on_one: bool = False,
-    proof_spelling_clean: bool = False,
-    proof_grammar_clean: bool = False,
-    drawing_grid_h_twips: int = 0,
-    drawing_grid_v_twips: int = 0,
-    display_grid_h_every: int = 0,
-    display_grid_v_every: int = 0,
-    grid_origin_not_margin: bool = False,
-    embed_system_fonts: bool = False,
-    book_fold_rev_printing: bool = False,
-    drawing_grid_h_origin_twips: int = 0,
-    drawing_grid_v_origin_twips: int = 0,
-    no_line_breaks_before: str = "",
-    no_line_breaks_after: str = "",
-    strict_first_and_last_chars: bool = False,
-    do_not_shade_form_data: bool = False,
-    save_forms_data: bool = False,
-    footnote_pos: str = "",
-    footnote_num_start: int = 0,
-    footnote_num_restart: str = "",
-    endnote_pos: str = "",
-    endnote_num_fmt: str = "",
-    endnote_num_start: int = 0,
-    endnote_num_restart: str = "",
-    theme_font_lang_latin: str = "",
-    theme_font_lang_ea: str = "",
-    theme_font_lang_bidi: str = "",
-    style_lock_theme: bool = False,
-    style_lock_qf_set: bool = False,
-    do_not_include_subdocs_in_stats: bool = False,
-    doc_company: str = "",
-    doc_manager: str = "",
-    doc_hyperlink_base: str = "",
-    compat_mode: int = 0,
-    forms_design: bool = False,
-    align_borders_and_edges: bool = False,
-    always_show_placeholder_text: bool = False,
-    click_and_type_style: str = "",
-    default_table_style: str = "",
-    document_protection_edit: str = "",
-    doc_last_modified_by: str = "",
-    doc_revision: str = "",
-    doc_created_utc: str = "",
-    doc_modified_utc: str = "",
-    doc_language: str = "",
-    doc_vars: list[tuple[str, str]] | list[list[str]] | dict[str, str] | None = None,
-    document_type: str = "",
-    save_preview_picture: bool = False,
-    auto_format_override: bool = False,
-    summary_length: int = 0,
-    do_not_validate_against_schema: bool = False,
-    save_xml_data_only: bool = False,
-    attached_template: str = "",
-    rsid_root: str = "",
-    rsids: list[str] | None = None,
-    active_writing_style_lang: str = "",
-    mail_merge_doc_type: str = "",
-    mail_merge_data_type: str = "",
-    mail_merge_query: str = "",
-    mail_merge_data_source: str = "",
-) -> dict[str, Any]:
-    """Serialize a ``QTextDocument`` into the Rust ``WordDocumentModel`` dictionary."""
+def _blocks_to_model(qdoc: QTextDocument, it: QTextFrame.iterator, media: dict[str, str]) -> list[dict[str, Any]]:
+    """Return the paragraphs and tables from ``it`` on, and add the images in them to ``media``."""
     blocks: list[dict[str, Any]] = []
-    media: dict[str, str] = {}
-    img_seq = 1
-
-    root = qdoc.rootFrame()
-    it = root.begin()
     while not it.atEnd():
         tbl = it.currentFrame()
         if isinstance(tbl, QTextTable):
@@ -251,19 +258,7 @@ def qtextdocument_to_model(
                             v_align = "bottom"
                         elif cva == QTextCharFormat.VerticalAlignment.AlignTop:
                             v_align = "top"
-                    cell_text = cell.firstCursorPosition().block().text()
-                    # Gather multi-paragraph text inside cell cleanly
-                    cur_c = cell.firstCursorPosition()
-                    end_c = cell.lastCursorPosition()
-                    parts: list[str] = []
-                    blk = cur_c.block()
-                    while blk.isValid() and blk.position() <= end_c.position():
-                        parts.append(blk.text())
-                        if blk == end_c.block():
-                            break
-                        blk = blk.next()
-                    if parts:
-                        cell_text = "\n".join(parts)
+                    content = _blocks_to_model(qdoc, cell.begin(), media)
                     is_bold = False
                     fcur = cell.firstCursorPosition()
                     # The format of the first character, which is the one after the cursor
@@ -279,7 +274,8 @@ def qtextdocument_to_model(
                         cell_align = ""
                     row_cells.append(
                         {
-                            "text": cell_text,
+                            "text": blocks_text(content),
+                            "blocks": content,
                             "bold": is_bold,
                             "italic": fc.fontItalic(),
                             "font_family": (fc.fontFamilies() or [""])[0],
@@ -383,6 +379,8 @@ def qtextdocument_to_model(
             blocks.append(
                 {
                     "kind": "table",
+                    "src": int(tf.property(SRC) or 0),
+                    "no_borders": bool(tf.property(NO_BORDERS)) and tf.border() == 0,
                     "rows": rows_data,
                     "header_row": header_row,
                     "align": tbl_align,
@@ -423,12 +421,7 @@ def qtextdocument_to_model(
             continue
 
         blk = it.currentBlock()
-        if (
-            blk.isValid()
-            and blk.blockFormat().property(FILLER_BLOCK)
-            and not blk.text()
-            and any(b.isValid() and QTextCursor(b).currentTable() for b in (blk.previous(), blk.next()))
-        ):
+        if blk.isValid() and _filler_beside_table(blk):
             it += 1
             continue
         if blk.isValid():
@@ -436,18 +429,15 @@ def qtextdocument_to_model(
             style_id = str(bf.property(0x100000 + 1) or "")
             list_kind = ""
             list_level = 0
+            numbers: dict[str, Any] = {}
             if blk.textList() is not None:
-                st = blk.textList().format().style()
-                list_kind = "numbered" if st in (
-                    QTextListFormat.Style.ListDecimal,
-                    QTextListFormat.Style.ListLowerAlpha,
-                    QTextListFormat.Style.ListLowerRoman,
-                ) else "bullet"
                 raw_lvl = bf.property(0x100000 + 21)
                 if raw_lvl is not None:
                     list_level = max(0, min(3, int(raw_lvl)))
                 else:
                     list_level = max(0, min(3, int(blk.textList().format().indent()) - 1))
+                numbers = _list_to_model(blk.textList(), list_level)
+                list_kind = numbers["list_kind"]
             page_break = bool(bf.pageBreakPolicy() & QTextBlockFormat.PageBreakFlag.PageBreak_AlwaysBefore)
 
             runs: list[dict[str, Any]] = []
@@ -459,8 +449,8 @@ def qtextdocument_to_model(
                     txt = frag.text().replace("\u2028", "\n")
                     if cf.isImageFormat():
                         im_fmt = cf.toImageFormat()
-                        name = im_fmt.name() or f"image{img_seq}.png"
-                        fname = Path(name).name or f"image{img_seq}.png"
+                        name = im_fmt.name() or f"image{len(media) + 1}.png"
+                        fname = Path(name).name or f"image{len(media) + 1}.png"
                         res = qdoc.resource(QTextDocument.ResourceType.ImageResource, QUrl(im_fmt.name()))
                         w_px = int(im_fmt.width() or 240)
                         h_px = int(im_fmt.height() or 160)
@@ -480,13 +470,13 @@ def qtextdocument_to_model(
                             if im_fmt.width() <= 0:
                                 w_px = res.width()
                                 h_px = res.height()
-                        img_seq += 1
                         runs.append(
                             {
                                 "text": "",
                                 "image_name": fname,
                                 "image_width_px": max(1, w_px),
                                 "image_height_px": max(1, h_px),
+                                "comment_ids": _ids(cf.property(COMMENT_IDS)),
                             }
                         )
                     elif txt and txt != "\ufffc":
@@ -622,8 +612,17 @@ def qtextdocument_to_model(
                                 "soft_hyphen": bool(cf.property(0x100000 + 163)),
                                 "rpr_change_author": str(cf.property(0x100000 + 164) or "").strip(),
                                 "rpr_change_date": str(cf.property(0x100000 + 165) or "").strip(),
+                                "comment_ids": _ids(cf.property(COMMENT_IDS)),
                             }
                         )
+                        for kind, key in ((FOOTNOTE_REF, "footnote_ref"), (ENDNOTE_REF, "endnote_ref")):
+                            marker = note_marker(kind, int(cf.property(kind) or 0))
+                            if cf.property(kind) and marker in txt:
+                                # Text typed next to a marker has the same format
+                                own = runs.pop()
+                                before, _, after = txt.partition(marker)
+                                parts = [{**own, "text": before}, {**own, "text": "", key: int(cf.property(kind))}]
+                                runs += [p for p in (*parts, {**own, "text": after}) if p["text"] or p.get(key)]
                         if runs[-1]["symbol_char"]:
                             runs[-1]["text"] = ""
                         elif runs[-1]["ptab_alignment"] and runs[-1]["text"] == "\t":
@@ -639,7 +638,9 @@ def qtextdocument_to_model(
                 fit += 1
 
             if not runs:
-                runs.append({"text": "", "font_family": "Calibri", "font_size_pt": 11.0})
+                cf = blk.charFormat()
+                family = (cf.fontFamilies() or ["Calibri"])[0]
+                runs.append({"text": "", "font_family": family, "font_size_pt": float(cf.fontPointSize() or 11.0)})
 
             indent_twips = max(0, int(bf.indent())) * 720
             exact_indent = int(bf.property(INDENT_TWIPS) or 0)
@@ -799,8 +800,11 @@ def qtextdocument_to_model(
                     "kind": "paragraph",
                     "style_id": style_id,
                     "align": qt_align_to_str(bf.alignment()),
+                    "src": int(bf.property(SRC) or 0),
+                    "comment_ids": _ids(bf.property(COMMENT_IDS)) if not blk.text() else [],
                     "list_kind": list_kind,
                     "list_level": list_level,
+                    **numbers,
                     "caption_kind": caption_kind,
                     "page_break_before": page_break,
                     "keep_with_next": keep_with_next,
@@ -882,6 +886,154 @@ def qtextdocument_to_model(
                 }
             )
         it += 1
+    return blocks
+
+
+def qtextdocument_to_model(
+    qdoc: QTextDocument,
+    *,
+    header_text: str = "",
+    footer_text: str = "",
+    different_first_page: bool = False,
+    first_header_text: str = "",
+    first_footer_text: str = "",
+    different_odd_even: bool = False,
+    even_header_text: str = "",
+    even_footer_text: str = "",
+    comments: list[dict[str, Any]] | None = None,
+    footnotes: list[dict[str, Any]] | None = None,
+    endnotes: list[dict[str, Any]] | None = None,
+    footnote_num_fmt: str = "",
+    page_setup: dict[str, Any] | None = None,
+    track_changes: bool = False,
+    read_only_protection: bool = False,
+    mirror_margins: bool = False,
+    auto_hyphenation: bool = False,
+    hyphenation_zone_twips: int = 0,
+    default_tab_stop_twips: int = 0,
+    page_color: str = "",
+    watermark: str = "",
+    doc_title: str = "",
+    doc_author: str = "",
+    doc_subject: str = "",
+    doc_keywords: str = "",
+    doc_category: str = "",
+    doc_description: str = "",
+    doc_status: str = "",
+    custom_props: dict[str, str] | None = None,
+    text_boxes: list[dict[str, Any]] | None = None,
+    read_only_recommended: bool = False,
+    book_fold_printing: bool = False,
+    book_fold_sheets: int = 0,
+    gutter_at_top: bool = False,
+    consecutive_hyphen_limit: int = 0,
+    do_not_hyphenate_caps: bool = False,
+    update_fields_on_open: bool = False,
+    hide_spelling_errors: bool = False,
+    hide_grammar_errors: bool = False,
+    custom_xml_parts: list[dict[str, Any]] | None = None,
+    glossary_entries: list[dict[str, Any]] | None = None,
+    view_mode: str = "",
+    zoom_percent: int = 0,
+    zoom_fit: str = "",
+    do_not_track_moves: bool = False,
+    do_not_track_formatting: bool = False,
+    no_punctuation_kerning: bool = False,
+    char_spacing_control: str = "",
+    do_not_display_page_boundaries: bool = False,
+    embed_truetype_fonts: bool = False,
+    save_subset_fonts: bool = False,
+    borders_do_not_surround_header: bool = False,
+    borders_do_not_surround_footer: bool = False,
+    rev_view_hide_ins_del: bool = False,
+    rev_view_hide_formatting: bool = False,
+    rev_view_hide_comments: bool = False,
+    decimal_symbol: str = "",
+    list_separator: str = "",
+    remove_personal_information: bool = False,
+    remove_date_and_time: bool = False,
+    print_postscript_over_text: bool = False,
+    print_forms_data: bool = False,
+    do_not_auto_compress_pictures: bool = False,
+    link_styles: bool = False,
+    print_two_on_one: bool = False,
+    proof_spelling_clean: bool = False,
+    proof_grammar_clean: bool = False,
+    drawing_grid_h_twips: int = 0,
+    drawing_grid_v_twips: int = 0,
+    display_grid_h_every: int = 0,
+    display_grid_v_every: int = 0,
+    grid_origin_not_margin: bool = False,
+    embed_system_fonts: bool = False,
+    book_fold_rev_printing: bool = False,
+    drawing_grid_h_origin_twips: int = 0,
+    drawing_grid_v_origin_twips: int = 0,
+    no_line_breaks_before: str = "",
+    no_line_breaks_after: str = "",
+    strict_first_and_last_chars: bool = False,
+    do_not_shade_form_data: bool = False,
+    save_forms_data: bool = False,
+    footnote_pos: str = "",
+    footnote_num_start: int = 0,
+    footnote_num_restart: str = "",
+    endnote_pos: str = "",
+    endnote_num_fmt: str = "",
+    endnote_num_start: int = 0,
+    endnote_num_restart: str = "",
+    theme_font_lang_latin: str = "",
+    theme_font_lang_ea: str = "",
+    theme_font_lang_bidi: str = "",
+    style_lock_theme: bool = False,
+    style_lock_qf_set: bool = False,
+    do_not_include_subdocs_in_stats: bool = False,
+    doc_company: str = "",
+    doc_manager: str = "",
+    doc_hyperlink_base: str = "",
+    compat_mode: int = 0,
+    forms_design: bool = False,
+    align_borders_and_edges: bool = False,
+    always_show_placeholder_text: bool = False,
+    click_and_type_style: str = "",
+    default_table_style: str = "",
+    document_protection_edit: str = "",
+    doc_last_modified_by: str = "",
+    doc_revision: str = "",
+    doc_created_utc: str = "",
+    doc_modified_utc: str = "",
+    doc_language: str = "",
+    doc_vars: list[tuple[str, str]] | list[list[str]] | dict[str, str] | None = None,
+    document_type: str = "",
+    save_preview_picture: bool = False,
+    auto_format_override: bool = False,
+    summary_length: int = 0,
+    do_not_validate_against_schema: bool = False,
+    save_xml_data_only: bool = False,
+    attached_template: str = "",
+    rsid_root: str = "",
+    rsids: list[str] | None = None,
+    active_writing_style_lang: str = "",
+    mail_merge_doc_type: str = "",
+    mail_merge_data_type: str = "",
+    mail_merge_query: str = "",
+    mail_merge_data_source: str = "",
+) -> dict[str, Any]:
+    """Serialize a ``QTextDocument`` into the Rust ``WordDocumentModel`` dictionary."""
+    media: dict[str, str] = {}
+    blocks = _blocks_to_model(qdoc, qdoc.rootFrame().begin(), media)
+    comment_at: dict[int, int] = {}
+    footnote_at: dict[int, int] = {}
+    endnote_at: dict[int, int] = {}
+    for i, blk in enumerate(blocks):
+        for para in all_paragraphs([blk]):
+            for cid in para.pop("comment_ids", []):
+                comment_at.setdefault(cid, i)
+            for run in para["runs"]:
+                for cid in run.get("comment_ids") or []:
+                    comment_at.setdefault(cid, i)
+                if run.get("footnote_ref"):
+                    footnote_at.setdefault(run["footnote_ref"], i)
+                if run.get("endnote_ref"):
+                    endnote_at.setdefault(run["endnote_ref"], i)
 
     ps = page_setup or {
         "width_twips": 11906,
@@ -927,9 +1079,9 @@ def qtextdocument_to_model(
         "different_odd_even": different_odd_even,
         "even_header_text": even_header_text,
         "even_footer_text": even_footer_text,
-        "comments": comments or [],
-        "footnotes": footnotes or [],
-        "endnotes": endnotes or [],
+        "comments": _notes_at(comments, comment_at),
+        "footnotes": _notes_at(footnotes, footnote_at),
+        "endnotes": _notes_at(endnotes, endnote_at),
         "footnote_num_fmt": str(footnote_num_fmt or "").strip(),
         "page_setup": ps,
         "track_changes": track_changes,
@@ -1069,8 +1221,21 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
         qdoc.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"media/{fname}"), img)
     qdoc.setProperty(ORIGINAL_MEDIA, originals)
 
+    _tie_notes(model)
+    # One change without steps to undo, or each paragraph would lay out the document again
+    undo = qdoc.isUndoRedoEnabled()
+    qdoc.setUndoRedoEnabled(False)
     cur = QTextCursor(qdoc)
-    blocks = model.get("blocks") or []
+    cur.beginEditBlock()
+    try:
+        _insert_blocks(cur, model.get("blocks") or [], {})
+    finally:
+        cur.endEditBlock()
+        qdoc.setUndoRedoEnabled(undo)
+
+
+def _insert_blocks(cur: QTextCursor, blocks: list[dict[str, Any]], file_lists: dict[tuple[int, int], QTextList]) -> None:
+    """Insert ``blocks`` at ``cur``, an empty document or table cell. ``file_lists`` are the lists so far."""
     # True while the cursor is in an empty block that no paragraph of the model has used yet
     fresh_block = True
     open_lists: dict[int, tuple[str, Any]] = {}
@@ -1102,12 +1267,18 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                 tfmt.setCellSpacing(cs_tw / 10.0)
             else:
                 tfmt.setCellSpacing(0.0)
-            tfmt.setBorder(0.8)
+            if blk.get("src"):
+                tfmt.setProperty(SRC, int(blk["src"]))
+            tfmt.setBorder(1.0)  # thinner lines are not drawn
             tfmt.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
             tbl_bdr_col = str(blk.get("border_color") or "").strip()
             tfmt.setBorderBrush(QColor(tbl_bdr_col if tbl_bdr_col.startswith("#") else "#94A3B8"))
             if tbl_bdr_col:
                 tfmt.setProperty(0x100000 + 20, tbl_bdr_col)
+            if blk.get("no_borders"):
+                tfmt.setProperty(NO_BORDERS, True)
+                tfmt.setBorder(0)
+                tfmt.setBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_None)
             banded_rows = bool(blk.get("banded_rows", False))
             if banded_rows:
                 tfmt.setProperty(0x100000 + 19, True)
@@ -1305,6 +1476,10 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                             cf.setProperty(0x100000 + 174, c_tc_dt)
                         tcell.setFormat(cf)
                     ccur = tcell.firstCursorPosition()
+                    content = cell.get("blocks") or []
+                    if content and blocks_text(content) == str(cell.get("text") or ""):
+                        _insert_blocks(ccur, content, file_lists)
+                        continue
                     cal = str(cell.get("align") or "").strip().lower()
                     if cal in ALIGN_TO_QT:
                         cbf = QTextBlockFormat(ccur.blockFormat())
@@ -1322,8 +1497,8 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                     if cell.get("color"):
                         ch.setForeground(QColor(str(cell["color"])))
                     ccur.setCharFormat(ch)
-                    ccur.insertText(str(cell.get("text") or ""))
-            cur.movePosition(QTextCursor.MoveOperation.End)
+                    ccur.insertText(str(cell.get("text") or ""), ch)
+            cur.setPosition(tbl.lastPosition() + 1)
             # Qt keeps a block after every table; the next paragraph goes there
             filler = QTextBlockFormat()
             filler.setProperty(FILLER_BLOCK, True)
@@ -1335,6 +1510,8 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
             cur.insertBlock()
         fresh_block = False
         bf = QTextBlockFormat()
+        if blk.get("src"):
+            bf.setProperty(SRC, int(blk["src"]))
         align_str = str(blk.get("align") or "left").lower()
         bf.setAlignment(ALIGN_TO_QT.get(align_str, Qt.AlignmentFlag.AlignLeft))
         style_id = str(blk.get("style_id") or "")
@@ -1585,15 +1762,15 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
 
         list_kind = str(blk.get("list_kind") or "")
         if list_kind:
+            list_id = int(blk.get("list_id") or 0)
             lf = QTextListFormat()
+            if list_id:
+                lf.setProperty(LIST_ID, list_id)
             if list_kind == "numbered":
-                num_styles = (
-                    QTextListFormat.Style.ListDecimal,
-                    QTextListFormat.Style.ListLowerAlpha,
-                    QTextListFormat.Style.ListLowerRoman,
-                    QTextListFormat.Style.ListDecimal,
-                )
-                lf.setStyle(num_styles[list_lvl])
+                outer = [file_lists.get((list_id, i)) for i in range(list_lvl)]
+                # A list is over when the outer list goes on, so these numbers stay right
+                above = [ql.format().start() + ql.count() - 1 if ql else 1 for ql in outer]
+                _numbers_like(lf, blk, list_lvl, above)
             else:
                 bul_styles = (
                     QTextListFormat.Style.ListDisc,
@@ -1606,11 +1783,20 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
             # Neighbouring items share a list, so that their numbers count up
             for lvl in [lvl for lvl in open_lists if lvl > list_lvl]:
                 del open_lists[lvl]
-            kind, qlist = open_lists.get(list_lvl, ("", None))
+            if list_id:
+                # A list of a file goes on after other paragraphs
+                for key in [key for key in file_lists if key[0] == list_id and key[1] > list_lvl]:
+                    del file_lists[key]
+                kind, qlist = list_kind, file_lists.get((list_id, list_lvl))
+            else:
+                kind, qlist = open_lists.get(list_lvl, ("", None))
             if qlist is not None and kind == list_kind:
                 qlist.add(cur.block())
             else:
-                open_lists[list_lvl] = (list_kind, cur.createList(lf))
+                qlist = cur.createList(lf)
+            open_lists[list_lvl] = (list_kind, qlist)
+            if list_id:
+                file_lists[(list_id, list_lvl)] = qlist
         else:
             open_lists.clear()
 
@@ -1631,6 +1817,8 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                     ifmt.setWidth(float(run["image_width_px"]))
                 if run.get("image_height_px"):
                     ifmt.setHeight(float(run["image_height_px"]))
+                if run.get("comment_ids"):
+                    ifmt.setProperty(COMMENT_IDS, ",".join(str(i) for i in run["comment_ids"]))
                 cur.insertImage(ifmt)
                 continue
 
@@ -1915,7 +2103,16 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                 cf.setProperty(0x100000 + 164, rpr_auth)
             if rpr_dt:
                 cf.setProperty(0x100000 + 165, rpr_dt)
-            ins_txt = str(run.get("text") or "")
+            if run.get("comment_ids"):
+                cf.setProperty(COMMENT_IDS, ",".join(str(i) for i in run["comment_ids"]))
+            # A new line inside the paragraph
+            ins_txt = str(run.get("text") or "").replace("\n", "\u2028")
+            for kind, key in ((FOOTNOTE_REF, "footnote_ref"), (ENDNOTE_REF, "endnote_ref")):
+                if run.get(key):
+                    ins_txt = note_marker(kind, int(run[key]))
+                    cf.setProperty(kind, int(run[key]))
+                    cf.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
+                    cf.setForeground(QColor("#185ABD" if kind == FOOTNOTE_REF else "#7C3AED"))
             if sym_char and not ins_txt:
                 _sym_glyphs = {"F0FC": "✓", "F0FB": "✗", "F0AB": "★", "F06C": "●", "F076": "❖", "F0E0": "➔"}
                 ins_txt = _sym_glyphs.get(sym_char, "❖")
@@ -1937,4 +2134,7 @@ def model_to_qtextdocument(model: dict[str, Any], qdoc: QTextDocument) -> None:
                 ins_txt = "\u200B"
             elif soft_hy and not ins_txt:
                 ins_txt = "\u00AD"
-            cur.insertText(ins_txt, cf)
+            if ins_txt:
+                cur.insertText(ins_txt, cf)
+            else:
+                cur.setBlockCharFormat(cf)

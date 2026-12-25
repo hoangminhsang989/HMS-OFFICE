@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import base64
+import json
 import math
 from math import cos, pi, sin
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QLocale, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
@@ -32,6 +34,8 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QHBoxLayout,
     QInputDialog,
+    QLineEdit,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -39,6 +43,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import hms_office_core
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.ppoint.slide_look import (
     Paragraph,
@@ -56,6 +61,36 @@ from hms_office.ppoint.slide_look import (
     tinted_picture,
     wrap_paragraphs,
 )
+
+
+def takes_text(el: dict[str, Any] | None) -> bool:
+    """Whether the text of an element can be edited as one text."""
+    kind = str((el or {}).get("kind") or "")
+    return bool(el) and kind not in ("image", "line", "object", "table", "chart", "audio", "video") and "connector" not in kind
+
+
+def number_text(value: float, point: str = ".") -> str:
+    value = float(value)
+    return str(int(value)) if value.is_integer() and abs(value) < 1e15 else repr(value).replace(".", point)
+
+
+def read_number(text: str, point: str = ".") -> float:
+    """A number as people type it, such as ``1.234.567,5``; ``point`` is the decimal mark of the computer.
+
+    Raises ValueError for other text.
+    """
+    s = "".join(text.split())
+    if not s:
+        return 0.0
+    marks = [c for c in s if c in ".,"]
+    if len(set(marks)) == 2:
+        s = s.replace(marks[0], "")
+    elif marks and (len(marks) > 1 or marks[0] != point) and re.fullmatch(r"[-+]?\d{1,3}([.,]\d{3})+", s):
+        s = s.replace(marks[0], "")
+    value = float(s.replace(",", "."))
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
 
 
 _HANDLE_NAMES = ("tl", "t", "tr", "r", "br", "b", "bl", "l")
@@ -545,10 +580,12 @@ def paint_slide(
     guides: list[dict[str, Any]] | None = None,
     elements_only: bool = False,
     looks: dict[str, Any] | None = None,
+    show_comments: bool = False,
 ) -> None:
     """Render a slide into ``target_rect`` with HiDPI vector precision.
 
     ``looks`` are those of the presentation, with what the design puts below the slides.
+    ``show_comments`` marks the comments, which only the person who edits should see.
     """
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -570,10 +607,7 @@ def paint_slide(
 
     bg_picture = QImage()
     if slide.get("bg_image_name"):
-        try:
-            bg_picture = QImage.fromData(base64.b64decode(media.get(str(slide["bg_image_name"]), "")))
-        except ValueError:
-            pass
+        bg_picture = tinted_picture(media.get(str(slide["bg_image_name"]), ""), ())
     bg = QColor(str(slide.get("bg_color") or "#FFFFFF"))
     bg_pat = str(slide.get("bg_pattern") or "").strip()
     bg_end_s = str(slide.get("bg_gradient_end") or "").strip()
@@ -924,7 +958,7 @@ def paint_slide(
             b64 = media.get(str(el.get("image_name") or ""), "")
             if b64:
                 try:
-                    im = QImage.fromData(base64.b64decode(b64))
+                    im = tinted_picture(b64, ())
                     if not im.isNull():
                         im = _apply_image_color_effects(im, el)
                         cl = max(0.0, min(0.49, float(el.get("crop_left", 0.0) or 0.0)))
@@ -3829,7 +3863,7 @@ def paint_slide(
         if show_num:
             p.drawText(QRectF(slide_w - 96.0, hf_y, 72.0, 22.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(slide_number))
 
-    for cm in slide.get("comments") or []:
+    for cm in (slide.get("comments") or []) if show_comments else []:
         cx_cm = max(8.0, min(slide_w - 30.0, float(cm.get("x_pt", 100.0) or 100.0)))
         cy_cm = max(8.0, min(slide_h - 30.0, float(cm.get("y_pt", 80.0) or 80.0)))
         pin = QRectF(cx_cm, cy_cm, 24.0, 20.0)
@@ -3950,6 +3984,7 @@ class SlideCanvasWidget(QWidget):
         self._selected_id: str | None = None
         self._drag_mode: str = ""
         self._drag_origin = QPointF()
+        self._dragged = False
         self._orig_geom = (0.0, 0.0, 0.0, 0.0)
         self.surround_bg = QColor("#E2E8F0")
         self.frame_border = QColor("#CBD5E1")
@@ -4024,6 +4059,7 @@ class SlideCanvasWidget(QWidget):
             slide_number=self._slide_number,
             guides=self._guides,
             looks=self._looks,
+            show_comments=True,
         )
         p.setPen(QPen(self.frame_border, 1.0))
         p.drawRect(cr)
@@ -4052,7 +4088,7 @@ class SlideCanvasWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and not self.read_only and sel is not None:
             handle = self._hit_handle(pt, sel)
             if handle:
-                self.mutation_starting.emit()
+                self._dragged = False
                 self._drag_mode = f"resize:{handle}"
                 self._drag_origin = pt
                 self._orig_geom = (float(sel["x_pt"]), float(sel["y_pt"]), float(sel["w_pt"]), float(sel["h_pt"]))
@@ -4067,7 +4103,7 @@ class SlideCanvasWidget(QWidget):
         self._selected_id = str(hit["id"]) if hit is not None else None
         self.element_selected.emit(hit)
         if event.button() == Qt.MouseButton.LeftButton and hit is not None and not self.read_only:
-            self.mutation_starting.emit()
+            self._dragged = False
             self._drag_mode = "move"
             self._drag_origin = pt
             self._orig_geom = (float(hit["x_pt"]), float(hit["y_pt"]), float(hit["w_pt"]), float(hit["h_pt"]))
@@ -4113,6 +4149,13 @@ class SlideCanvasWidget(QWidget):
         pt = self._to_slide_pt(event.position())
         dx = pt.x() - self._drag_origin.x()
         dy = pt.y() - self._drag_origin.y()
+        if not self._dragged:
+            # A click often moves the mouse a little
+            scale = self._canvas_rect().width() / max(1.0, self._slide_w)
+            if math.hypot(dx, dy) * scale < 3.0:
+                return
+            self._dragged = True
+            self.mutation_starting.emit()
         ox, oy, ow, oh = self._orig_geom
         if self._drag_mode == "move":
             nx = max(0.0, min(self._slide_w - 20.0, ox + dx))
@@ -4148,7 +4191,9 @@ class SlideCanvasWidget(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._drag_mode:
             self._drag_mode = ""
-            self.slide_mutated.emit()
+            if self._dragged:
+                self._dragged = False
+                self.slide_mutated.emit()
 
     def edit_table_dialog(self, el: dict[str, Any]) -> bool:
         """Open an interactive table editor dialog for a PowerPoint table element."""
@@ -4164,15 +4209,39 @@ class SlideCanvasWidget(QWidget):
             for ci in range(ncols):
                 tbl.setItem(ri, ci, QTableWidgetItem(str(row[ci] if ci < len(row) else "")))
         vl.addWidget(tbl, 1)
+        # The old place of each row and column, or None for a new one
+        old_rows: list[int | None] = list(range(len(rows)))
+        old_cols: list[int | None] = list(range(ncols))
+
+        def add_row() -> None:
+            tbl.insertRow(tbl.rowCount())
+            old_rows.append(None)
+
+        def add_col() -> None:
+            tbl.insertColumn(tbl.columnCount())
+            old_cols.append(None)
+
+        def del_row() -> None:
+            if tbl.rowCount() > 1:
+                at = tbl.currentRow() if tbl.currentRow() >= 0 else tbl.rowCount() - 1
+                del old_rows[at]
+                tbl.removeRow(at)
+
+        def del_col() -> None:
+            if tbl.columnCount() > 1:
+                at = tbl.currentColumn() if tbl.currentColumn() >= 0 else tbl.columnCount() - 1
+                del old_cols[at]
+                tbl.removeColumn(at)
+
         ctrl = QHBoxLayout()
         b_add_r = QPushButton(tr("+ Hàng", "+ Row", "+ 행", lang=lang), dlg)
-        b_add_r.clicked.connect(lambda: tbl.insertRow(tbl.rowCount()))
+        b_add_r.clicked.connect(add_row)
         b_del_r = QPushButton(tr("- Hàng", "- Row", "- 행", lang=lang), dlg)
-        b_del_r.clicked.connect(lambda: tbl.removeRow(tbl.currentRow() if tbl.currentRow() >= 0 else tbl.rowCount() - 1) if tbl.rowCount() > 1 else None)
+        b_del_r.clicked.connect(del_row)
         b_add_c = QPushButton(tr("+ Cột", "+ Col", "+ 열", lang=lang), dlg)
-        b_add_c.clicked.connect(lambda: tbl.insertColumn(tbl.columnCount()))
+        b_add_c.clicked.connect(add_col)
         b_del_c = QPushButton(tr("- Cột", "- Col", "- 열", lang=lang), dlg)
-        b_del_c.clicked.connect(lambda: tbl.removeColumn(tbl.currentColumn() if tbl.currentColumn() >= 0 else tbl.columnCount() - 1) if tbl.columnCount() > 1 else None)
+        b_del_c.clicked.connect(del_col)
         for b in (b_add_r, b_del_r, b_add_c, b_del_c):
             ctrl.addWidget(b)
         ctrl.addStretch(1)
@@ -4185,21 +4254,146 @@ class SlideCanvasWidget(QWidget):
             new_rows: list[list[str]] = []
             for ri in range(tbl.rowCount()):
                 new_rows.append([tbl.item(ri, ci).text() if tbl.item(ri, ci) else "" for ci in range(tbl.columnCount())])
+            if new_rows == rows and old_rows == list(range(len(rows))):
+                return False
             self.mutation_starting.emit()
+            # The formats and merged cells move with their rows and columns
+            after = json.loads(hms_office_core.ppt_edit_table_json(json.dumps(el), old_rows, old_cols, new_rows))
             el["table_rows"] = new_rows
+            el["h_pt"] = after["h_pt"]
+            for name in ("table_cell_styles", "table_merges", "table_col_widths_pt", "source_frame"):
+                if after.get(name):
+                    el[name] = after[name]
+                else:
+                    el.pop(name, None)
             self.slide_mutated.emit()
             self.update()
             return True
         return False
 
+    def edit_chart_dialog(self, el: dict[str, Any]) -> bool:
+        """Edit the title, categories, series names and numbers of a chart, laid out as in a worksheet."""
+        lang = getattr(self.window(), "_lang", None) or get_suite_language()
+        chart = el.get("chart") or {}
+        series = list(chart.get("series") or [])
+        cats = [str(c) for c in chart.get("categories") or []]
+        point = QLocale.system().decimalPoint()
+        n_rows = max([1, len(cats), *(len(s.get("values") or []) for s in series)])
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr("Dữ liệu biểu đồ", "Chart Data", "차트 데이터", lang=lang))
+        dlg.resize(560, 380)
+        vl = QVBoxLayout(dlg)
+        title = QLineEdit(str(chart.get("title") or ""), dlg)
+        title.setPlaceholderText(tr("Tiêu đề biểu đồ", "Chart title", "차트 제목", lang=lang))
+        vl.addWidget(title)
+        tbl = QTableWidget(n_rows + 1, len(series) + 1, dlg)
+        corner = QTableWidgetItem("")
+        corner.setFlags(Qt.ItemFlag.NoItemFlags)
+        tbl.setItem(0, 0, corner)
+        for r, cat in enumerate(cats, start=1):
+            tbl.setItem(r, 0, QTableWidgetItem(cat))
+        for c, ser in enumerate(series, start=1):
+            tbl.setItem(0, c, QTableWidgetItem(str(ser.get("name") or "")))
+            for r, value in enumerate(ser.get("values") or [], start=1):
+                tbl.setItem(r, c, QTableWidgetItem(number_text(value, point)))
+        vl.addWidget(tbl, 1)
+        old_series: list[int | None] = list(range(len(series)))
+
+        def add_series() -> None:
+            tbl.insertColumn(tbl.columnCount())
+            old_series.append(None)
+
+        def del_series() -> None:
+            if tbl.columnCount() > 2:
+                at = tbl.currentColumn() if tbl.currentColumn() > 0 else tbl.columnCount() - 1
+                del old_series[at - 1]
+                tbl.removeColumn(at)
+
+        def del_row() -> None:
+            if tbl.rowCount() > 2:
+                tbl.removeRow(tbl.currentRow() if tbl.currentRow() > 0 else tbl.rowCount() - 1)
+
+        ctrl = QHBoxLayout()
+        for text, act in (
+            (tr("+ Hàng", "+ Row", "+ 행", lang=lang), lambda: tbl.insertRow(tbl.rowCount())),
+            (tr("- Hàng", "- Row", "- 행", lang=lang), del_row),
+            (tr("+ Chuỗi số liệu", "+ Series", "+ 계열", lang=lang), add_series),
+            (tr("- Chuỗi số liệu", "- Series", "- 계열", lang=lang), del_series),
+        ):
+            button = QPushButton(text, dlg)
+            button.setAutoDefault(False)
+            button.clicked.connect(act)
+            ctrl.addWidget(button)
+        ctrl.addStretch(1)
+        vl.addLayout(ctrl)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dlg)
+        vl.addWidget(btns)
+
+        def cell(r: int, c: int) -> str:
+            item = tbl.item(r, c)
+            return item.text() if item else ""
+
+        new: dict[str, Any] = {}
+
+        def accept() -> None:
+            rows = range(1, tbl.rowCount())
+            new["title"] = title.text().strip()
+            new["categories"] = [cell(r, 0) for r in rows]
+            new["series"] = []
+            for c, old in enumerate(old_series, start=1):
+                ser = dict(series[old]) if old is not None else {}
+                ser["name"] = cell(0, c)
+                ser["values"] = []
+                # Some programs leave the numbers out of the chart; without an entry they stay as they are
+                blank = not any(cell(r, c).strip() for r in rows) and old is not None and not series[old].get("values")
+                for r in [] if blank else rows:
+                    try:
+                        ser["values"].append(read_number(cell(r, c), point))
+                    except ValueError:
+                        tbl.setCurrentCell(r, c)
+                        QMessageBox.warning(
+                            dlg,
+                            dlg.windowTitle(),
+                            tr(f"“{cell(r, c)}” không phải là số.", f"“{cell(r, c)}” is not a number.", f"“{cell(r, c)}”은(는) 숫자가 아닙니다.", lang=lang),
+                        )
+                        return
+                if ser.get("x_values"):
+                    try:
+                        ser["x_values"] = [read_number(v, point) for v in new["categories"]]
+                    except ValueError:
+                        ser["x_values"] = [float(i) for i in rows]
+                if ser.get("bubble_sizes"):
+                    ser["bubble_sizes"] = (list(ser["bubble_sizes"]) + [1.0] * len(rows))[: len(rows)]
+                new["series"].append(ser)
+            dlg.accept()
+
+        btns.accepted.connect(accept)
+        btns.rejected.connect(dlg.reject)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not new:
+            return False
+        if not any(new["categories"]) and not cats:
+            new["categories"] = []
+        if all(new[k] == (chart.get(k) or type(new[k])()) for k in new):
+            return False
+        self.mutation_starting.emit()
+        el["chart"] = {**chart, **new}
+        self.slide_mutated.emit()
+        self.update()
+        return True
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self.read_only or self._selected_id is None:
             return
         el = self._find_el(self._selected_id)
-        if el is None or el.get("kind") in ("image", "line", "object"):
-            return
-        if el.get("kind") == "table":
+        # The second click opens a dialog, so nothing is dragged
+        self._drag_mode = ""
+        if el is not None and el.get("kind") == "table":
             self.edit_table_dialog(el)
+            return
+        if el is not None and el.get("kind") == "chart":
+            self.edit_chart_dialog(el)
+            return
+        if not takes_text(el):
             return
         lang = getattr(self.window(), "_lang", None) or get_suite_language()
         txt, ok = QInputDialog.getMultiLineText(
@@ -4247,6 +4441,7 @@ class SlideShowWindow(QWidget):
         self._laser_mode = False
         self._laser_pos: QPointF | None = None
         self.last_opened_url: str = ""
+        self._notice = ""
         self._started_ts = time.monotonic()
         self._clock_timer = QTimer(self)
         self._clock_timer.setInterval(1000)
@@ -4429,7 +4624,7 @@ class SlideShowWindow(QWidget):
             f"슬라이드 {self._idx + 1}/{max(1, len(slides))}  •  {mm:02d}:{ss:02d}   [←/→/N/P 이동 | B 검정 | W 흰색 | S 노트 | L 레이저 | E 지우기 | ESC 종료]",
             lang=lang,
         )
-        p.drawText(16, self.height() - 14, hint)
+        p.drawText(16, self.height() - 14, self._notice or hint)
         p.end()
 
     def goto_slide(self, new_idx: int) -> None:
@@ -4440,6 +4635,7 @@ class SlideShowWindow(QWidget):
         if clamped != self._idx:
             old = self._idx
             self._idx = clamped
+            self._notice = ""
             self._curtain = ""
             self._pen_strokes.clear()
             self._begin_transition(old, clamped)
@@ -4474,12 +4670,11 @@ class SlideShowWindow(QWidget):
             self.next_slide()
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_Backspace, Qt.Key.Key_PageUp, Qt.Key.Key_P):
             self.prev_slide()
-        elif k == Qt.Key.Key_Home:
-            self.goto_slide(0)
-        elif k == Qt.Key.Key_End:
-            slides = self._deck.get("slides") or []
-            if slides:
-                self.goto_slide(len(slides) - 1)
+        elif k in (Qt.Key.Key_Home, Qt.Key.Key_End):
+            last = len(self._deck.get("slides") or []) - 1
+            found = self._find_visible_index(0, 1) if k == Qt.Key.Key_Home else self._find_visible_index(last, -1)
+            if found is not None:
+                self.goto_slide(found)
         elif k in (Qt.Key.Key_B, Qt.Key.Key_Period):
             self._curtain = "" if self._curtain == "black" else "black"
             self._schedule_auto_advance()
@@ -4537,7 +4732,6 @@ class SlideShowWindow(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             url = self._hit_hyperlink_at(event.position())
             if url:
-                self.last_opened_url = url
                 low = url.strip().lower()
                 slide_num: int | None = None
                 if low.startswith("slide:"):
@@ -4551,9 +4745,21 @@ class SlideShowWindow(QWidget):
                     except ValueError:
                         slide_num = None
                 if slide_num is not None and slide_num >= 1:
+                    self.last_opened_url = url
                     self.goto_slide(slide_num - 1)
-                else:
+                elif QUrl(url).scheme().lower() in ("http", "https", "mailto"):
+                    self.last_opened_url = url
                     QDesktopServices.openUrl(QUrl(url))
+                else:
+                    # A link to a file can start a program, and anyone can have made the presentation
+                    lang = getattr(self.parent(), "_lang", None) or get_suite_language()
+                    self._notice = tr(
+                        f"Không mở liên kết này vì không phải trang web hay email: {url}",
+                        f"This link is not opened because it is not a web page or email: {url}",
+                        f"웹 페이지나 이메일이 아니어서 이 링크를 열지 않습니다: {url}",
+                        lang=lang,
+                    )
+                    self.update()
                 return
             self.next_slide()
         elif event.button() == Qt.MouseButton.RightButton:

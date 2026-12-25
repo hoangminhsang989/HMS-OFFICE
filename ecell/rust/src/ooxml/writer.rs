@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs;
 use std::io::{Cursor, Seek, Write};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -195,7 +194,7 @@ pub fn write_xlsx_path_with_password(
         Some(pw) if !pw.is_empty() => crate::crypto::encrypt_offcrypto_agile_xlsx(&plain, pw)?,
         _ => plain,
     };
-    fs::write(path, out)?;
+    crate::safe_write::write_file(path, &out)?;
     Ok(())
 }
 

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "hms-office"
-version = "0.1.1"
+version = "0.1.2"
 description = "HMS-ESUITE unified productivity suite (HMS-EDOC, HMS-ESHOW, HMS-EMAIL, HMS-EDATA, HMS-EPRINT, HMS-ENOTE, HMS-ECELL Hub)"
 requires-python = ">=3.10"
 dependencies = [

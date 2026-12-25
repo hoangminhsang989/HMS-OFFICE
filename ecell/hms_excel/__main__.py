@@ -222,14 +222,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     persist_dir = runtime_paths.data_dir if (runtime_paths.portable or not args.smoke) else None
     window = ExcelMainWindow(user_data_dir=persist_dir, runtime_paths=runtime_paths)
     if args.file:
-        window.open_file(args.file)
+        try:
+            window.open_file(args.file)
+        except (OSError, ValueError) as exc:
+            window.report_open_error(args.file, exc)
     t_win = time.perf_counter()
 
     window.show()
     app.processEvents()
     t_show = time.perf_counter()
 
-    if not args.smoke and not args.file:
+    if not args.smoke and (not args.file or window.bridge.current_file_path is None):
         window.check_and_offer_autorecover()
 
     if args.profile_boot:

@@ -95,6 +95,7 @@ from hms_excel.ui.formula_editing import (
 if TYPE_CHECKING:
     from hms_excel.ui.charts.chart_renderer import ChartHitTarget
 from hms_excel.ui import theme as _ui_theme
+from hms_excel.ui.user_entry import formula_from_user, is_date_format
 from hms_excel.ui.mini_toolbar import MiniFormattingToolbar
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
@@ -1344,7 +1345,7 @@ class GridCanvas(QWidget):
         (ur0, _), (ur1, _) = bounds
         merges = self._bridge.merged_ranges()
         max_w = 0.0
-        for r, _c, display, _num, sid, _color, _kind in self._bridge.iter_styled_cells(ur0, c, ur1, c):
+        for r, _c, display, _num, sid, _color, _kind in self._bridge.iter_shown_cells(ur0, c, ur1, c):
             if not display:
                 continue
             in_wide_merge = any(
@@ -1378,7 +1379,7 @@ class GridCanvas(QWidget):
             return DEFAULT_ROW_HEIGHT
         (_, uc0), (_, uc1) = bounds
         max_h = 0.0
-        for _r, c, display, _num, sid, _color, _kind in self._bridge.iter_styled_cells(r, uc0, r, uc1):
+        for _r, c, display, _num, sid, _color, _kind in self._bridge.iter_shown_cells(r, uc0, r, uc1):
             style = self._get_style(sid)
             font = self._qfont_for_style(style, zoom=1.0)
             fm = QFontMetricsF(font)
@@ -1853,7 +1854,10 @@ class GridCanvas(QWidget):
         return self._bridge.find_invalid_cells()
 
     def _validate_before_commit(self, r: int, c: int, text: str) -> bool:
-        res = self._bridge.validate_cell_input(r, c, text)
+        entry = self._bridge.interpret_user_text(r, c, text)
+        res = self._bridge.validate_cell_input(
+            r, c, f"'{entry.raw}" if entry.as_text else entry.raw
+        )
         if res.get("valid", True) or not res.get("show_error", True):
             return True
         self._last_validation_alert = res
@@ -2023,10 +2027,24 @@ class GridCanvas(QWidget):
         self.update()
 
     def _set_cell_user_input(self, r: int, c: int, text: str) -> None:
-        if self._bridge.get_r1c1_mode():
-            self._bridge.set_cell_input_r1c1(r, c, text)
-        else:
-            self._bridge.set_cell_input(r, c, text)
+        with self._bridge.undo_group("Edit Cell"):
+            self._bridge.enter_user_texts([(r, c, text)])
+            self._widen_for_number(r, c)
+
+    def _widen_for_number(self, r: int, c: int) -> None:
+        """Excel widens a column of the standard width when a number typed in it would show ####."""
+        shown = self._bridge.get_cell_display(r, c)
+        if not shown or shown.strip("#") or self._bridge.get_col_width(c) != DEFAULT_COL_WIDTH:
+            return
+        if self._bridge.get_cell_value(r, c) == shown:
+            return
+        try:
+            self._bridge.set_col_width(c, 600.0)
+        except ValueError:
+            return
+        font = self._qfont_for_style(self._bridge.get_cell_style(r, c), zoom=1.0)
+        width = QFontMetricsF(font).horizontalAdvance(self._bridge.get_cell_display(r, c)) + 12.0
+        self._bridge.set_col_width(c, max(DEFAULT_COL_WIDTH, min(600.0, math.ceil(width))))
 
     def _commit_cell_text(self, r: int, c: int, text: str) -> None:
         if "\n" in text and not text.startswith("="):
@@ -2142,6 +2160,34 @@ class GridCanvas(QWidget):
         """Return quoted tab/newline-separated display values for the primary selection."""
         return self._bridge.copy_selection_tsv(self.selection_range())
 
+    def _paste_repeat(self, rows: int, cols: int) -> tuple[int, int]:
+        """How often a copied block fits ``(down, across)`` in the selection, as Excel fills it."""
+        ranges = self._bridge.selection_ranges()
+        if len(ranges) != 1:
+            return 1, 1
+        r0, c0, r1, c1 = self.selection_range()
+        n_rows, n_cols = r1 - r0 + 1, c1 - c0 + 1
+        if n_rows * n_cols > 200_000 or n_rows % rows or n_cols % cols:
+            return 1, 1
+        merge = self._bridge.merge_containing(r0, c0)
+        if merge is not None and tuple(merge[:4]) == (r0, c0, r1, c1):
+            return 1, 1
+        return n_rows // rows, n_cols // cols
+
+    def _paste_snapshot(
+        self, snap: dict[str, Any], *, transpose: bool = False, **options: Any
+    ) -> tuple[int, int, int, int] | None:
+        start_r, start_c = self.active_cell()
+        repeat = (1, 1)
+        if snap.get("mode") != "cut" and "rows" in snap and "cols" in snap:
+            rows, cols = int(snap["rows"]), int(snap["cols"])
+            repeat = self._paste_repeat(*((cols, rows) if transpose else (rows, cols)))
+            if repeat != (1, 1):
+                start_r, start_c = self.selection_range()[:2]
+        return self._bridge.apply_rich_paste(
+            snap, start_r, start_c, transpose=transpose, repeat=repeat, **options
+        )
+
     def paste_tsv(self, text: str) -> None:
         """Paste UTF-8 TSV text starting at ``active_cell()``, clipping at Excel bounds."""
         rows = parse_tsv(text)
@@ -2152,6 +2198,12 @@ class GridCanvas(QWidget):
         if start_r >= MAX_ROWS or start_c >= MAX_COLS:
             return
 
+        width = max(len(cells) for cells in rows)
+        down, across = self._paste_repeat(len(rows), width)
+        if (down, across) != (1, 1):
+            start_r, start_c = self.selection_range()[:2]
+            rows = [(cells + [""] * (width - len(cells))) * across for cells in rows] * down
+
         max_r = start_r
         max_c = start_c
         edits: list[tuple[int, int, str]] = []
@@ -2160,6 +2212,8 @@ class GridCanvas(QWidget):
             r = start_r + dr
             if r >= MAX_ROWS:
                 break
+            if down > 1 and self._bridge.is_row_filter_hidden(r):
+                continue
             for dc, cell_text in enumerate(cells):
                 c = start_c + dc
                 if c >= MAX_COLS:
@@ -2170,7 +2224,7 @@ class GridCanvas(QWidget):
 
         if edits:
             try:
-                self._bridge.set_range_inputs(edits)
+                self._bridge.enter_user_texts(edits, label="Paste")
             except ValueError as exc:
                 self.status_notice.emit(str(exc))
                 return
@@ -2297,10 +2351,9 @@ class GridCanvas(QWidget):
         """Paste internal rich snapshot (moving on Cut, shifting formulas) or external TSV."""
         global _GLOBAL_CLIPBOARD_SNAPSHOT
         snap, clip_text = self._resolve_clipboard_snapshot()
-        start_r, start_c = self.active_cell()
         if snap is not None and not snap.get("too_large"):
             try:
-                rect = self._bridge.apply_rich_paste(snap, start_r, start_c, paste_mode="all")
+                rect = self._paste_snapshot(snap, paste_mode="all")
             except ValueError as exc:
                 self.status_notice.emit(str(exc))
                 return False
@@ -2375,12 +2428,9 @@ class GridCanvas(QWidget):
                 "external": True,
             }
 
-        start_r, start_c = self.active_cell()
         try:
-            rect = self._bridge.apply_rich_paste(
+            rect = self._paste_snapshot(
                 snap,
-                start_r,
-                start_c,
                 paste_mode=paste_mode,
                 operation=operation,
                 skip_blanks=skip_blanks,
@@ -2468,6 +2518,11 @@ class GridCanvas(QWidget):
         dst_list = list(dst_indices)
         if not dst_list:
             return True
+        up = dst_list[0] < src_start
+        if vertical:
+            dst_list = [r for r in dst_list if not self._bridge.is_row_filter_hidden(r)]
+            if not dst_list:
+                return True
         dr0, dr1 = (min(dst_list), max(dst_list)) if vertical else (r0, r1)
         dc0, dc1 = (c0, c1) if vertical else (min(dst_list), max(dst_list))
         for mr0, mc0, mr1, mc1 in self._bridge.merged_ranges():
@@ -2484,7 +2539,7 @@ class GridCanvas(QWidget):
             for dr, dc, _d, _n, sid, _clr, _k in self._bridge.iter_styled_cells(dr0, dc0, dr1, dc1)
         }
         style_coords: dict[int, list[tuple[int, int]]] = {}
-        dst_offsets = [dst - src_start for dst in dst_list]
+        dst_offsets = [-i - 1 if up else src_span + i for i in range(len(dst_list))]
 
         for fixed in outer_range:
             src_coords = (
@@ -2500,12 +2555,18 @@ class GridCanvas(QWidget):
                 )
                 for sr, sc in src_coords
             ]
+            if not vertical and self._bridge.is_row_filter_hidden(fixed):
+                continue
+            first_fmt = str(self._bridge.get_cell_style(*src_coords[0]).get("num_format") or "")
             series_vals = resolve_series_fill_values(
-                src_items, dst_offsets, invert_copy_series=invert_copy_series
+                src_items,
+                dst_offsets,
+                invert_copy_series=invert_copy_series,
+                is_date=is_date_format(first_fmt) and bool(re.search(r"[yd]", first_fmt, re.I)),
             )
             for idx_pos, dst in enumerate(dst_list):
                 dst_r, dst_c = (dst, fixed) if vertical else (fixed, dst)
-                src_idx = src_start + ((dst - src_start) % src_span)
+                src_idx = src_start + (dst_offsets[idx_pos] % src_span)
                 src_r, src_c = (src_idx, fixed) if vertical else (fixed, src_idx)
                 s_sid = src_sids.get((src_r, src_c), 0)
                 if s_sid != dst_sids.get((dst_r, dst_c), 0):
@@ -2602,6 +2663,8 @@ class GridCanvas(QWidget):
             raw = self._bridge.get_cell_raw(src_r, src_c)
             for dst in dst_indices:
                 dst_r, dst_c = (dst, fixed) if vertical else (fixed, dst)
+                if self._bridge.is_row_filter_hidden(dst_r):
+                    continue
                 val = (
                     core_shift_formula(raw, dst_r - src_r, dst_c - src_c)
                     if raw.startswith("=")
@@ -3354,6 +3417,8 @@ class GridCanvas(QWidget):
                         self.update()
                         return
             for rr in range(nr0, nr1 + 1):
+                if (nr0, nc0) != (nr1, nc1) and self._bridge.is_row_filter_hidden(rr):
+                    continue
                 for cc in range(nc0, nc1 + 1):
                     m = self._bridge.merge_containing(rr, cc)
                     if m is not None and (rr, cc) != (m[0], m[1]):
@@ -3374,6 +3439,8 @@ class GridCanvas(QWidget):
             return
 
         is_formula = text.startswith("=")
+        if is_formula:
+            text = formula_from_user(text)
         if is_formula and self._bridge.get_r1c1_mode():
             edits = [
                 (rr, cc, r1c1_formula_to_a1_py(text, rr, cc))
@@ -3386,7 +3453,10 @@ class GridCanvas(QWidget):
             ]
         try:
             with self._bridge.undo_group("Batch Entry"):
-                self._bridge.set_range_inputs(edits)
+                if is_formula:
+                    self._bridge.set_range_inputs(edits)
+                else:
+                    self._bridge.enter_user_texts(edits)
                 if "\n" in text and not is_formula:
                     prot = self._bridge.get_protection_status()
                     protected = bool(prot.get("sheet_protected", False))
@@ -3668,6 +3738,18 @@ class GridCanvas(QWidget):
             if tv.get("bold") and eff_style is style and not style["font"].get("bold"):
                 eff_font = {**style["font"], "bold": True}
                 eff_style = {**style, "font": eff_font}
+        if (
+            get_palette().is_dark
+            and not (eff_color or 0) & 0xFFFFFF
+            and (
+                cf_vis is None
+                or (cf_vis.get("fill_fg_rgb") is None and cf_vis.get("color_scale_rgb") is None)
+            )
+            and (tv is None or tv.get("fill_rgb") is None)
+            and str(style.get("fill", {}).get("pattern", "none")).lower() == "none"
+        ):
+            # Automatic (black) text on the dark sheet background.
+            eff_color = int(get_palette().cell_text.lstrip("#"), 16)
         return draw_text, eff_style, eff_color, text_rect
 
     @staticmethod
@@ -3723,7 +3805,7 @@ class GridCanvas(QWidget):
         hover_patch = self._hover_style_preview
         hover_ranges = self._bridge.selection_ranges() if hover_patch else []
 
-        styled_entries = self._bridge.iter_styled_cells(vr0, vc0, vr1, vc1)
+        styled_entries = self._bridge.iter_shown_cells(vr0, vc0, vr1, vc1)
         styled_map = {
             (r, c): (disp, num_val, sid, color_rgb, kind)
             for r, c, disp, num_val, sid, color_rgb, kind in styled_entries
@@ -3979,7 +4061,7 @@ class GridCanvas(QWidget):
         for mr0, mc0, mr1, mc1 in vis_merges:
             anchor_entry = styled_map.get((mr0, mc0))
             if anchor_entry is None:
-                entries = self._bridge.iter_styled_cells(mr0, mc0, mr0, mc0)
+                entries = self._bridge.iter_shown_cells(mr0, mc0, mr0, mc0)
                 if not entries:
                     continue
                 _, _, display, _num_val, sid, color_rgb, value_kind = entries[0]
@@ -7072,6 +7154,8 @@ class GridCanvas(QWidget):
             for r, c, _disp, _num in self._bridge.iter_non_empty_cells(ir0, ic0, ir1, ic1):
                 if (r, c) not in seen:
                     seen.add((r, c))
+                    if (r0, c0) != (r1, c1) and self._bridge.is_row_filter_hidden(r):
+                        continue
                     edits.append((r, c, ""))
         if edits:
             try:

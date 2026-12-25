@@ -4,6 +4,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use quick_xml::events::Event;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -13,7 +14,8 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-use crate::ppt_inherit::{self, Deck};
+use crate::ppt_frame::{self, PptFrame};
+use crate::ppt_inherit::{self, clean, Deck};
 use crate::ppt_keep::{self, PptGroup, PptTemplatePart};
 use crate::ppt_look::{self, PptBackdrop, PptLook};
 use crate::ppt_object::{self, PptObject};
@@ -836,6 +838,9 @@ pub struct PptElement {
     /// SmartArt, an embedded file, a video or other content of an element of kind `object`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object: Option<Box<PptObject>>,
+    /// The table or chart as it is in the file
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_frame: Option<Box<PptFrame>>,
     /// The exact fill in the file, for the editor
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub paint: Option<Box<PptBackdrop>>,
@@ -929,7 +934,7 @@ fn default_text_cols() -> u8 {
     1
 }
 
-fn hash_json(value: &impl Serialize) -> String {
+pub(crate) fn hash_json(value: &impl Serialize) -> String {
     let mut hash = DefaultHasher::new();
     serde_json::to_string(value)
         .unwrap_or_default()
@@ -974,6 +979,7 @@ impl PptElement {
             source_text: String::new(),
             source_text_key: String::new(),
             source_id: String::new(),
+            source_frame: None,
             start_conn_id: String::new(),
             end_conn_id: String::new(),
             source_shape: String::new(),
@@ -1110,6 +1116,7 @@ impl Default for PptElement {
             source_shape: String::new(),
             source_shape_key: String::new(),
             object: None,
+            source_frame: None,
             object_index: None,
             paint: None,
             paint_for: Vec::new(),
@@ -1961,7 +1968,7 @@ fn parse_pres_props_flags(xml: &str) -> PresPropsParsed {
 
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
+    for ch in clean(s).chars() {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -2551,7 +2558,7 @@ fn parse_theme_accent1(xml: &str) -> String {
     String::new()
 }
 
-fn parse_chart_xml(xml: &str) -> PptChartData {
+pub(crate) fn parse_chart_xml(xml: &str) -> PptChartData {
     let mut data = PptChartData::default();
     let mut r = Reader::from_str(xml);
     let mut in_title = false;
@@ -2596,6 +2603,7 @@ fn parse_chart_xml(xml: &str) -> PptChartData {
     let mut plot_chart_count = 0usize;
     let mut val_ax_count = 0usize;
     let mut in_cust_split = false;
+    let mut in_lvl = false;
 
     loop {
         match r.read_event() {
@@ -2721,6 +2729,19 @@ fn parse_chart_xml(xml: &str) -> PptChartData {
                         in_xval = true;
                     }
                     "c:val" | "c:yVal" if in_ser => in_val = true,
+                    // Empty cells are left out
+                    "c:pt" if in_ser && (in_val || in_cat && !in_xval) => {
+                        let idx = parse_attr(e, "idx").and_then(|v| v.parse::<usize>().ok());
+                        let idx = idx.unwrap_or(0).min(100_000);
+                        if in_val {
+                            let n = cur_ser.values.len().max(idx);
+                            cur_ser.values.resize(n, 0.0);
+                        } else if !in_lvl {
+                            let n = cur_cats.len().max(idx);
+                            cur_cats.resize(n, String::new());
+                        }
+                    }
+                    "c:lvl" => in_lvl = true,
                     "c:bubbleSize" if in_ser => in_bubble_size = true,
                     "c:dPt" if in_ser => {
                         in_dpt = true;
@@ -3182,6 +3203,7 @@ fn parse_chart_xml(xml: &str) -> PptChartData {
                         cur_text.clear();
                     }
                     "c:tx" => in_tx = false,
+                    "c:lvl" => in_lvl = false,
                     "c:cat" => in_cat = false,
                     "c:xVal" => {
                         in_cat = false;
@@ -3251,7 +3273,7 @@ fn parse_chart_xml(xml: &str) -> PptChartData {
     data
 }
 
-fn xlsx_col_letter(mut idx: usize) -> String {
+pub(crate) fn xlsx_col_letter(mut idx: usize) -> String {
     let mut chars = Vec::new();
     loop {
         chars.push((b'A' + (idx % 26) as u8) as char);
@@ -3263,7 +3285,11 @@ fn xlsx_col_letter(mut idx: usize) -> String {
     chars.into_iter().rev().collect()
 }
 
-fn build_embedded_chart_xlsx(chart: &PptChartData) -> Result<Vec<u8>, String> {
+/// The workbook of a chart. `numbers`: the categories are numbers or dates.
+pub(crate) fn build_embedded_chart_xlsx(
+    chart: &PptChartData,
+    numbers: bool,
+) -> Result<Vec<u8>, String> {
     let mut buf = Cursor::new(Vec::<u8>::new());
     {
         let mut zw = ZipWriter::new(&mut buf);
@@ -3326,10 +3352,14 @@ fn build_embedded_chart_xlsx(chart: &PptChartData) -> Result<Vec<u8>, String> {
         for ri in 0..max_rows {
             let rnum = ri + 2;
             let cat = chart.categories.get(ri).map(|s| s.as_str()).unwrap_or("");
-            rows_xml.push_str(&format!(
-                r#"<row r="{rnum}"><c r="A{rnum}" t="inlineStr"><is><t>{}</t></is></c>"#,
-                xml_escape(cat)
-            ));
+            let number = cat.trim().parse::<f64>().ok().filter(|_| numbers);
+            rows_xml.push_str(&match number {
+                Some(n) => format!(r#"<row r="{rnum}"><c r="A{rnum}"><v>{n}</v></c>"#),
+                None => format!(
+                    r#"<row r="{rnum}"><c r="A{rnum}" t="inlineStr"><is><t>{}</t></is></c>"#,
+                    xml_escape(cat)
+                ),
+            });
             for (si, ser) in chart.series.iter().enumerate() {
                 if let Some(&v) = ser.values.get(ri) {
                     let col = xlsx_col_letter(si + 1);
@@ -7508,6 +7538,9 @@ pub(crate) fn parse_slide_xml(
 pub fn read_pptx_bytes(bytes: &[u8]) -> Result<PptDeckModel, String> {
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Invalid PPTX zip: {e}"))?;
+    if archive.by_name("ppt/presentation.xml").is_err() {
+        return Err("The file is not a PowerPoint presentation".into());
+    }
     let mut deck = PptDeckModel {
         slides: Vec::new(),
         ..Default::default()
@@ -8061,16 +8094,17 @@ pub fn read_pptx_bytes(bytes: &[u8]) -> Result<PptDeckModel, String> {
             .unwrap_or_default();
         if let Some(sxml) = read_zip_text(&mut archive, &sname) {
             let mut charts_by_rid: HashMap<String, PptChartData> = HashMap::new();
-            for (rid, target) in &rels {
-                if target.contains("charts/") {
-                    let norm = target.trim_start_matches("../");
-                    let full = if norm.starts_with("ppt/") {
-                        norm.to_string()
-                    } else {
-                        format!("ppt/{norm}")
-                    };
+            let typed_rels = ppt_keep::read_node(&mut archive, &rel_path).unwrap_or_default();
+            for rel in typed_rels.nodes() {
+                let kind = rel.attr("Type").unwrap_or("");
+                let (Some(id), Some(target)) = (rel.attr("Id"), rel.attr("Target")) else {
+                    continue;
+                };
+                if kind.ends_with("/chart") {
+                    let full = ppt_keep::resolve(&sname, target);
                     if let Some(chxml) = read_zip_text(&mut archive, &full) {
-                        charts_by_rid.insert(rid.clone(), parse_chart_xml(&chxml));
+                        let chart = parse_chart_xml(&ppt_frame::chart_xml(&chxml));
+                        charts_by_rid.insert(id.to_string(), chart);
                     }
                 }
             }
@@ -8107,6 +8141,8 @@ pub fn read_pptx_bytes(bytes: &[u8]) -> Result<PptDeckModel, String> {
                     Some(with_object(el, object, parents[&layout_path].as_ref()))
                 })
                 .collect();
+            let elements = &mut slide.elements;
+            ppt_frame::keep(&mut archive, &sname, &sxml, &positions, elements);
             for target in rels.values() {
                 if target.contains("slideLayout") {
                     let norm = target.trim_start_matches("../");
@@ -8259,10 +8295,18 @@ fn with_object(pic: PptElement, mut object: PptObject, parent: Option<&Deck>) ->
     }
 }
 
-/// The objects of the presentation in the order in which they are written.
-fn all_objects(deck: &PptDeckModel) -> impl Iterator<Item = (&PptElement, &PptObject)> {
-    let elements = deck.slides.iter().flat_map(|s| &s.elements);
-    elements.filter_map(|el| Some((el, el.object.as_deref()?)))
+/// The content from the file for each element of each slide, if it has one that still counts.
+fn all_objects(deck: &PptDeckModel) -> Vec<Vec<Option<Cow<'_, PptObject>>>> {
+    fn content(el: &PptElement) -> Option<Cow<'_, PptObject>> {
+        match el.object.as_deref() {
+            Some(own) => Some(Cow::Borrowed(own)),
+            None => ppt_frame::current(el).map(Cow::Owned),
+        }
+    }
+    let slides = deck.slides.iter();
+    slides
+        .map(|s| s.elements.iter().map(content).collect())
+        .collect()
 }
 
 /// The design of this app: one master with the standard layouts.
@@ -8410,7 +8454,13 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                 xml_escape(&part.content_type)
             ));
         }
-        for (k, (el, object)) in all_objects(deck).enumerate() {
+        let objects = all_objects(deck);
+        let elements = || {
+            let slides = deck.slides.iter().zip(&objects);
+            slides.flat_map(|(slide, kept)| slide.elements.iter().zip(kept))
+        };
+        let kept = elements().filter_map(|(el, object)| Some((el, object.as_ref()?)));
+        for (k, (el, object)) in kept.enumerate() {
             for (path, part) in object.parts(k + 1, el) {
                 ct.push_str(&format!(
                     r#"<Override PartName="/{path}" ContentType="{}"/>"#,
@@ -8457,11 +8507,8 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                 ));
             }
         }
-        let total_charts: usize = deck
-            .slides
-            .iter()
-            .flat_map(|s| s.elements.iter())
-            .filter(|el| el.kind == "chart" && el.chart.is_some())
+        let total_charts = elements()
+            .filter(|(el, kept)| el.kind == "chart" && el.chart.is_some() && kept.is_none())
             .count();
         if total_charts > 0 {
             ct.push_str(
@@ -9294,11 +9341,14 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
 <p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>
   <p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image Placeholder"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>
-  <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>
+  <p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{}</p:txBody></p:sp>
   </p:spTree></p:cSld>
   <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>
 </p:notes>"#,
-                    xml_escape(&slide.notes)
+                    clean(&slide.notes)
+                        .split('\n')
+                        .map(|l| format!("<a:p><a:r><a:t>{}</a:t></a:r></a:p>", xml_escape(l)))
+                        .collect::<String>()
                 );
                 zip.start_file(format!("ppt/notesSlides/notesSlide{snum}.xml"), opts)
                     .map_err(|e| e.to_string())?;
@@ -9428,7 +9478,7 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                         spin_deg: el.animation_spin_deg,
                     });
                 }
-                if let Some(object) = &el.object {
+                if let Some(object) = &objects[idx][eidx] {
                     object_seq += 1;
                     let count = deck.slides.len();
                     let written = object.write(object_seq, el, sp_id, &mut next_rid, count);
@@ -10074,7 +10124,7 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                             .map_err(|e| e.to_string())?;
                         zip.write_all(DEFAULT_CHART_COLORS_XML.as_bytes())
                             .map_err(|e| e.to_string())?;
-                        let emb_xlsx = build_embedded_chart_xlsx(cdata)?;
+                        let emb_xlsx = build_embedded_chart_xlsx(cdata, false)?;
                         zip.start_file(format!("ppt/embeddings/{emb_name}"), opts)
                             .map_err(|e| e.to_string())?;
                         zip.write_all(&emb_xlsx).map_err(|e| e.to_string())?;
@@ -11503,53 +11553,7 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
 
 pub fn extract_legacy_ppt(path: &Path) -> Result<PptDeckModel, String> {
     let f = File::open(path).map_err(|e| format!("Cannot open .ppt: {e}"))?;
-    let mut comp = cfb::CompoundFile::open(f).map_err(|e| format!("Invalid CFB .ppt: {e}"))?;
-    let mut stream_data = Vec::new();
-    {
-        let mut st = comp
-            .open_stream("PowerPoint Document")
-            .or_else(|_| comp.open_stream("/PowerPoint Document"))
-            .map_err(|e| format!("Missing PowerPoint Document stream: {e}"))?;
-        st.read_to_end(&mut stream_data)
-            .map_err(|e| e.to_string())?;
-    }
-    let mut lines = Vec::new();
-    let mut cur = String::new();
-    for &ch in stream_data.as_chunks::<2>().0 {
-        let code = u16::from_le_bytes(ch);
-        if (0x0020..=0x007E).contains(&code)
-            || (0x00A0..=0x024F).contains(&code)
-            || (0x1E00..=0x1EFF).contains(&code)
-        {
-            if let Some(c) = char::from_u32(code as u32) {
-                cur.push(c);
-            }
-        } else {
-            if cur.chars().filter(|c| c.is_alphanumeric()).count() >= 4 {
-                lines.push(cur.trim().to_string());
-            }
-            cur.clear();
-        }
-    }
-    let body = if lines.is_empty() {
-        "Slide (imported from .ppt)".to_string()
-    } else {
-        lines.join("\n")
-    };
-    Ok(PptDeckModel {
-        slides: vec![PptSlide {
-            elements: vec![PptElement {
-                text: body,
-                x_pt: 60.0,
-                y_pt: 60.0,
-                w_pt: 820.0,
-                h_pt: 400.0,
-                ..Default::default()
-            }],
-            ..Default::default()
-        }],
-        ..Default::default()
-    })
+    crate::ppt_legacy::read(f)
 }
 
 pub fn read_pptx_file(path: &Path) -> Result<PptDeckModel, String> {
@@ -11562,7 +11566,7 @@ pub fn write_pptx_file(deck: &PptDeckModel, path: &Path, is_template: bool) -> R
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
-    fs::write(path, bytes).map_err(|e| format!("Write pptx failed: {e}"))
+    crate::safe_write::write_file(path, &bytes).map_err(|e| format!("Write pptx failed: {e}"))
 }
 
 const DEFAULT_PRES_PROPS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

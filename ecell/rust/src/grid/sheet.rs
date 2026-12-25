@@ -1838,6 +1838,20 @@ impl Worksheet {
         prev
     }
 
+    /// Sets or clears many records with a single `used_bounds` rescan at the end.
+    pub(crate) fn set_records(
+        &mut self,
+        items: impl IntoIterator<Item = (CellCoord, Option<CellRecord>)>,
+    ) {
+        let mut hit_boundary = false;
+        for (coord, record) in items {
+            hit_boundary |= self.set_record_deferred_bounds(coord, record).1;
+        }
+        if hit_boundary {
+            self.recompute_used_bounds();
+        }
+    }
+
     /// Direct cell value setter for standalone `Worksheet` usage and evaluator writes.
     pub fn set_value(&mut self, coord: CellCoord, value: CellValue) {
         let stored = match value {
