@@ -10,7 +10,7 @@ import zipfile
 
 import fitz
 import pytest
-from PySide6.QtCore import QMimeData, Qt
+from PySide6.QtCore import QEventLoop, QMimeData, QTimer, Qt
 from PySide6.QtGui import QColor, QImage, QKeyEvent, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
@@ -440,10 +440,12 @@ def test_a_long_document_opens_quickly(win, tmp_path):
 
 
 def _wait_for_pages(win) -> None:
-    for _ in range(600):
-        QTest.qWait(100)
-        if "/" in win.status_metrics.text():
-            return
+    # An event loop like that of the app: ``QTest.qWait`` holds Python, so that the counting thread hardly runs
+    loop, poll = QEventLoop(), QTimer()
+    poll.timeout.connect(lambda: "/" in win.status_metrics.text() and loop.quit())
+    poll.start(50)
+    QTimer.singleShot(30_000, loop.quit)
+    loop.exec()
 
 
 def _pages_doc(path: Path) -> Path:
