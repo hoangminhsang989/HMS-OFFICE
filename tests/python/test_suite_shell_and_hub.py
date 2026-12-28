@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolButton
 
 from hms_office.branding import APP_SPECS, get_app_spec, resolve_app_for_extension, resolve_launch_command
 from hms_office.common.lan_share import (
@@ -17,6 +17,7 @@ from hms_office.common.lan_share import (
     sidecar_lock_path,
 )
 from hms_office.hub.app import HubMainWindow
+from hms_office.werd.app import WerdMainWindow
 
 
 def test_brand_specs_unique_modified_names_and_icons() -> None:
@@ -127,3 +128,28 @@ def test_lan_document_hub_approval_sync_and_save_request(tmp_path: Path, qtbot) 
             client.close()
         hub.stop()
         assert read_sidecar_lock(doc) is None
+
+
+def test_ribbon_is_as_large_as_in_office_and_still_fits_a_small_window() -> None:
+    app = QApplication.instance() or QApplication([])
+    win = WerdMainWindow()
+    win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    win.resize(1700, 800)
+    win.show()
+    app.processEvents()
+    rb = win.ribbon
+    assert rb.body_stack.height() >= 98
+    buttons = [b for b in rb.body_stack.findChildren(QToolButton) if b.property("cmd_id")]
+    large = [b for b in buttons if b.property("is_large")]
+    small = [b for b in buttons if not b.property("is_large")]
+    assert large and all(b.iconSize().width() == 32 and b.height() >= 72 for b in large)
+    assert small and all(b.iconSize().width() >= 18 and b.height() >= 24 for b in small)
+
+    wide_font, wide_width = large[0].font().pointSizeF(), large[0].minimumWidth()
+    narrow = rb.max_tab_content_width()
+    assert large[0].font().pointSizeF() == wide_font, "measuring must not change what is on screen"
+    assert narrow < rb._wide_need
+    rb.resize(rb._wide_need - 1, rb.height())  # the ribbon alone: the window may have a larger minimum
+    assert large[0].font().pointSizeF() < wide_font and large[0].minimumWidth() < wide_width
+    assert rb.body_stack.minimumSizeHint().width() == narrow
+    win.close()

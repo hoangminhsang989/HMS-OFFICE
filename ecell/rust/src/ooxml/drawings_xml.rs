@@ -6,20 +6,21 @@ use quick_xml::Writer;
 
 use crate::grid::{
     anchor_point_to_px, content_type_for_extension, normalize_drawing_z_orders, px_to_anchor_point,
-    resolve_drawing_rect, AnchorKind, AnchorPlacement, AnchorPoint, ChartSpec, DrawingKind,
-    DrawingObject, GridError, HorizontalAlign, MediaAsset, PivotSlicer, PivotTimeline, ShapePreset,
-    ShapeStyle, Workbook, Worksheet, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, EMU_PER_PT, EMU_PER_PX,
-    EMU_ROT_PER_DEG,
+    resolve_drawing_rect, AnchorKind, AnchorPlacement, AnchorPoint, ChartExSource, ChartSpec,
+    DrawingKind, DrawingObject, GridError, HorizontalAlign, MediaAsset, PivotSlicer, PivotTimeline,
+    ShapePreset, ShapeStyle, Workbook, Worksheet, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT,
+    EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
 };
 use crate::{MAX_COLS, MAX_ROWS};
 
+use super::chartex_xml::{NS_CX, REL_CHARTEX, REL_CHART_COLORS, REL_CHART_STYLE};
 use super::charts_xml::parse_chart_xml;
-use super::reader::RelationshipEntry;
+use super::reader::{parse_relationships, RelationshipEntry};
 use super::theme::{parse_argb_hex, ThemePalette};
 use super::{
-    escape_ooxml_text, for_each_xml_event, get_attr, get_attr_bool, get_attr_u32,
-    needs_xml_space_preserve, normalize_zip_path, push_xml_text_or_ref, relative_rel_target,
-    rels_path_for_part, unescape_ooxml_text, OoxmlArchiveCache,
+    decode_xml_to_utf8, escape_ooxml_text, for_each_xml_event, get_attr, get_attr_bool,
+    get_attr_u32, needs_xml_space_preserve, normalize_zip_path, push_xml_text_or_ref,
+    relative_rel_target, rels_path_for_part, unescape_ooxml_text, OoxmlArchiveCache,
 };
 
 pub(crate) const NS_XDR: &str =
@@ -1034,7 +1035,13 @@ pub(crate) fn parse_drawing_xml(
                                                 .ok()
                                                 .flatten()
                                             });
-                                        if let Some(chart_spec) = parsed {
+                                        if let Some(mut chart_spec) = parsed {
+                                            keep_chartex_source(
+                                                cache,
+                                                &chart_path,
+                                                &mut chart_spec,
+                                                managed_chart_lower,
+                                            );
                                             managed_chart_lower
                                                 .insert(chart_path.to_ascii_lowercase());
                                             let c_rels = rels_path_for_part(&chart_path);
@@ -1095,6 +1102,44 @@ pub(crate) fn parse_drawing_xml(
     Ok(())
 }
 
+/// Keeps the XML of a chart of Excel 2016, so that saving gives back the same chart.
+fn keep_chartex_source(
+    cache: &OoxmlArchiveCache,
+    chart_path: &str,
+    chart: &mut ChartSpec,
+    managed_chart_lower: &mut HashSet<String>,
+) {
+    let part = |path: &str| {
+        let bytes = cache.get_part(path)?;
+        decode_xml_to_utf8(bytes)
+    };
+    let Some(xml) = part(chart_path).filter(|x| x.contains(NS_CX)) else {
+        return;
+    };
+    // Pictures and outside data hang on links that are not kept: such a chart is written anew.
+    if xml.contains("r:embed=") || xml.contains("r:id=") {
+        return;
+    }
+    let mut source = ChartExSource {
+        xml,
+        ..Default::default()
+    };
+    let rels_path = rels_path_for_part(chart_path);
+    if let Some(bytes) = cache.get_part(&rels_path) {
+        for rel in parse_relationships(chart_path, bytes).unwrap_or_default() {
+            let slot = match rel.rel_type.as_str() {
+                REL_CHART_STYLE => &mut source.style,
+                REL_CHART_COLORS => &mut source.colors,
+                _ => continue,
+            };
+            let path = normalize_zip_path(&rel.target);
+            *slot = part(&path);
+            managed_chart_lower.insert(path.to_ascii_lowercase());
+        }
+    }
+    chart.chartex = Some(source);
+}
+
 /// Writes `xl/drawings/drawing{n}.xml` and returns the `.rels` entries needed for embedded media/charts.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_drawing_xml<W: Write>(
@@ -1103,6 +1148,7 @@ pub(crate) fn write_drawing_xml<W: Write>(
     drawing_path: &str,
     media_paths_by_id: &HashMap<u32, (&MediaAsset, String)>,
     chart_paths_by_id: &HashMap<u32, String>,
+    chartex_by_id: &HashMap<u32, (&'static str, &'static str)>,
     unmanaged_chart_targets: Option<&HashMap<u32, String>>,
     slicers: &[&PivotSlicer],
     timelines: &[&PivotTimeline],
@@ -1167,7 +1213,12 @@ pub(crate) fn write_drawing_xml<W: Write>(
                     chart_rids.insert(*chart_id, r.clone());
                     rels.push(DrawingOutRel {
                         id: r.clone(),
-                        rel_type: REL_CHART.to_string(),
+                        rel_type: if chartex_by_id.contains_key(chart_id) {
+                            REL_CHARTEX
+                        } else {
+                            REL_CHART
+                        }
+                        .to_string(),
                         target: relative_rel_target(drawing_path, chart_path),
                     });
                     Some(r)
@@ -1244,9 +1295,17 @@ pub(crate) fn write_drawing_xml<W: Write>(
                                 w, d, *preset, text, style, off_x, off_y, ext_cx, ext_cy,
                             )?;
                         }
-                        DrawingKind::ChartRef { .. } => {
+                        DrawingKind::ChartRef { chart_id } => {
                             let rid = chart_rid.as_deref().unwrap_or("rId1");
-                            write_graphic_frame_elem(w, d, rid, off_x, off_y, ext_cx, ext_cy)?;
+                            if let Some(&needs) = chartex_by_id.get(chart_id) {
+                                write_chartex_frame(
+                                    w, d, rid, needs, off_x, off_y, ext_cx, ext_cy,
+                                )?;
+                            } else {
+                                write_graphic_frame_elem(
+                                    w, d, rid, NS_C, "c:chart", off_x, off_y, ext_cx, ext_cy,
+                                )?;
+                            }
                         }
                         DrawingKind::FormControl { .. } => {}
                     }
@@ -2038,15 +2097,58 @@ fn write_shape_elem<W: Write>(
     Ok(())
 }
 
-fn write_graphic_frame_elem<W: Write>(
+/// Frame of a chart of Excel 2016, with a box of text for programs that do not know it.
+#[allow(clippy::too_many_arguments)]
+fn write_chartex_frame<W: Write>(
     w: &mut Writer<W>,
     d: &DrawingObject,
     rid: &str,
+    (prefix, namespace): (&str, &str),
     off_x: i64,
     off_y: i64,
     ext_cx: i64,
     ext_cy: i64,
 ) -> std::io::Result<()> {
+    let xmlns = format!("xmlns:{prefix}");
+    w.create_element("mc:AlternateContent")
+        .with_attribute(("xmlns:mc", NS_MC))
+        .write_inner_content(|w| {
+            w.create_element("mc:Choice")
+                .with_attribute((xmlns.as_str(), namespace))
+                .with_attribute(("Requires", prefix))
+                .write_inner_content(|w| {
+                    write_graphic_frame_elem(
+                        w, d, rid, NS_CX, "cx:chart", off_x, off_y, ext_cx, ext_cy,
+                    )
+                })?;
+            w.create_element("mc:Fallback").write_inner_content(|w| {
+                write_mc_slicer_fallback_sp(
+                    w,
+                    off_x,
+                    off_y,
+                    ext_cx,
+                    ext_cy,
+                    "This chart isn't available in your version of Excel.",
+                )
+            })?;
+            Ok(())
+        })?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_graphic_frame_elem<W: Write>(
+    w: &mut Writer<W>,
+    d: &DrawingObject,
+    rid: &str,
+    chart_ns: &str,
+    chart_tag: &str,
+    off_x: i64,
+    off_y: i64,
+    ext_cx: i64,
+    ext_cy: i64,
+) -> std::io::Result<()> {
+    let xmlns = format!("xmlns:{}", chart_tag.split(':').next().unwrap_or("c"));
     let id_s = d.id.to_string();
     let name_esc = escape_ooxml_text(&d.name);
     w.create_element("xdr:graphicFrame")
@@ -2068,10 +2170,10 @@ fn write_graphic_frame_elem<W: Write>(
             write_xfrm(w, "xdr:xfrm", d.rotation_deg, off_x, off_y, ext_cx, ext_cy)?;
             w.create_element("a:graphic").write_inner_content(|w| {
                 w.create_element("a:graphicData")
-                    .with_attribute(("uri", NS_C))
+                    .with_attribute(("uri", chart_ns))
                     .write_inner_content(|w| {
-                        w.create_element("c:chart")
-                            .with_attribute(("xmlns:c", NS_C))
+                        w.create_element(chart_tag)
+                            .with_attribute((xmlns.as_str(), chart_ns))
                             .with_attribute(("xmlns:r", NS_REL))
                             .with_attribute(("r:id", rid))
                             .write_empty()?;

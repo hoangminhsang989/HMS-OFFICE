@@ -93,10 +93,13 @@ def test_py_undo_redo_sheet_ops_and_shift_formula():
     wb.set_cell_input("RefSheet", 0, 0, "10")
     assert wb.get_cell_value("Sheet1", 0, 0) == 15.0
 
+    # The formula follows the new name, as in Excel
     wb.rename_sheet("RefSheet", "OtherSheet")
-    assert wb.get_cell_value("Sheet1", 0, 0) == "#REF!"
+    assert wb.get_cell_formula("Sheet1", 0, 0) == "=OtherSheet!A1+5"
+    assert wb.get_cell_value("Sheet1", 0, 0) == 15.0
 
     wb.undo()
+    assert wb.get_cell_formula("Sheet1", 0, 0) == "=RefSheet!A1+5"
     assert wb.get_cell_value("Sheet1", 0, 0) == 15.0
 
     wb.delete_sheet("RefSheet")

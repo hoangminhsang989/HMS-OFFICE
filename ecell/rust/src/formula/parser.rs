@@ -32,7 +32,7 @@ pub fn parse_ooxml_formula(input: &str) -> Result<Expr, FormulaError> {
 }
 
 /// Strips OOXML-only `_xlpm.` prefixes from identifier tokens and rewrites OOXML-internal
-/// `_xlfn.ANCHORARRAY(arg)` calls to `arg#` when loading `.xlsx` `<f>` or `<definedName>` text
+/// `_xlfn.ANCHORARRAY(arg)` calls to `arg#` and `_xlfn.SINGLE(arg)` to `@arg` when loading `.xlsx` `<f>` or `<definedName>` text
 /// into workbook storage (`ooxml_mode = true`), leaving string literals, quoted sheet names,
 /// and structured-reference brackets untouched.
 pub fn normalize_ooxml_xlpm_formula(raw: &str) -> String {
@@ -43,7 +43,11 @@ pub fn normalize_ooxml_xlpm_formula(raw: &str) -> String {
     let has_anchor = raw
         .as_bytes()
         .windows(11)
-        .any(|w| w.eq_ignore_ascii_case(b"anchorarray"));
+        .any(|w| w.eq_ignore_ascii_case(b"anchorarray"))
+        || raw
+            .as_bytes()
+            .windows(12)
+            .any(|w| w.eq_ignore_ascii_case(b"_xlfn.single"));
     if !has_xlpm && !has_anchor {
         return raw.to_string();
     }
@@ -76,9 +80,11 @@ pub fn normalize_ooxml_xlpm_formula(raw: &str) -> String {
                 let TokenKind::Ident(ident) = &tok.kind else {
                     continue;
                 };
-                if normalize_call_name(ident, true) != "ANCHORARRAY" {
-                    continue;
-                }
+                let is_single = match normalize_call_name(ident, true).as_str() {
+                    "ANCHORARRAY" => false,
+                    "SINGLE" => true,
+                    _ => continue,
+                };
                 let prev_is_bang = (0..idx)
                     .rev()
                     .find(|&k| !matches!(tokens[k].kind, TokenKind::Whitespace))
@@ -118,7 +124,13 @@ pub fn normalize_ooxml_xlpm_formula(raw: &str) -> String {
                             .iter()
                             .filter(|t| !matches!(t.kind, TokenKind::Whitespace))
                             .count();
-                        let repl = if non_ws_count <= 3 && !inner.contains(':') {
+                        let repl = if is_single {
+                            if crate::formula::array_class::is_single_operand(inner) {
+                                format!("@{inner}")
+                            } else {
+                                format!("@({inner})")
+                            }
+                        } else if non_ws_count <= 3 && !inner.contains(':') {
                             format!("{inner}#")
                         } else {
                             format!("({inner})#")
@@ -5008,7 +5020,7 @@ pub fn qualify_structured_refs_for_ooxml(formula: &str, context_table: Option<&s
     apply_span_edits_raw(body, edits, has_eq)
 }
 
-fn ooxml_future_function_prefix(ident: &str) -> Option<&'static str> {
+pub(crate) fn ooxml_future_function_prefix(ident: &str) -> Option<&'static str> {
     let lower = ident.to_ascii_lowercase();
     if lower.starts_with("_xlfn.")
         || lower.starts_with("_xlws.")
@@ -5080,8 +5092,89 @@ fn ooxml_future_function_prefix(ident: &str) -> Option<&'static str> {
     }
 }
 
+/// Names declared by `LET` and `LAMBDA` get the prefix `_xlpm.` in files; Excel refuses a
+/// workbook with a single name that lacks it.
+fn let_lambda_name_edits(tokens: &[Token]) -> Vec<(usize, usize, String)> {
+    let mut marked = std::collections::BTreeSet::new();
+    for open in 1..tokens.len() {
+        if !matches!(tokens[open].kind, TokenKind::LParen) {
+            continue;
+        }
+        let Some(TokenKind::Ident(function)) = tokens[..open]
+            .iter()
+            .rev()
+            .map(|t| &t.kind)
+            .find(|k| !matches!(k, TokenKind::Whitespace))
+        else {
+            continue;
+        };
+        let step = match normalize_call_name(function, true).as_str() {
+            "LET" => 2,
+            "LAMBDA" => 1,
+            _ => continue,
+        };
+        // First token of every argument, and the end of the call
+        let mut starts = vec![open + 1];
+        let mut depth = 0usize;
+        let mut close = tokens.len();
+        for (k, tok) in tokens.iter().enumerate().skip(open + 1) {
+            match tok.kind {
+                TokenKind::LParen | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen if depth == 0 => {
+                    close = k;
+                    break;
+                }
+                TokenKind::RParen | TokenKind::RBrace => depth = depth.saturating_sub(1),
+                TokenKind::Comma if depth == 0 => starts.push(k + 1),
+                _ => {}
+            }
+        }
+        starts.pop(); // the last argument is the result
+        let names: Vec<String> = starts
+            .iter()
+            .step_by(step)
+            .filter_map(|&s| {
+                tokens[s..close]
+                    .iter()
+                    .map(|t| &t.kind)
+                    .find(|k| !matches!(k, TokenKind::Whitespace))
+            })
+            .filter_map(|k| match k {
+                TokenKind::Ident(n) => Some(n.to_lowercase()),
+                _ => None,
+            })
+            .collect();
+        for k in open + 1..close {
+            let TokenKind::Ident(ident) = &tokens[k].kind else {
+                continue;
+            };
+            let by_sheet = matches!(tokens[k - 1].kind, TokenKind::Bang)
+                || matches!(tokens.get(k + 1).map(|t| &t.kind), Some(TokenKind::Bang));
+            if !by_sheet
+                && names.contains(&ident.to_lowercase())
+                && !ident.to_lowercase().starts_with("_xlpm.")
+            {
+                marked.insert(k);
+            }
+        }
+    }
+    marked
+        .into_iter()
+        .filter_map(|k| match &tokens[k].kind {
+            TokenKind::Ident(n) => Some((
+                tokens[k].span.start,
+                tokens[k].span.end,
+                format!("_xlpm.{n}"),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Qualifies Excel future-function calls (`FORECAST.ETS`, `XLOOKUP`, `REGEXTEST`, ...) with OOXML `_xlfn.` / `_xlfn._xlws.` prefixes.
 pub fn qualify_ooxml_future_functions(formula: &str) -> String {
+    let with_calls = super::array_class::signs_as_calls(formula);
+    let formula = with_calls.as_ref();
     let trimmed = formula.trim_start();
     let has_eq = trimmed.starts_with('=');
     let body = if has_eq { &trimmed[1..] } else { formula };
@@ -5116,6 +5209,7 @@ pub fn qualify_ooxml_future_functions(formula: &str) -> String {
             ));
         }
     }
+    edits.extend(let_lambda_name_edits(&tokens));
     apply_span_edits_raw(body, edits, has_eq)
 }
 

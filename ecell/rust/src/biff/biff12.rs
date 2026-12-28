@@ -583,6 +583,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         .map_err(|e| GridError::Ooxml(format!("invalid .xlsb ZIP archive: {e}")))?;
 
     let root_rels = read_zip_rels(&mut archive, "")?;
+    let ranges_unmarked = read_zip_entry(&mut archive, "docProps/app.xml")?.is_none();
     let wb_part = root_rels
         .iter()
         .find(|r| r.rel_type.ends_with("/officeDocument"))
@@ -917,7 +918,11 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
 
     let mut defined_names: Vec<DefinedName> = Vec::new();
     for (flags, itab, nm, rgce, extra) in &raw_names {
-        if (*flags & 0x0002) != 0 || nm.starts_with("_xlfn.") {
+        if rgce.is_empty()
+            || (*flags & 0x0002) != 0
+            || nm.starts_with("_xlfn.")
+            || nm.starts_with("_xlpm.")
+        {
             continue;
         }
         let ctx = RpnContext {
@@ -989,6 +994,8 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         let mut merges: Vec<(CellCoord, CellCoord)> = Vec::new();
         type Biff12ShrFmlaRange = ((u32, u32, u32, u32), Vec<u8>, Vec<u8>);
         let mut shrfmla_ranges: Vec<Biff12ShrFmlaRange> = Vec::new();
+        // First cell of an array formula -> its last cell
+        let mut arrays: HashMap<CellCoord, CellCoord> = HashMap::new();
         let mut pending_formulas: Vec<Biff12PendingFormula> = Vec::new();
         let mut in_row_breaks = false;
         let mut in_col_breaks = false;
@@ -1325,6 +1332,13 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                             Vec::new()
                         };
                         shrfmla_ranges.push(((r0, r1, c0, c1), rgce, extra));
+                        if r0 <= r1 && c0 <= c1 && r1 < MAX_ROWS && c1 < MAX_COLS as u32 {
+                            let at = |row, col| CellCoord {
+                                row,
+                                col: col as u16,
+                            };
+                            arrays.insert(at(r0, c0), at(r1, c1));
+                        }
                     }
                 }
                 0x01AB if r.data.len() >= 20 => {
@@ -1532,6 +1546,9 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         }
 
         // Decompile formulas (resolving shared formulas)
+        let formula_cells: std::collections::HashSet<CellCoord> =
+            pending_formulas.iter().map(|pf| pf.coord).collect();
+        arrays.retain(|first, _| formula_cells.contains(first));
         for pf in pending_formulas {
             let ctx = RpnContext {
                 variant: BiffVariant::Biff12,
@@ -1546,6 +1563,17 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
             let formula_opt = match decompile_rpn(&ctx, &pf.rgce, &pf.extra) {
                 Ok(DecompiledRpn::Formula(f)) => Some(f),
                 Ok(DecompiledRpn::SharedMaster { base_row, base_col }) => {
+                    let first = CellCoord {
+                        row: base_row,
+                        col: base_col,
+                    };
+                    if let Some(last) = arrays.get(&first) {
+                        if pf.coord != first {
+                            continue; // filled by the first cell
+                        }
+                        let (rows, cols) = (last.row - first.row + 1, last.col - first.col + 1);
+                        ws.register_spill_metadata(first, rows, cols);
+                    }
                     let found = shrfmla_ranges
                         .iter()
                         .find(|((r0, r1, c0, c1), _, _)| {
@@ -1605,7 +1633,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         sheets.push(ws);
     }
 
-    finalize_loaded_workbook(wb, sheets, all_formulas, defined_names)
+    finalize_loaded_workbook(wb, sheets, all_formulas, defined_names, ranges_unmarked)
 }
 
 fn decode_biff12_sheet_protection(

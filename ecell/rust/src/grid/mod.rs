@@ -33,10 +33,11 @@ pub use chart::{
     compute_trendline, create_chart_from_selection, evaluate_chart_snapshot, evaluate_chart_spec,
     format_sheet_range_formula, BoxWhiskerGroup, ChartAxisGroup, ChartAxisSnapshot, ChartAxisSpec,
     ChartAxisType, ChartDataLabels, ChartDisplayBlanksAs, ChartErrorBarDirection,
-    ChartErrorBarType, ChartErrorBars, ChartFamily, ChartLegendPos, ChartManualLayout, ChartRowCol,
-    ChartSeries, ChartSeriesSnapshot, ChartSnapshot, ChartSpec, ChartTickLabelPos, ChartTickMark,
-    ChartTrendline, ChartTrendlineSnapshot, ChartTrendlineType, ChartType, ChartUpdate,
-    HistogramBin, ParetoPoint, PivotChartSource, WaterfallStep, WaterfallStepKind,
+    ChartErrorBarType, ChartErrorBars, ChartExSource, ChartFamily, ChartLegendPos,
+    ChartManualLayout, ChartRowCol, ChartSeries, ChartSeriesSnapshot, ChartSnapshot, ChartSpec,
+    ChartTickLabelPos, ChartTickMark, ChartTrendline, ChartTrendlineSnapshot, ChartTrendlineType,
+    ChartType, ChartUpdate, HistogramBin, ParetoPoint, PivotChartSource, WaterfallStep,
+    WaterfallStepKind,
 };
 pub use coord::{col_to_letters, letters_to_col, try_col_to_letters, CellBounds, CellCoord};
 pub use data_model::{

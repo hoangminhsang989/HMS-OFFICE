@@ -1030,7 +1030,9 @@ fn parse_hlink_record(data: &[u8]) -> Option<((u32, u32, u16, u16), CellHyperlin
     }
 
     let mut target = String::new();
-    if (flags & 0x01) != 0 && pos.checked_add(16).is_some_and(|e| e <= data.len()) {
+    if (flags & 0x101) == 0x101 {
+        target = read_u32_utf16_z(&mut pos).unwrap_or_default(); // \\server path as plain text
+    } else if (flags & 0x01) != 0 && pos.checked_add(16).is_some_and(|e| e <= data.len()) {
         let clsid = &data[pos..pos + 16];
         pos += 16;
         // URL Moniker CLSID: E0 C9 EA 79 F9 BA CE 11 8C 82 00 AA 00 4B A9 0B
@@ -1227,6 +1229,8 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
             "BIFF8 stream does not begin with BOF".into(),
         ));
     }
+    let ranges_unmarked = initial_recs[0].data.get(4..12)
+        == Some(&[0xBB, 0x0D, 0xCC, 0x07, 0x40, 0x00, 0x00, 0x00][..]);
     let bof_vers = if initial_recs[0].data.len() >= 2 {
         u16::from_le_bytes([initial_recs[0].data[0], initial_recs[0].data[1]])
     } else {
@@ -1721,7 +1725,11 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
     for (grbit, itab, nm, rgce, extra) in &raw_names {
         // BIFF8 inserts internal compatibility NAMEs (`fFunc = 0x0002`, e.g. `_xlfn.IFERROR`)
         // for RPN PtgName/PtgNameX references; keep them in `rpn_names` above, not user names.
-        if (*grbit & 0x0002) != 0 || nm.starts_with("_xlfn.") {
+        if rgce.is_empty()
+            || (*grbit & 0x0002) != 0
+            || nm.starts_with("_xlfn.")
+            || nm.starts_with("_xlpm.")
+        {
             continue;
         }
         let scope_ws_idx = resolve_itab_sheet(*itab);
@@ -1814,6 +1822,8 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
         let mut merges: Vec<(CellCoord, CellCoord)> = Vec::new();
         let mut shrfmlas: BTreeMap<(u32, u16), Biff8ShrFmla> = BTreeMap::new();
         let mut shrfmla_ranges: Vec<((u32, u32, u16, u16), Biff8ShrFmla)> = Vec::new();
+        // First cell of an array formula -> its last cell
+        let mut arrays: HashMap<CellCoord, CellCoord> = HashMap::new();
         let mut pending_formulas: Vec<Biff8PendingFormula> = Vec::new();
         let mut obj_texts: HashMap<u16, String> = HashMap::new();
         let mut last_note_obj_id: Option<u16> = None;
@@ -2151,6 +2161,15 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                         extra: r.data[rgce_end..].to_vec(),
                     };
                     shrfmlas.insert((rw_first, col_first), shr);
+                    let first = CellCoord {
+                        row: rw_first,
+                        col: col_first,
+                    };
+                    let last = CellCoord {
+                        row: (u16::from_le_bytes([r.data[2], r.data[3]]) as u32).max(rw_first),
+                        col: (r.data[5] as u16).max(col_first),
+                    };
+                    arrays.insert(first, last);
                 }
                 0x00E5 if r.data.len() >= 2 => {
                     // MERGEDCELLS
@@ -2458,6 +2477,9 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
         }
 
         // Resolve formulas (including PtgExp shared formula masters)
+        let formula_cells: std::collections::HashSet<CellCoord> =
+            pending_formulas.iter().map(|pf| pf.coord).collect();
+        arrays.retain(|first, _| formula_cells.contains(first));
         for pf in pending_formulas {
             let ctx = RpnContext {
                 variant: BiffVariant::Biff8,
@@ -2472,6 +2494,17 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
             let formula_opt = match decompile_rpn(&ctx, &pf.rgce, &pf.extra) {
                 Ok(DecompiledRpn::Formula(f)) => Some(f),
                 Ok(DecompiledRpn::SharedMaster { base_row, base_col }) => {
+                    let first = CellCoord {
+                        row: base_row,
+                        col: base_col,
+                    };
+                    if let Some(last) = arrays.get(&first) {
+                        if pf.coord != first {
+                            continue; // filled by the first cell
+                        }
+                        let (rows, cols) = (last.row - first.row + 1, last.col - first.col + 1);
+                        ws.register_spill_metadata(first, rows, cols);
+                    }
                     let shr = shrfmlas.get(&(base_row, base_col)).or_else(|| {
                         shrfmla_ranges.iter().find_map(|((r0, r1, c0, c1), s)| {
                             if pf.coord.row >= *r0
@@ -2561,7 +2594,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
     }
 
     let _ = CellValue::Empty;
-    finalize_loaded_workbook(wb, sheets, all_formulas, defined_names)
+    finalize_loaded_workbook(wb, sheets, all_formulas, defined_names, ranges_unmarked)
 }
 
 fn set_biff8_cell(

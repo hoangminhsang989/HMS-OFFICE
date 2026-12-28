@@ -5832,7 +5832,7 @@ fn needs_sheet_quoting(name: &str) -> bool {
     super::parser::parse_a1_ref(name).is_some()
 }
 
-fn format_sheet_target_prefix(target: &SheetRefTarget) -> String {
+pub(crate) fn format_sheet_target_prefix(target: &SheetRefTarget) -> String {
     match target {
         SheetRefTarget::Current => String::new(),
         SheetRefTarget::Sheet(s) => {
@@ -5856,13 +5856,13 @@ fn format_sheet_target_prefix(target: &SheetRefTarget) -> String {
     }
 }
 
-fn format_ref_coord_str(c: RefCoord) -> String {
+pub(crate) fn format_ref_coord_str(c: RefCoord) -> String {
     let cp = if c.abs_col { "$" } else { "" };
     let rp = if c.abs_row { "$" } else { "" };
     format!("{cp}{}{rp}{}", col_to_letters(c.col), c.row + 1)
 }
 
-fn format_r1c1_axis_str(tag: char, axis: R1C1Axis) -> String {
+pub(crate) fn format_r1c1_axis_str(tag: char, axis: R1C1Axis) -> String {
     match axis {
         R1C1Axis::Abs(idx) => format!("{tag}{}", idx + 1),
         R1C1Axis::Rel(0) => format!("{tag}"),
@@ -5870,7 +5870,7 @@ fn format_r1c1_axis_str(tag: char, axis: R1C1Axis) -> String {
     }
 }
 
-fn format_r1c1_coord_str(c: R1C1Coord) -> String {
+pub(crate) fn format_r1c1_coord_str(c: R1C1Coord) -> String {
     format!(
         "{}{}",
         format_r1c1_axis_str('R', c.row),

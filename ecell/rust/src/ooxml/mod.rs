@@ -1,4 +1,5 @@
-pub(crate) mod charts_xml;
+pub(crate) mod chartex_xml;
+mod charts_xml;
 pub mod csv;
 pub(crate) mod drawings_xml;
 pub mod ods;
@@ -252,6 +253,28 @@ impl OoxmlArchiveCache {
 
     pub fn part_names(&self) -> impl Iterator<Item = &str> {
         self.part_order.iter().map(String::as_str)
+    }
+
+    /// `true` for a file of HMS-ECELL up to 0.1.2, which is then named as one of this version:
+    /// the part goes unchanged into the next file saved.
+    pub(crate) fn name_newer_program(&mut self) -> bool {
+        const OLD: &str = "<AppVersion>16.0300</AppVersion>";
+        let Some(name) = self.lower_lookup.get("docprops/app.xml") else {
+            return false;
+        };
+        let Some(part) = self.parts.get_mut(name) else {
+            return false;
+        };
+        let Ok(text) = std::str::from_utf8(part) else {
+            return false;
+        };
+        if !text.contains("<Application>HMS-ECELL</Application>") || !text.contains(OLD) {
+            return false;
+        }
+        *part = text
+            .replace(OLD, "<AppVersion>16.0301</AppVersion>")
+            .into_bytes();
+        true
     }
 
     pub fn get_part(&self, path: &str) -> Option<&[u8]> {

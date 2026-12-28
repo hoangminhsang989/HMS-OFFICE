@@ -192,6 +192,57 @@ def make_command_icon(
     )
 
 
+# Sizes in pixels at 100 %, measured on Excel with a window of the same size.
+TITLE_BAR_H = 36
+TAB_STRIP_H = 32
+BODY_H = 102
+LARGE_BTN_H = 76
+LARGE_ICON = QSize(32, 32)
+SMALL_ICON = QSize(18, 18)
+ROW_ICON = QSize(16, 16)
+SMALL_BTN_H = 25
+COMBO_H = 26
+_ROW_H = {20: 23, 21: 24, 22: 26, 24: 29}  # height asked for by a group -> height of its row
+
+
+def _set_width(widget: QWidget, narrow: int, wide: int, *, fixed: bool = True) -> None:
+    """Give ``widget`` its narrow width and remember the one used when the window has room."""
+    widget.setProperty("ribbon_widths", (int(narrow), int(wide), fixed))
+    if fixed:
+        widget.setFixedWidth(int(narrow))
+    else:
+        widget.setMinimumWidth(int(narrow))
+
+
+def _set_row_size(btn: QToolButton, width: int, height: int) -> None:
+    btn.setFixedHeight(_ROW_H.get(height, height))
+    _set_width(btn, width, width + 8)
+
+
+def _narrow_width(btn: QToolButton) -> int:
+    widths = btn.property("ribbon_widths")
+    return int(widths[0]) if widths else btn.minimumWidth()
+
+
+def _set_large_width(btn: QToolButton, width: int) -> None:
+    _set_width(btn, width, width + 10, fixed=False)
+
+
+class _RibbonStack(QStackedWidget):
+    """Pages of the Ribbon; the window may become as narrow as the narrow layout of the pages."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.narrow_widths: dict[int, int] = {}
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        return QSize(max(self.narrow_widths.values()), hint.height()) if self.narrow_widths else hint
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSizeHint()
+
+
 class ExcelRibbon(QWidget):
     """Office16-styled 9-tab Ribbon shell driven by ``ExcelUiSpec``."""
 
@@ -333,6 +384,8 @@ class ExcelRibbon(QWidget):
         self._tab_strip = self._build_tab_strip()
         root_layout.addWidget(self._tab_strip)
 
+        self._page_needs: dict[int, int] = {}
+        self._wide_pages: set[int] = set()
         self._body = self._build_ribbon_body()
         root_layout.addWidget(self._body)
 
@@ -351,7 +404,7 @@ class ExcelRibbon(QWidget):
 
     def _build_title_bar(self) -> QWidget:
         bar = QWidget(self)
-        bar.setFixedHeight(32)
+        bar.setFixedHeight(TITLE_BAR_H)
         bar.setStyleSheet(f"background-color: {EXCEL_GREEN}; color: #FFFFFF;")
 
         layout = QHBoxLayout(bar)
@@ -372,8 +425,8 @@ class ExcelRibbon(QWidget):
         qat_light = self._theme_palette.name != "white"
         for cmd in self._spec.qat_commands:
             btn = self._create_command_button(cmd, light=qat_light, tool_only=True)
-            btn.setFixedSize(26, 26)
-            btn.setIconSize(QSize(16, 16))
+            btn.setFixedSize(30, 30)
+            btn.setIconSize(QSize(20, 20))
             btn.setStyleSheet(qat_style)
             self._qat_buttons[cmd.id] = btn
             self._qat_menu_items.append(cmd)
@@ -383,8 +436,8 @@ class ExcelRibbon(QWidget):
             if cmd.id in self._qat_buttons:
                 continue
             btn = self._create_command_button(cmd, light=qat_light, tool_only=True)
-            btn.setFixedSize(26, 26)
-            btn.setIconSize(QSize(16, 16))
+            btn.setFixedSize(30, 30)
+            btn.setIconSize(QSize(20, 20))
             btn.setStyleSheet(qat_style)
             btn.setVisible(False)
             self._qat_buttons[cmd.id] = btn
@@ -395,7 +448,7 @@ class ExcelRibbon(QWidget):
         self.qat_customize_btn.setObjectName("qat_customize_btn")
         self.qat_customize_btn.setIcon(self._make_qat_chevron_icon())
         self.qat_customize_btn.setIconSize(QSize(12, 12))
-        self.qat_customize_btn.setFixedSize(18, 22)
+        self.qat_customize_btn.setFixedSize(20, 28)
         self.qat_customize_btn.setToolTip(t("ribbon.qat_tip", lang=self._lang))
         self.qat_customize_btn.setStyleSheet(qat_style)
         self._attach_menu_to_button(
@@ -419,7 +472,7 @@ class ExcelRibbon(QWidget):
             bar,
             fg_color=self._theme_palette.ribbon_header_fg,
             hover_bg=self._theme_palette.ribbon_header_hover,
-            button_height=32,
+            button_height=TITLE_BAR_H,
             button_width=42,
         )
         self.caption_buttons.minimize_clicked.connect(self.minimize_requested.emit)
@@ -441,7 +494,7 @@ class ExcelRibbon(QWidget):
 
     def _build_tab_strip(self) -> QWidget:
         strip = QWidget(self)
-        strip.setFixedHeight(28)
+        strip.setFixedHeight(TAB_STRIP_H)
         strip.setStyleSheet(f"background-color: {EXCEL_GREEN};")
 
         layout = QHBoxLayout(strip)
@@ -524,7 +577,7 @@ class ExcelRibbon(QWidget):
         self._tell_me_model = QStringListModel(self)
         self.tell_me_edit = QLineEdit(strip)
         self.tell_me_edit.setObjectName("ribbon_tell_me")
-        self.tell_me_edit.setFixedHeight(22)
+        self.tell_me_edit.setFixedHeight(25)
         self.tell_me_edit.setMinimumWidth(116)
         self.tell_me_edit.setMaximumWidth(164)
         self.tell_me_edit.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -543,7 +596,7 @@ class ExcelRibbon(QWidget):
 
         self.lang_combo = QComboBox(strip)
         self.lang_combo.setObjectName("ribbon_lang_combo")
-        self.lang_combo.setFixedHeight(22)
+        self.lang_combo.setFixedHeight(25)
         self.lang_combo.setMinimumWidth(84)
         self.lang_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.lang_combo.setToolTip(t("ribbon.lang_tip", lang=self._lang))
@@ -576,6 +629,7 @@ class ExcelRibbon(QWidget):
             f"  background: transparent; color: {pal.cell_text}; border: 1px solid transparent;"
             "  border-radius: 3px; padding: 2px 5px;"
             "}"
+            "QToolButton[ribbon_compact=\"true\"] { padding: 1px; }"
             "QToolButton[ribbon_stacked=\"true\"] { padding: 0px 5px; }"
             "QToolButton[ribbon_stacked_tight=\"true\"] { padding: 0px 1px; }"
             "QToolButton[ribbon_fn_lib=\"true\"] { padding: 2px 3px; }"
@@ -603,10 +657,10 @@ class ExcelRibbon(QWidget):
 
     def _build_ribbon_body(self) -> QFrame:
         body = QFrame(self)
-        body.setFixedHeight(92)
+        body.setFixedHeight(BODY_H)
         body.setStyleSheet(
             f"QFrame#ribbonBody {{ background-color: {HEADER_BG_COLOR}; border-bottom: 1px solid {GRID_LINE_COLOR}; }}"
-            f"QComboBox {{ background-color: #FFFFFF; border: 1px solid {GRID_LINE_COLOR}; padding: 1px 4px; border-radius: 2px; font-size: 8.5pt; }}"
+            f"QComboBox {{ background-color: #FFFFFF; border: 1px solid {GRID_LINE_COLOR}; padding: 1px 4px; border-radius: 2px; font-size: 9pt; }}"
         )
         body.setObjectName("ribbonBody")
 
@@ -614,7 +668,7 @@ class ExcelRibbon(QWidget):
         layout.setContentsMargins(4, 3, 4, 3)
         layout.setSpacing(0)
 
-        self._stack = QStackedWidget(body)
+        self._stack = _RibbonStack(body)
         layout.addWidget(self._stack)
 
         self._cmd_btn_style = self._build_cmd_btn_style(self._theme_palette)
@@ -644,6 +698,7 @@ class ExcelRibbon(QWidget):
             grp_frame = self._build_group_widget(page, grp)
             page_layout.addWidget(grp_frame)
         page_layout.addStretch(1)
+        self._fit_pages()
         if index > 0:
             if self._bridge is not None:
                 self.sync_active_cell_state()
@@ -715,11 +770,11 @@ class ExcelRibbon(QWidget):
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         txt = display_text if display_text is not None else localized_cmd_label(cmd.id, cmd.label, self._lang)
         b.setText(txt)
-        b.setIconSize(QSize(14, 14))
+        b.setIconSize(ROW_ICON)
         b.toggled.connect(lambda ch, _b=b: self._sync_checkbox_btn_icon(_b, ch))
         self._sync_checkbox_btn_icon(b, b.isChecked())
         fm = QFontMetrics(b.font())
-        b.setFixedSize(max(min_width, fm.horizontalAdvance(txt) + 30), height)
+        _set_row_size(b, max(min_width, fm.horizontalAdvance(txt) + 32), height)
         return b
 
     def _make_stacked_btn(
@@ -734,7 +789,8 @@ class ExcelRibbon(QWidget):
         b.setProperty("ribbon_stacked_h", height)
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         b.setText(localized_cmd_label(cmd.id, cmd.label, self._lang))
-        b.setFixedSize(max(min_width, b.sizeHint().width() + 4), height)
+        b.setIconSize(ROW_ICON)
+        _set_row_size(b, max(min_width, b.sizeHint().width() + 4), height)
         return b
 
     def _register_cmd_btn(
@@ -747,8 +803,9 @@ class ExcelRibbon(QWidget):
         btn = self._create_command_button(cmd, light=pal.is_dark, tool_only=compact)
         btn.setProperty("ribbon_compact", compact)
         if compact:
-            btn.setFixedSize(24, 24)
-            btn.setIconSize(QSize(15, 15))
+            btn.setFixedHeight(SMALL_BTN_H)
+            _set_width(btn, 24, 28)
+            btn.setIconSize(SMALL_ICON)
         btn.setStyleSheet(self._cmd_btn_style)
         self._cmd_specs_by_id[cmd.id] = cmd
         self._command_buttons[cmd.id] = btn
@@ -805,14 +862,15 @@ class ExcelRibbon(QWidget):
                 min_w = int(btn.property("ribbon_stacked_min_w") or 88)
                 cur_h = int(btn.property("ribbon_stacked_h") or 21)
                 adv = fm.horizontalAdvance(txt) if txt else 0
-                btn.setFixedSize(max(min_w, btn.sizeHint().width() + 14, adv + 48), cur_h)
+                _set_row_size(btn, max(min_w, btn.sizeHint().width() + 14, adv + 48), cur_h)
             elif bool(btn.property("ribbon_compact")):
-                btn.setFixedSize(29, 24)
+                btn.setFixedHeight(SMALL_BTN_H)
+                _set_width(btn, 30, 36)
             else:
                 if txt:
                     max_w = max(fm.horizontalAdvance(part) for part in txt.split("\n"))
                     pad = 24 if popup_mode == QToolButton.ToolButtonPopupMode.InstantPopup else 28
-                    btn.setMinimumWidth(max(btn.minimumWidth(), max_w + pad))
+                    _set_large_width(btn, max(_narrow_width(btn), max_w + pad))
 
     def register_command_menu(
         self,
@@ -827,6 +885,7 @@ class ExcelRibbon(QWidget):
         btn = self._command_buttons.raw_get(cmd_id)
         if btn is not None:
             self._attach_menu_to_button(cmd_id, btn, builder, popup_mode=popup_mode)
+            self._page_needs.clear()  # the button became wider: measure again
 
     def set_command_color_indicator(self, cmd_id: str, rgb: int | None) -> None:
         """Update bottom color stripe on ``home.fill_color`` / ``home.font_color`` icon."""
@@ -928,7 +987,7 @@ class ExcelRibbon(QWidget):
         self._body.setStyleSheet(
             f"QFrame#ribbonBody {{ background-color: {pal.ribbon_body_bg}; border-bottom: 1px solid {pal.grid_line}; }}"
             f"QLabel#ribbonMiniHeader {{ color: {pal.cell_text}; background: transparent; font-size: 8pt; font-weight: 600; border: none; }}"
-            f"QComboBox {{ background-color: {pal.control_bg}; color: {pal.cell_text}; border: 1px solid {pal.control_border}; padding: 1px 4px; border-radius: 2px; font-size: 8.5pt; }}"
+            f"QComboBox {{ background-color: {pal.control_bg}; color: {pal.cell_text}; border: 1px solid {pal.control_border}; padding: 1px 4px; border-radius: 2px; font-size: 9pt; }}"
         )
         self._cmd_btn_style = self._build_cmd_btn_style(pal)
         for cmd_id, btn in list(dict.items(self._command_buttons)):
@@ -992,9 +1051,9 @@ class ExcelRibbon(QWidget):
 
         elif grp.id == "GroupFont":
             grid = QGridLayout()
-            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setContentsMargins(0, 4, 0, 0)
             grid.setHorizontalSpacing(2)
-            grid.setVerticalSpacing(2)
+            grid.setVerticalSpacing(8)
 
             self.font_family_combo = QComboBox(grp_frame)
             self.font_family_combo.setEditable(True)
@@ -1003,8 +1062,8 @@ class ExcelRibbon(QWidget):
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
             )
             self.font_family_combo.setMinimumContentsLength(9)
-            self.font_family_combo.setFixedWidth(98)
-            self.font_family_combo.setFixedHeight(24)
+            _set_width(self.font_family_combo, 98, 124)
+            self.font_family_combo.setFixedHeight(COMBO_H)
             for fam in ("Calibri", "Segoe UI", "Arial", "Times New Roman", "Consolas", "Tahoma", "Verdana"):
                 self.font_family_combo.addItem(fam)
             self.font_family_combo.currentIndexChanged.connect(
@@ -1024,8 +1083,8 @@ class ExcelRibbon(QWidget):
             self.font_size_combo = QComboBox(grp_frame)
             self.font_size_combo.setEditable(True)
             self.font_size_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-            self.font_size_combo.setFixedWidth(48)
-            self.font_size_combo.setFixedHeight(24)
+            _set_width(self.font_size_combo, 48, 54)
+            self.font_size_combo.setFixedHeight(COMBO_H)
             for sz in (8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36):
                 self.font_size_combo.addItem(str(sz), float(sz))
             self.font_size_combo.setCurrentText("11")
@@ -1043,9 +1102,9 @@ class ExcelRibbon(QWidget):
 
         elif grp.id == "GroupAlignment":
             grid = QGridLayout()
-            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setContentsMargins(0, 4, 0, 0)
             grid.setHorizontalSpacing(2)
-            grid.setVerticalSpacing(2)
+            grid.setVerticalSpacing(8)
             top_ids = ("home.align_top", "home.align_middle", "home.align_bottom", "home.wrap_text", "home.indent_dec", "home.indent_inc")
             bot_ids = ("home.align_left", "home.align_center", "home.align_right", "home.merge_center")
             for idx, cid in enumerate(top_ids):
@@ -1058,13 +1117,13 @@ class ExcelRibbon(QWidget):
 
         elif grp.id == "GroupNumber":
             grid = QGridLayout()
-            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setContentsMargins(0, 4, 0, 0)
             grid.setHorizontalSpacing(2)
-            grid.setVerticalSpacing(2)
+            grid.setVerticalSpacing(8)
 
             self.number_format_combo = QComboBox(grp_frame)
-            self.number_format_combo.setFixedWidth(92)
-            self.number_format_combo.setFixedHeight(24)
+            _set_width(self.number_format_combo, 92, 136)
+            self.number_format_combo.setFixedHeight(COMBO_H)
             for label, pat in localized_number_presets(self._lang):
                 self.number_format_combo.addItem(label, pat)
             self.number_format_combo.currentIndexChanged.connect(self._on_number_combo_changed)
@@ -1100,7 +1159,7 @@ class ExcelRibbon(QWidget):
                     ab.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
                     ab.setText(alias_lbl)
                     fm_ab = QFontMetrics(ab.font())
-                    ab.setFixedSize(max(168, fm_ab.horizontalAdvance(alias_lbl) + 32), 21)
+                    _set_row_size(ab, max(168, fm_ab.horizontalAdvance(alias_lbl) + 32), 21)
                     ab.hide()
             grp_layout.addLayout(content, 1)
 
@@ -1131,13 +1190,13 @@ class ExcelRibbon(QWidget):
                 if cmd.id == "formulas.autosum":
                     if b.text():
                         max_lw = max(b.fontMetrics().horizontalAdvance(p) for p in b.text().split("\n"))
-                        b.setMinimumWidth(max(46, max_lw + 22))
+                        _set_large_width(b, max(46, max_lw + 22))
                 else:
                     b.setProperty("ribbon_fn_lib", True)
                     b.setStyleSheet(self._cmd_btn_style)
                     if b.text():
                         max_lw = max(b.fontMetrics().horizontalAdvance(p) for p in b.text().split("\n"))
-                        b.setMinimumWidth(max(40, max_lw + 8))
+                        _set_large_width(b, max(40, max_lw + 8))
                 btn_row.addWidget(b)
             grp_layout.addLayout(btn_row, 1)
 
@@ -1152,7 +1211,7 @@ class ExcelRibbon(QWidget):
                     sb = self._make_stacked_btn(cmds_by_id[cid], min_width=102)
                     sb.setProperty("ribbon_stacked_tight", True)
                     sb.setStyleSheet(self._cmd_btn_style)
-                    sb.setFixedSize(max(102, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 21)
+                    _set_row_size(sb, max(102, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 21)
                     col.addWidget(sb)
             content.addLayout(col)
             col2 = QVBoxLayout()
@@ -1162,14 +1221,14 @@ class ExcelRibbon(QWidget):
                     sb = self._make_stacked_btn(cmds_by_id[cid], min_width=96, height=24)
                     sb.setProperty("ribbon_stacked_tight", True)
                     sb.setStyleSheet(self._cmd_btn_style)
-                    sb.setFixedSize(max(96, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 24)
+                    _set_row_size(sb, max(96, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 24)
                     col2.addWidget(sb)
             content.addLayout(col2)
             if "formulas.watch_window" in cmds_by_id:
                 ww = self._register_cmd_btn(cmds_by_id["formulas.watch_window"], compact=False)
                 ww.setProperty("ribbon_fn_lib", True)
                 ww.setStyleSheet(self._cmd_btn_style)
-                ww.setMinimumWidth(max(48, max(ww.fontMetrics().horizontalAdvance(p) for p in ww.text().split("\n")) + 10))
+                _set_large_width(ww, max(48, max(ww.fontMetrics().horizontalAdvance(p) for p in ww.text().split("\n")) + 10))
                 content.addWidget(ww)
             grp_layout.addLayout(content, 1)
 
@@ -1186,7 +1245,7 @@ class ExcelRibbon(QWidget):
                     sb = self._make_stacked_btn(cmds_by_id[cid], min_width=96, height=24)
                     sb.setProperty("ribbon_stacked_tight", True)
                     sb.setStyleSheet(self._cmd_btn_style)
-                    sb.setFixedSize(max(96, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 24)
+                    _set_row_size(sb, max(96, sb.fontMetrics().horizontalAdvance(sb.text()) + 29), 24)
                     col.addWidget(sb)
             content.addLayout(col)
             grp_layout.addLayout(content, 1)
@@ -1265,7 +1324,7 @@ class ExcelRibbon(QWidget):
                 init_txt = default_labels.get(cmd.id)
                 if init_txt:
                     b.setText(init_txt)
-                    b.setFixedSize(max(138, QFontMetrics(b.font()).horizontalAdvance(init_txt) + 34), 21)
+                    _set_row_size(b, max(138, QFontMetrics(b.font()).horizontalAdvance(init_txt) + 34), 21)
                 col.addWidget(b)
             grp_layout.addLayout(col, 1)
 
@@ -1370,7 +1429,9 @@ class ExcelRibbon(QWidget):
         grp_title = localized_group_label(grp.id, grp.label, self._lang)
         grp_label = QLabel(grp_title, grp_frame)
         grp_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        grp_label.setFixedHeight(16)  # the names of all groups stand on one line
         grp_label.setStyleSheet(f"color: {SUBTLE_TEXT_COLOR}; font-size: 8pt; border: none;")
+        grp_layout.addStretch(0)
         dialog_tab = _dialog_tabs.get(grp.id)
         if dialog_tab is not None:
             footer_row = QHBoxLayout()
@@ -1467,7 +1528,7 @@ class ExcelRibbon(QWidget):
 
         icon = self._load_command_icon(cmd, light=light)
         btn.setIcon(icon)
-        btn.setIconSize(QSize(20, 20))
+        btn.setIconSize(LARGE_ICON)
 
         loc_lbl = localized_cmd_label(cmd.id, cmd.label, self._lang)
         tooltip = loc_lbl.replace("\n", " ") if self._lang != "en" else (cmd.tooltip or cmd.label)
@@ -1477,14 +1538,12 @@ class ExcelRibbon(QWidget):
 
         if not tool_only:
             disp_label = self._format_command_label(cmd.id, loc_lbl)
-            if "\n" in disp_label:
-                btn.setIconSize(QSize(16, 16))
             btn.setText(disp_label)
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             fm = btn.fontMetrics()
             max_line_w = max(fm.horizontalAdvance(part) for part in disp_label.split("\n"))
-            btn.setMinimumWidth(max(42, max_line_w + 14))
-            btn.setFixedHeight(60)
+            _set_large_width(btn, max(42, max_line_w + 14))
+            btn.setFixedHeight(LARGE_BTN_H)
 
         if cmd.id == "home.format_painter":
             btn.double_clicked.connect(self.format_painter_double_clicked.emit)
@@ -1734,12 +1793,13 @@ class ExcelRibbon(QWidget):
             sb = self._command_buttons.raw_get(sc_id)
             if sb is not None:
                 sb.setText(sc_txt)
-                sb.setFixedWidth(max(138, QFontMetrics(sb.font()).horizontalAdvance(sc_txt) + 34))
+                _set_row_size(sb, max(138, QFontMetrics(sb.font()).horizontalAdvance(sc_txt) + 34), 21)
         ps_btn = self._command_buttons.raw_get("review.protect_sheet")
         if ps_btn is not None:
             ps_btn.setText(t("ribbon.unprotect_sheet" if prot.get("sheet_protected") else "ribbon.protect_sheet", lang=self._lang))
             if ps_btn.property("ribbon_stacked"):
-                ps_btn.setFixedWidth(max(128, ps_btn.sizeHint().width() + 6))
+                _set_row_size(ps_btn, max(128, ps_btn.sizeHint().width() + 6), int(ps_btn.property("ribbon_stacked_h") or 21))
+        self._fit_pages()
 
     def trigger_command(self, cmd_or_action: str) -> None:
         """Trigger a ribbon or QAT command button by id or action name."""
@@ -2082,44 +2142,75 @@ class ExcelRibbon(QWidget):
                 btn.setText(chk_txt)
                 min_w = int(btn.property("ribbon_stacked_min_w") or 64)
                 cur_h = int(btn.property("ribbon_stacked_h") or 20)
-                btn.setFixedSize(max(min_w, QFontMetrics(btn.font()).horizontalAdvance(chk_txt) + 30), cur_h)
+                _set_row_size(btn, max(min_w, QFontMetrics(btn.font()).horizontalAdvance(chk_txt) + 30), cur_h)
             elif bool(btn.property("ribbon_checkbox")):
                 btn.setText(loc_lbl)
                 min_w = int(btn.property("ribbon_stacked_min_w") or 92)
                 cur_h = int(btn.property("ribbon_stacked_h") or 21)
-                btn.setFixedSize(max(min_w, QFontMetrics(btn.font()).horizontalAdvance(loc_lbl) + 30), cur_h)
+                _set_row_size(btn, max(min_w, QFontMetrics(btn.font()).horizontalAdvance(loc_lbl) + 30), cur_h)
             elif bool(btn.property("ribbon_stacked")):
                 btn.setText(loc_lbl)
                 min_w = int(btn.property("ribbon_stacked_min_w") or 86)
                 cur_h = int(btn.property("ribbon_stacked_h") or 21)
                 menu_extra = 12 if (bool(btn.property("has_split_menu")) or btn.menu() is not None) else 0
                 pad = (29 if bool(btn.property("ribbon_stacked_tight")) else 36) + menu_extra
-                btn.setFixedSize(max(min_w, QFontMetrics(btn.font()).horizontalAdvance(loc_lbl) + pad), cur_h)
+                _set_row_size(btn, max(min_w, QFontMetrics(btn.font()).horizontalAdvance(loc_lbl) + pad), cur_h)
             elif not bool(btn.property("ribbon_compact")):
                 disp = self._format_command_label(cmd_id, loc_lbl)
-                btn.setIconSize(QSize(16, 16) if "\n" in disp else QSize(20, 20))
                 btn.setText(disp)
                 fm = btn.fontMetrics()
                 max_lw = max(fm.horizontalAdvance(part) for part in disp.split("\n"))
                 if cmd_id == "formulas.autosum":
-                    btn.setMinimumWidth(max(46, max_lw + 26))
+                    _set_large_width(btn, max(46, max_lw + 26))
                 elif bool(btn.property("ribbon_fn_lib")):
-                    btn.setMinimumWidth(max(40, max_lw + 10))
+                    _set_large_width(btn, max(40, max_lw + 10))
                 else:
-                    btn.setMinimumWidth(max(42, max_lw + 14))
+                    _set_large_width(btn, max(42, max_lw + 14))
                     if bool(btn.property("has_split_menu")) or btn.menu() is not None:
                         pad = 24 if btn.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup else 28
-                        btn.setMinimumWidth(max(btn.minimumWidth(), max_lw + pad))
+                        _set_large_width(btn, max(_narrow_width(btn), max_lw + pad))
 
         self.sync_page_and_protection_state()
+        self._fit_pages()
         self.sync_macro_recording()
         if self.keytips_visible():
             self._position_keytips()
 
+    @staticmethod
+    def _use_page_widths(page: QWidget, wide: bool) -> int:
+        """Switch every control of ``page`` to its narrow or wide width; returns the width the page needs."""
+        for child in page.findChildren(QWidget):
+            widths = child.property("ribbon_widths")
+            if widths:
+                (child.setFixedWidth if widths[2] else child.setMinimumWidth)(widths[1 if wide else 0])
+        for frame in page.findChildren(QFrame, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            frame.layout().invalidate()
+            frame.layout().activate()
+        page.layout().invalidate()
+        page.layout().activate()
+        return page.layout().minimumSize().width()
+
+    def _fit_pages(self, *, measure: bool = True) -> None:
+        """Use the wide buttons on every page the window has room for, the narrow ones on the others."""
+        room = self.width() - 8  # the margins of the Ribbon body
+        for idx in sorted(self._built_tabs):
+            page, _layout = self._tab_pages[idx]
+            if measure or idx not in self._page_needs:
+                narrow = self._use_page_widths(page, False)
+                self._stack.narrow_widths[idx] = narrow
+                self._page_needs[idx] = self._use_page_widths(page, True)
+                self._wide_pages.add(idx)
+            wide = room >= self._page_needs[idx]
+            if wide != (idx in self._wide_pages):
+                self._use_page_widths(page, wide)
+                (self._wide_pages.add if wide else self._wide_pages.discard)(idx)
+        if measure:
+            self._stack.updateGeometry()
+
     def max_tab_content_width(self) -> int:
-        """Build all tabs and return widest tab ``minimumSizeHint`` width."""
+        """Build all tabs and return the width the widest tab needs with its narrow buttons."""
         self.ensure_all_tabs_built()
-        widths = [page.minimumSizeHint().width() for page, _ in self._tab_pages[: len(self._spec.ribbon_tabs)]]
+        widths = [self._stack.narrow_widths[i] for i in range(len(self._spec.ribbon_tabs))]
         return max(widths) if widths else 0
 
     def is_collapsed(self) -> bool:
@@ -2330,7 +2421,13 @@ class ExcelRibbon(QWidget):
         entry[1]()
         return True
 
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        self._fit_pages()
+
     def resizeEvent(self, event) -> None:  # type: ignore[override]
         super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self._fit_pages(measure=False)
         if self.keytips_visible():
             self._position_keytips()

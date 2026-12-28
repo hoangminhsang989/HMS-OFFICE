@@ -226,8 +226,10 @@ def render_command_icon(
     renderer = QSvgRenderer(QByteArray(_substitute_tokens(raw_xml, tokens).encode("utf-8")))
 
     icon = QIcon()
-    for dpr in (1.0, 2.0):
-        icon.addPixmap(_render_renderer_pixmap(renderer, size, size, dpr=dpr))
+    # The Ribbon shows one picture at several sizes; drawing each size keeps the lines sharp.
+    for px in (16, 18, 20, 32) if size == 20 else (size,):
+        for dpr in (1.0, 2.0):
+            icon.addPixmap(_render_renderer_pixmap(renderer, px, px, dpr=dpr))
 
     while len(_ICON_CACHE) >= _MAX_ICON_CACHE:
         _ICON_CACHE.popitem(last=False)

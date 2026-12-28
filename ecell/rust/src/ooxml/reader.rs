@@ -1346,6 +1346,18 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
         }
     }
     wb.set_vba_project(parsed_vba_project);
+    // HMS-ECELL up to 0.1.2 gave no sign of the formulas that work on whole ranges.
+    if !cache.name_newer_program() {
+        crate::formula::array_class::mark_loaded_formulas(&mut wb);
+        for (sheet, coord, formula) in &mut all_cached_formulas {
+            let now = wb.sheet(sheet).ok().and_then(|ws| ws.get_record(*coord));
+            if let Some(marked) = now.and_then(|rec| rec.formula.as_ref()) {
+                if marked != formula {
+                    formula.clone_from(marked);
+                }
+            }
+        }
+    }
     wb.set_ooxml_cache(Some(cache));
 
     let loaded_pids: Vec<u32> = wb.pivot_tables().iter().map(|p| p.id).collect();
@@ -2311,6 +2323,8 @@ struct PendingCell {
     f_type: Option<String>,
     f_ref: Option<String>,
     f_si: Option<u32>,
+    /// `ca`: the value in the file is to be worked out again.
+    f_ca: bool,
     f_dt2d: bool,
     f_dtr: bool,
     f_r1: Option<String>,
@@ -2328,6 +2342,7 @@ fn apply_f_tag_attrs(cell: &mut PendingCell, e: &quick_xml::events::BytesStart<'
     cell.f_type = get_attr(e, "t");
     cell.f_ref = get_attr(e, "ref");
     cell.f_si = get_attr_u32(e, "si");
+    cell.f_ca = get_attr(e, "ca").is_some_and(|v| v == "1" || v == "true");
     cell.f_dt2d = get_attr_bool(e, "dt2D").unwrap_or(false);
     cell.f_dtr = get_attr_bool(e, "dtr").unwrap_or(false);
     cell.f_r1 = get_attr(e, "r1");
@@ -2573,6 +2588,7 @@ impl DataValidationsParser {
                             }
                             _ => decoded,
                         };
+                        let stored = crate::formula::normalize_ooxml_xlpm_formula(&stored);
                         if self.formula_idx == 1 {
                             rule.formula1 = Some(stored);
                         } else if self.formula_idx == 2 {
@@ -3090,8 +3106,11 @@ impl ConditionalFormattingParser {
 
 fn finalize_pending_cf_rule(
     sqref: &[(CellCoord, CellCoord)],
-    p: PendingCfRule,
+    mut p: PendingCfRule,
 ) -> Option<(ConditionalFormatRule, Option<String>)> {
+    for formula in &mut p.formulas {
+        *formula = crate::formula::normalize_ooxml_xlpm_formula(formula);
+    }
     let dxf_id = p.dxf_id;
     let kind = match p.rule_type.as_str() {
         "cellIs" => {
@@ -6334,7 +6353,9 @@ fn finalize_cell(
         }
     }
 
-    let is_cached_spill_err = matches!(value, StoredValue::Error(ExcelError::Spill));
+    // `#SPILL!` and `#CALC!` are kept in a file as `#VALUE!` with `ca="1"`.
+    let is_cached_spill_err = matches!(value, StoredValue::Error(ExcelError::Spill))
+        || (cell.f_ca && matches!(value, StoredValue::Error(ExcelError::Value)));
     let rec = CellRecord {
         value,
         formula: formula.clone(),

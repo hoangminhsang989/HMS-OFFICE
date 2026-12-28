@@ -70,7 +70,7 @@ def mount_group_top_combos(
             cmd_row.setSpacing(2)
             for b in btns:
                 b.setParent(gbox)
-                b.setFixedHeight(22)
+                b.setFixedHeight(28)
                 cmd_row.addWidget(b)
 
     gl.insertLayout(0, top_row)
@@ -141,7 +141,7 @@ def stack_group_small_buttons_3rows(
                 small_col.setSpacing(0)
                 cmd_row.addLayout(small_col)
                 small_count = 0
-            btn.setFixedHeight(21)
+            btn.setFixedHeight(25)
             small_col.addWidget(btn)
             small_count += 1
     return True

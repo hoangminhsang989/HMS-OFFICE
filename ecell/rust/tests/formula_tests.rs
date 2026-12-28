@@ -377,14 +377,18 @@ fn test_undo_redo_and_sheet_ops_recalculate() {
         CellValue::Number(14.0)
     );
 
-    // Rename referenced sheet away -> #REF!
+    // The formula follows the new name, as in Excel
     history
         .execute(Box::new(SheetMutCommand::rename("Other", "Moved")), &mut wb)
         .unwrap();
     eval_workbook_dirty(&mut wb);
     assert_eq!(
         wb.get_cell_value("Sheet1", 0, 0).unwrap(),
-        CellValue::Error(ExcelError::Ref)
+        CellValue::Number(14.0)
+    );
+    assert_eq!(
+        wb.sheet("Sheet1").unwrap().get_record(a1).unwrap().formula,
+        Some("=Moved!A1*2".to_string())
     );
 
     // Undo rename -> restores 14.0

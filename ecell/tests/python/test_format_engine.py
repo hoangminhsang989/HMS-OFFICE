@@ -94,13 +94,17 @@ def test_manual_calc_mode_defers_recalc_until_recalculate():
     wb.recalculate()
     assert wb.get_cell_value("Sheet1", 0, 2) == 42.0
 
+    # The formula follows the new name, as in Excel
     wb.rename_sheet("RefSheet", "MovedSheet")
     assert wb.get_cell_value("Sheet1", 0, 2) == 42.0
+    wb.set_cell_input("MovedSheet", 0, 0, "50")
+    assert wb.get_cell_value("Sheet1", 0, 2) == 42.0
     wb.recalculate()
-    assert wb.get_cell_value("Sheet1", 0, 2) == "#REF!"
+    assert wb.get_cell_value("Sheet1", 0, 2) == 51.0
 
     wb.undo()
-    assert wb.get_cell_value("Sheet1", 0, 2) == "#REF!"
+    wb.undo()
+    assert wb.get_cell_value("Sheet1", 0, 2) == 51.0
     wb.recalculate()
     assert wb.get_cell_value("Sheet1", 0, 2) == 42.0
 

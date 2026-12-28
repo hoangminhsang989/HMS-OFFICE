@@ -1299,6 +1299,14 @@ pub struct PivotChartSource {
     pub fmt_id: u32,
 }
 
+/// XML of a chart of Excel 2016 (waterfall, funnel, treemap...) as it was in the file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ChartExSource {
+    pub xml: String,
+    pub style: Option<String>,
+    pub colors: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChartSpec {
     pub id: u32,
@@ -1368,6 +1376,8 @@ pub struct ChartSpec {
     pub y_axis: ChartAxisSpec,
     pub secondary_x_axis: Option<ChartAxisSpec>,
     pub secondary_y_axis: Option<ChartAxisSpec>,
+    #[serde(default)]
+    pub chartex: Option<ChartExSource>,
 }
 
 impl ChartSpec {
@@ -1426,6 +1436,7 @@ impl ChartSpec {
             y_axis: ChartAxisSpec::default_value(ChartAxisGroup::Primary),
             secondary_x_axis: None,
             secondary_y_axis: None,
+            chartex: None,
         }
     }
 
@@ -1904,37 +1915,83 @@ pub fn format_sheet_range_formula(sheet: &str, tl: CellCoord, br: CellCoord) -> 
     }
 }
 
+/// Replaces the sheet name in every reference to `old_sheet`, 3-D ranges (`Jan:Mar!A1`) included.
+/// References into other workbooks and text in quotes stay as they are.
 pub(crate) fn rewrite_sheet_prefix_in_formula(
     formula: &str,
     old_sheet: &str,
     new_sheet: &str,
 ) -> String {
+    if !formula.contains('!') {
+        return formula.to_string();
+    }
     let has_eq = formula.starts_with('=');
     let body = if has_eq { &formula[1..] } else { formula };
     let Ok(tokens) = tokenize(body) else {
         return formula.to_string();
     };
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    let new_prefix = if sheet_prefix_needs_quotes(new_sheet) {
-        format!("'{}'", new_sheet.replace('\'', "''"))
-    } else {
-        new_sheet.to_string()
+    let old_low = old_sheet.to_lowercase();
+    let is_old = |s: &str| s.to_lowercase() == old_low;
+    let range_prefix = |first: &str, last: &str| {
+        let pick = |s: &str| {
+            if is_old(s) {
+                new_sheet.to_string()
+            } else {
+                s.to_string()
+            }
+        };
+        let (first, last) = (pick(first), pick(last));
+        if sheet_prefix_needs_quotes(&first) || sheet_prefix_needs_quotes(&last) {
+            format!(
+                "'{}:{}'",
+                first.replace('\'', "''"),
+                last.replace('\'', "''")
+            )
+        } else {
+            format!("{first}:{last}")
+        }
     };
+    let name_of = |idx: usize| match &tokens.get(idx)?.kind {
+        TokenKind::Ident(s) | TokenKind::QuotedIdent(s) => Some(s.as_str()),
+        _ => None,
+    };
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for idx in 0..tokens.len() {
         if !matches!(tokens.get(idx + 1).map(|t| &t.kind), Some(TokenKind::Bang)) {
             continue;
         }
-        let matches_old = match &tokens[idx].kind {
-            TokenKind::Ident(s) => s.eq_ignore_ascii_case(old_sheet),
-            TokenKind::QuotedIdent(s) => s.eq_ignore_ascii_case(old_sheet),
-            _ => false,
+        let Some(name) = name_of(idx) else {
+            continue;
         };
-        if matches_old {
-            edits.push((
-                tokens[idx].span.start,
-                tokens[idx].span.end,
-                new_prefix.clone(),
-            ));
+        if idx > 0 && matches!(tokens[idx - 1].kind, TokenKind::BracketGroup(_)) {
+            continue; // [Book.xlsx]Sheet1!
+        }
+        let end = tokens[idx].span.end;
+        if matches!(tokens[idx].kind, TokenKind::QuotedIdent(_)) && !name.starts_with('[') {
+            if let Some((first, last)) = name.split_once(':') {
+                if is_old(first) || is_old(last) {
+                    edits.push((tokens[idx].span.start, end, range_prefix(first, last)));
+                }
+                continue;
+            }
+        }
+        // `Jan:Mar!A1`, but not `Jan!A1:Jan!B2`
+        if idx >= 2 && matches!(tokens[idx - 1].kind, TokenKind::Colon) {
+            let after_bang = idx >= 3 && matches!(tokens[idx - 3].kind, TokenKind::Bang);
+            let first = name_of(idx - 2)
+                .filter(|s| !after_bang && crate::formula::parser::parse_a1_ref(s).is_none());
+            if let Some(first) = first {
+                if matches!(tokens[idx].kind, TokenKind::QuotedIdent(_)) {
+                    continue; // `Jan:'Mar 2'!A1` is not a reference for Excel either
+                }
+                if is_old(first) || is_old(name) {
+                    edits.push((tokens[idx - 2].span.start, end, range_prefix(first, name)));
+                }
+                continue;
+            }
+        }
+        if is_old(name) {
+            edits.push((tokens[idx].span.start, end, format_sheet_prefix(new_sheet)));
         }
     }
     if edits.is_empty() {

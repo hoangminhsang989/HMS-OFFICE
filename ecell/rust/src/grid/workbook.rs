@@ -56,6 +56,7 @@ use super::table::{
     normalize_table_creation_bounds as table_normalize_creation_bounds, ExcelTable,
     TableCellVisual, TableColumn, TotalsCalculation,
 };
+use super::validation::ValidationType;
 use super::GridError;
 
 /// Workbook formula calculation mode.
@@ -3670,26 +3671,30 @@ impl Workbook {
             for grp in ws.sparkline_groups_mut() {
                 rewrite_sparkline_sheet_refs(grp, &previous_name, new_name);
             }
-            let cur_sname = ws.name().to_string();
-            let has_cam = ws
-                .drawings()
-                .iter()
-                .any(|d| matches!(d.kind, DrawingKind::CameraPicture { .. }));
-            if has_cam {
+            if !ws.drawings().is_empty() {
                 let mut next_dr = ws.drawings().to_vec();
+                let mut touched = false;
                 for d in &mut next_dr {
-                    if let DrawingKind::CameraPicture { formula, .. } = &mut d.kind {
-                        let rewritten =
-                            rewrite_sheet_prefix_in_formula(formula, &previous_name, new_name);
-                        if rewritten != *formula {
-                            *formula = rewritten;
-                        } else if cur_sname.eq_ignore_ascii_case(new_name) && !formula.contains('!')
-                        {
-                            // Unqualified same-sheet camera ref automatically tracks renamed owner sheet.
+                    let refs = match &mut d.kind {
+                        DrawingKind::CameraPicture { formula, .. } => [Some(formula), None],
+                        DrawingKind::FormControl {
+                            linked_cell,
+                            input_range,
+                            ..
+                        } => [linked_cell.as_mut(), input_range.as_mut()],
+                        _ => continue,
+                    };
+                    for f in refs.into_iter().flatten() {
+                        let next = rewrite_sheet_prefix_in_formula(f, &previous_name, new_name);
+                        if next != *f {
+                            *f = next;
+                            touched = true;
                         }
                     }
                 }
-                ws.set_drawings(next_dr);
+                if touched {
+                    ws.set_drawings(next_dr);
+                }
             }
         }
         for pt in &mut self.pivot_tables {
@@ -3730,6 +3735,7 @@ impl Workbook {
         }
         self.formula_state
             .mark_sheet_renamed(&previous_name, new_name);
+        self.rename_sheet_in_formulas(&previous_name, new_name);
         Ok(previous_name)
     }
 
@@ -6099,6 +6105,82 @@ impl Workbook {
         );
         for coord in coords {
             self.formula_state.mark_cell_dirty(&canonical, coord);
+        }
+    }
+
+    /// Follows a renamed sheet in cells, tables, conditional formats, validation and links.
+    fn rename_sheet_in_formulas(&mut self, old_name: &str, new_name: &str) {
+        let rename = |f: &str| rewrite_sheet_prefix_in_formula(f, old_name, new_name);
+        for ws in &mut self.sheets {
+            let s_name = ws.name().to_string();
+            let cells: Vec<(CellCoord, CellRecord)> = ws
+                .iter_non_empty()
+                .filter_map(|(coord, rec)| {
+                    let old = rec.formula.as_deref()?;
+                    let next = rename(old);
+                    (next != old).then(|| {
+                        let mut rec = rec.clone();
+                        rec.formula = Some(next);
+                        (coord, rec)
+                    })
+                })
+                .collect();
+            for (coord, rec) in cells {
+                ws.set_record(coord, Some(rec));
+                self.formula_state.mark_cell_dirty(&s_name, coord);
+            }
+            for tbl in ws.tables_mut() {
+                for col in &mut tbl.columns {
+                    for f in [&mut col.calculated_column_formula, &mut col.totals_formula]
+                        .into_iter()
+                        .flatten()
+                    {
+                        *f = rename(f);
+                    }
+                }
+            }
+            if !ws.cf_rules().is_empty() {
+                let mut rules = ws.cf_rules().to_vec();
+                for rule in &mut rules {
+                    super::cf::rename_sheet_in_rule(&mut rule.kind, old_name, new_name);
+                }
+                if rules != ws.cf_rules() {
+                    ws.set_cf_rules(rules);
+                }
+            }
+            if !ws.validation_rules().is_empty() {
+                let mut rules = ws.validation_rules().to_vec();
+                for rule in &mut rules {
+                    let typed_list = rule.dv_type == ValidationType::List;
+                    for f in [&mut rule.formula1, &mut rule.formula2]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if !typed_list || f.trim_start().starts_with('=') {
+                            *f = rename(f);
+                        }
+                    }
+                }
+                if rules != ws.validation_rules() {
+                    ws.set_validation_rules(rules);
+                }
+            }
+            let links: Vec<(CellCoord, CellHyperlink)> = ws
+                .hyperlinks()
+                .iter()
+                .filter_map(|(&coord, link)| {
+                    let old = link.location.as_deref()?;
+                    let next = rename(old);
+                    (next != old).then(|| {
+                        let mut link = link.clone();
+                        link.location = Some(next);
+                        (coord, link)
+                    })
+                })
+                .collect();
+            for (coord, link) in links {
+                ws.set_hyperlink(coord, Some(link));
+            }
         }
     }
 

@@ -7,10 +7,11 @@ use zeroize::Zeroizing;
 
 use super::biff8::{is_unencrypted_biff8_record, md5_digest, Rc4};
 use super::formula_rpn::{
-    encode_formula_rpn, excel_error_to_code, BiffVariant, EncodeRpnContext, EncodedRpn,
-    ExternSheetRef, RpnNameEntry,
+    encode_cell, encode_formula_rpn, excel_error_to_code, BiffVariant, CellRpn, EncodeRpnContext,
+    EncodedRpn, ExternSheetRef, RpnNameEntry,
 };
 use super::{biff8_builtin_code, biff_code_from_border, biff_code_from_fill_pattern};
+use crate::formula::array_class::range_names;
 use crate::grid::{
     BorderEdge, CalcMode, CellCoord, CellHyperlink, CellStyle, CellValue, DefinedName, FillPattern,
     GridError, HorizontalAlign, PageOrientation, PrintCommentsMode, PrintErrorsMode, PrintOrder,
@@ -23,6 +24,9 @@ use crate::ooxml::{col_width_px_to_chars, reverse_builtin_num_fmt, row_height_px
 const BIFF8_MAX_ROWS: u32 = 65_536;
 const BIFF8_MAX_COLS: u16 = 256;
 const MAX_BIFF8_PAYLOAD: usize = 8224;
+
+/// Versions up to 0.1.2 wrote `0x0DBB`: their files do not mark ranges taken as one cell.
+const BOF_BUILD: u16 = 0x0DBC;
 
 #[inline]
 fn push_rec(out: &mut Vec<u8>, id: u16, payload: &[u8]) -> Result<usize, GridError> {
@@ -43,7 +47,7 @@ fn push_bof(out: &mut Vec<u8>, substream_type: u16) -> usize {
     let mut p = [0u8; 16];
     p[0..2].copy_from_slice(&0x0600u16.to_le_bytes());
     p[2..4].copy_from_slice(&substream_type.to_le_bytes());
-    p[4..6].copy_from_slice(&0x0DBBu16.to_le_bytes());
+    p[4..6].copy_from_slice(&BOF_BUILD.to_le_bytes());
     p[6..8].copy_from_slice(&0x07CCu16.to_le_bytes());
     p[8..12].copy_from_slice(&0x0000_0040u32.to_le_bytes());
     p[12..16].copy_from_slice(&0x0000_0600u32.to_le_bytes());
@@ -529,28 +533,219 @@ fn push_continued_formula_string(out: &mut Vec<u8>, s: &str) -> Result<(), GridE
     Ok(())
 }
 
-fn push_biff8_comments(out: &mut Vec<u8>, ws: &Worksheet) -> Result<(), GridError> {
-    let mut comments: Vec<(CellCoord, &crate::grid::CellComment)> = ws
+/// Notes that fit the sheet size of `.xls`, in the order they are written.
+fn biff8_comments(ws: &Worksheet) -> Vec<(CellCoord, &crate::grid::CellComment)> {
+    let mut comments: Vec<_> = ws
         .comments()
         .iter()
         .filter(|(c, cm)| c.row < BIFF8_MAX_ROWS && c.col < BIFF8_MAX_COLS && !cm.text.is_empty())
         .map(|(&c, cm)| (c, cm))
         .collect();
     comments.sort_by_key(|(c, _)| (c.row, c.col));
+    comments
+}
 
-    for (idx, (coord, cmt)) in comments.into_iter().enumerate() {
-        let obj_id = ((idx + 1) & 0xFFFF).max(1) as u16;
+fn push_escher(out: &mut Vec<u8>, ver_inst: u16, kind: u16, body: &[u8]) {
+    out.extend_from_slice(&ver_inst.to_le_bytes());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(body);
+}
+
+fn escher_props(props: &[(u16, u32)]) -> Vec<u8> {
+    props
+        .iter()
+        .flat_map(|(id, v)| id.to_le_bytes().into_iter().chain(v.to_le_bytes()))
+        .collect()
+}
+
+/// Shape ids are handed out in blocks of 1024; every drawing owns whole blocks.
+const SHAPE_ID_BLOCK: u32 = 1024;
+
+/// First shape id of the drawing of every sheet (`None`: no notes, so no drawing).
+fn plan_note_drawings(wb: &Workbook) -> Vec<Option<(u32, usize)>> {
+    let mut block = 1u32;
+    (0..wb.sheet_count())
+        .map(|i| {
+            let count = biff8_comments(wb.sheet_by_index(i)).len();
+            (count > 0).then(|| {
+                let first = block * SHAPE_ID_BLOCK;
+                block += (count as u32 + 1).div_ceil(SHAPE_ID_BLOCK);
+                (first, count)
+            })
+        })
+        .collect()
+}
+
+/// MSODRAWINGGROUP: the table of all drawings; Excel refuses notes without it.
+fn push_note_drawing_group(
+    out: &mut Vec<u8>,
+    drawings: &[Option<(u32, usize)>],
+) -> Result<(), GridError> {
+    let mut blocks = Vec::new();
+    let (mut shapes, mut id_end) = (0u32, 0u32);
+    let used: Vec<(u32, usize)> = drawings.iter().flatten().copied().collect();
+    for (idx, &(first, count)) in used.iter().enumerate() {
+        let mut left = count as u32 + 1;
+        shapes += left;
+        id_end = first + left;
+        while left > 0 {
+            let here = left.min(SHAPE_ID_BLOCK);
+            blocks.extend_from_slice(&(idx as u32 + 1).to_le_bytes());
+            blocks.extend_from_slice(&here.to_le_bytes());
+            left -= here;
+        }
+    }
+    if used.is_empty() {
+        return Ok(());
+    }
+    let mut fdgg = Vec::with_capacity(16 + blocks.len());
+    for v in [
+        id_end,
+        (blocks.len() / 8) as u32 + 1,
+        shapes,
+        used.len() as u32,
+    ] {
+        fdgg.extend_from_slice(&v.to_le_bytes());
+    }
+    fdgg.extend_from_slice(&blocks);
+    let mut body = Vec::new();
+    push_escher(&mut body, 0x0000, 0xF006, &fdgg);
+    let defaults = escher_props(&[
+        (0x00BF, 0x0008_0008),
+        (0x0181, 0x0800_0041),
+        (0x01C0, 0x0800_0040),
+    ]);
+    push_escher(&mut body, 0x0033, 0xF00B, &defaults);
+    let mut colors = Vec::with_capacity(16);
+    for v in [0x0800_000Du32, 0x0800_000C, 0x0800_0017, 0x1000_00F7] {
+        colors.extend_from_slice(&v.to_le_bytes());
+    }
+    push_escher(&mut body, 0x0040, 0xF11E, &colors);
+    let mut data = Vec::new();
+    push_escher(&mut data, 0x000F, 0xF000, &body);
+    push_rec_with_continue(out, 0x00EB, &data)
+}
+
+/// Writes a record that may be longer than one record can hold.
+fn push_rec_with_continue(out: &mut Vec<u8>, id: u16, data: &[u8]) -> Result<(), GridError> {
+    for (i, part) in data.chunks(MAX_BIFF8_PAYLOAD).enumerate() {
+        push_rec(out, if i == 0 { id } else { 0x003C }, part)?;
+    }
+    Ok(())
+}
+
+/// The hidden yellow box of a note, without the text record that follows it.
+fn note_shape(coord: CellCoord, shape_id: u32) -> Vec<u8> {
+    let mut body = Vec::with_capacity(150);
+    let mut fsp = shape_id.to_le_bytes().to_vec();
+    fsp.extend_from_slice(&0x0A00u32.to_le_bytes()); // has an anchor and a shape type
+    push_escher(&mut body, 0x0CA2, 0xF00A, &fsp); // text box
+    let props = escher_props(&[
+        (0x0080, shape_id << 8), // text id
+        (0x008B, 2),
+        (0x00BF, 0x0008_0008),
+        (0x0158, 0),
+        (0x0181, 0x0800_0050),
+        (0x0183, 0x0800_0050),
+        (0x0185, 0x1000_01F4),
+        (0x01BF, 0x0010_0010),
+        (0x01C0, 0x0800_0051),
+        (0x01C3, 0x1000_01F4),
+        (0x0201, 0x0800_0051),
+        (0x0203, 0x1000_01F4),
+        (0x023F, 0x0003_0003),
+        (0x03BF, 0x0002_0002), // hidden until the mouse is over the cell
+    ]);
+    push_escher(&mut body, 0x00E3, 0xF00B, &props);
+    let col = (coord.col + 1).min(BIFF8_MAX_COLS - 3);
+    let row = (coord.row.saturating_sub(1)).min(BIFF8_MAX_ROWS - 5) as u16;
+    let mut anchor = Vec::with_capacity(18);
+    for v in [3, col, 240, row, 128, col + 2, 240, row + 4, 205] {
+        anchor.extend_from_slice(&v.to_le_bytes());
+    }
+    push_escher(&mut body, 0x0000, 0xF010, &anchor);
+    push_escher(&mut body, 0x0000, 0xF011, &[]);
+
+    // The container also holds the 8 bytes of the text record, written after OBJ.
+    let mut out = Vec::with_capacity(body.len() + 8);
+    out.extend_from_slice(&0x000Fu16.to_le_bytes());
+    out.extend_from_slice(&0xF004u16.to_le_bytes());
+    out.extend_from_slice(&(body.len() as u32 + 8).to_le_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+/// Start of the drawing of a sheet: headers and the invisible root shape.
+fn note_drawing_head(drawing_id: u16, first_id: u32, shapes: &[Vec<u8>]) -> Vec<u8> {
+    let mut root = Vec::with_capacity(40);
+    push_escher(&mut root, 0x0001, 0xF009, &[0u8; 16]);
+    let mut fsp = first_id.to_le_bytes().to_vec();
+    fsp.extend_from_slice(&5u32.to_le_bytes());
+    push_escher(&mut root, 0x0002, 0xF00A, &fsp);
+    let mut group = Vec::with_capacity(48);
+    push_escher(&mut group, 0x000F, 0xF004, &root);
+
+    let shapes_len: usize = shapes.iter().map(|s| s.len() + 8).sum();
+    let count = shapes.len() as u32 + 1;
+    let mut dg = count.to_le_bytes().to_vec();
+    dg.extend_from_slice(&(first_id + count - 1).to_le_bytes());
+
+    let mut out = Vec::with_capacity(80);
+    let group_len = (group.len() + shapes_len) as u32;
+    out.extend_from_slice(&0x000Fu16.to_le_bytes());
+    out.extend_from_slice(&0xF002u16.to_le_bytes());
+    out.extend_from_slice(&(16 + 8 + group_len).to_le_bytes());
+    push_escher(&mut out, drawing_id << 4, 0xF008, &dg);
+    out.extend_from_slice(&0x000Fu16.to_le_bytes());
+    out.extend_from_slice(&0xF003u16.to_le_bytes());
+    out.extend_from_slice(&group_len.to_le_bytes());
+    out.extend_from_slice(&group);
+    out
+}
+
+fn push_biff8_comments(
+    out: &mut Vec<u8>,
+    ws: &Worksheet,
+    drawing_id: u16,
+    first_id: u32,
+) -> Result<(), GridError> {
+    let comments = biff8_comments(ws);
+    let shapes: Vec<Vec<u8>> = comments
+        .iter()
+        .enumerate()
+        .map(|(idx, (coord, _))| note_shape(*coord, first_id + idx as u32 + 1))
+        .collect();
+    let head = note_drawing_head(drawing_id, first_id, &shapes);
+
+    for (idx, (_, cmt)) in comments.iter().enumerate() {
+        let obj_id = (idx + 1) as u16;
+        // MSODRAWING
+        if idx == 0 {
+            push_rec(
+                out,
+                0x00EC,
+                &[head.as_slice(), shapes[0].as_slice()].concat(),
+            )?;
+        } else {
+            push_rec(out, 0x00EC, &shapes[idx])?;
+        }
         // OBJ (ftCmo: ot = 0x0019 Note)
-        let mut obj = Vec::with_capacity(26);
+        let mut obj = Vec::with_capacity(52);
         obj.extend_from_slice(&0x0015u16.to_le_bytes()); // ftCmo
         obj.extend_from_slice(&18u16.to_le_bytes());
         obj.extend_from_slice(&0x0019u16.to_le_bytes()); // ot Note
         obj.extend_from_slice(&obj_id.to_le_bytes());
-        obj.extend_from_slice(&0x6011u16.to_le_bytes());
+        obj.extend_from_slice(&0x4011u16.to_le_bytes());
         obj.extend_from_slice(&[0u8; 12]);
-        obj.extend_from_slice(&0x0000u16.to_le_bytes()); // ftEnd
-        obj.extend_from_slice(&0x0000u16.to_le_bytes());
+        obj.extend_from_slice(&0x000Du16.to_le_bytes()); // ftNts
+        obj.extend_from_slice(&22u16.to_le_bytes());
+        obj.extend_from_slice(&(first_id + idx as u32 + 1).to_le_bytes()); // unique id
+        obj.extend_from_slice(&[0u8; 18]);
+        obj.extend_from_slice(&[0u8; 4]); // ftEnd
         push_rec(out, 0x005D, &obj)?;
+        // MSODRAWING: the text of the shape follows
+        push_rec(out, 0x00EC, &[0x00, 0x00, 0x0D, 0xF0, 0, 0, 0, 0])?;
 
         // TXO + CONTINUE(text) + CONTINUE(runs)
         let unicode = !cmt.text.is_ascii();
@@ -593,19 +788,57 @@ fn push_biff8_comments(out: &mut Vec<u8>, ws: &Worksheet) -> Result<(), GridErro
         let mut runs = [0u8; 16];
         runs[8..10].copy_from_slice(&(char_len as u16).to_le_bytes());
         push_rec(out, 0x003C, &runs)?;
+    }
 
-        // NOTE (0x001C)
+    // NOTE (0x001C), all of them after the shapes
+    for (idx, (coord, cmt)) in comments.iter().enumerate() {
         let mut note = Vec::with_capacity(32);
         note.extend_from_slice(&(coord.row as u16).to_le_bytes());
         note.extend_from_slice(&coord.col.to_le_bytes());
         note.extend_from_slice(&0u16.to_le_bytes()); // grbit
-        note.extend_from_slice(&obj_id.to_le_bytes());
+        note.extend_from_slice(&((idx + 1) as u16).to_le_bytes());
         let author = cmt.author.as_deref().unwrap_or("HMS-ECELL");
         push_xl_unicode_str(&mut note, author);
         note.push(0); // padding byte required by MS-XLS Note
         push_rec(out, 0x001C, &note)?;
     }
     Ok(())
+}
+
+/// Full path of a link to a file on this computer, given as a path or as `file:///`.
+fn local_link_path(target: &str) -> Option<String> {
+    let path = target
+        .get(..8)
+        .filter(|p| p.eq_ignore_ascii_case("file:///"))
+        .map_or(target, |_| &target[8..]);
+    let b = path.as_bytes();
+    let has_drive =
+        b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    has_drive.then(|| path.replace('/', "\\"))
+}
+
+fn push_file_moniker(data: &mut Vec<u8>, path: &str) {
+    // FileMoniker CLSID {00000303-0000-0000-C000-000000000046}
+    data.extend_from_slice(&[0x03, 0x03, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46]);
+    data.extend_from_slice(&0u16.to_le_bytes()); // levels up
+    let ansi: Vec<u8> = path
+        .chars()
+        .map(|c| if c.is_ascii() { c as u8 } else { b'_' })
+        .chain([0])
+        .collect();
+    data.extend_from_slice(&(ansi.len() as u32).to_le_bytes());
+    data.extend_from_slice(&ansi);
+    data.extend_from_slice(&[0xFF, 0xFF, 0xAD, 0xDE]);
+    data.extend_from_slice(&[0u8; 20]);
+    if path.is_ascii() {
+        data.extend_from_slice(&0u32.to_le_bytes());
+    } else {
+        let wide: Vec<u8> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        data.extend_from_slice(&(wide.len() as u32 + 6).to_le_bytes());
+        data.extend_from_slice(&(wide.len() as u32).to_le_bytes());
+        data.extend_from_slice(&3u16.to_le_bytes());
+        data.extend_from_slice(&wide);
+    }
 }
 
 fn push_biff8_hyperlink(
@@ -623,15 +856,25 @@ fn push_biff8_hyperlink(
         return Ok(());
     }
 
+    // Excel keeps \\server paths as plain text, local paths as a file moniker, the rest as a URL.
+    let is_unc = link.target.starts_with("\\\\");
+    let local = local_link_path(&link.target);
+    let is_absolute = is_unc || link.target.contains(':');
     let mut flags: u32 = 0;
     if has_target {
-        flags |= 0x01 | 0x02 | 0x100; // hasMoniker + absolute
+        flags |= 0x01; // hasMoniker
+        if is_absolute {
+            flags |= 0x02;
+        }
+        if is_unc {
+            flags |= 0x100; // moniker saved as a string
+        }
     }
     if has_loc {
         flags |= 0x08;
     }
     if has_display {
-        flags |= 0x10;
+        flags |= 0x04 | 0x10;
     }
 
     let push_u32_utf16z = |buf: &mut Vec<u8>, s: &str| {
@@ -658,7 +901,11 @@ fn push_biff8_hyperlink(
     if let Some(disp) = link.display.as_deref().filter(|s| !s.is_empty()) {
         push_u32_utf16z(&mut data, disp);
     }
-    if has_target {
+    if has_target && is_unc {
+        push_u32_utf16z(&mut data, &link.target);
+    } else if let Some(path) = &local {
+        push_file_moniker(&mut data, path);
+    } else if has_target {
         // URL Moniker CLSID {79EAC9E0-BAF9-11CE-8C82-00AA004BA90B}
         data.extend_from_slice(&[
             0xE0, 0xC9, 0xEA, 0x79, 0xF9, 0xBA, 0xCE, 0x11, 0x8C, 0x82, 0x00, 0xAA, 0x00, 0x4B,
@@ -883,15 +1130,10 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
         id
     };
 
-    type SheetCellVec = Vec<(
-        CellCoord,
-        u16,
-        CellValue,
-        Option<String>,
-        Option<EncodedRpn>,
-    )>;
+    type SheetCellVec = Vec<(CellCoord, u16, CellValue, Option<String>, Option<CellRpn>)>;
     let mut per_sheet_cells: Vec<SheetCellVec> = Vec::with_capacity(wb.sheet_count());
 
+    let range_names = range_names(wb);
     for s_idx in 0..wb.sheet_count() {
         let ws = wb.sheet_by_index(s_idx);
         enc_ctx.default_sheet = Some(s_idx);
@@ -902,12 +1144,14 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             }
             let xf_idx = (15 + rec.style_id as usize).min(u16::MAX as usize) as u16;
             let resolved = wb.resolve_value(&rec.value);
-            let encoded_fmla = rec.formula.as_deref().map(|f| {
-                encode_formula_rpn(f, &mut enc_ctx).unwrap_or(EncodedRpn {
-                    rgce: vec![0x1C, 0x17],
-                    extra: Vec::new(),
-                })
-            });
+            let encoded_fmla = encode_cell(
+                wb,
+                s_idx,
+                coord,
+                rec.formula.as_deref(),
+                &range_names,
+                &mut enc_ctx,
+            );
             if encoded_fmla.is_none() {
                 if let CellValue::Text(ref txt) = resolved {
                     let _ = intern_sst(txt);
@@ -1082,7 +1326,7 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             en.extend_from_slice(&0u32.to_le_bytes());
             push_short_unicode_str(&mut en, addin_nm);
             en.extend_from_slice(&2u16.to_le_bytes()); // cce=2
-            en.extend_from_slice(&[0x1C, 0x1D]); // PtgErr #NAME?
+            en.extend_from_slice(&[0x1C, 0x17]); // PtgErr #REF!, as Excel does
             push_rec(&mut stream, 0x0023, &en)?;
         }
     }
@@ -1172,9 +1416,11 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
 
     // BIFF8 Excel 2007+ compatibility hidden function NAME records (_xlfn.*)
     for compat_nm in &enc_ctx.compat_names {
-        let grbit: u16 = 0x000B; // hidden + func + func command
+        let unknown = EncodeRpnContext::is_unknown_name(compat_nm);
+        // hidden + func + func command, unless Excel is to look for the name itself
+        let grbit: u16 = if unknown { 0 } else { 0x000B };
         let cch = compat_nm.encode_utf16().count().min(255) as u8;
-        let rgce = [0x1Cu8, 0x1Du8]; // #NAME?
+        let rgce: &[u8] = if unknown { &[] } else { &[0x1C, 0x1D] }; // #NAME?
         let mut nm_data = Vec::with_capacity(24 + compat_nm.len() * 2);
         nm_data.extend_from_slice(&grbit.to_le_bytes());
         nm_data.push(0); // chKey
@@ -1197,9 +1443,12 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
                 nm_data.extend_from_slice(&u.to_le_bytes());
             }
         }
-        nm_data.extend_from_slice(&rgce);
+        nm_data.extend_from_slice(rgce);
         push_rec(&mut stream, 0x0018, &nm_data)?;
     }
+
+    let note_drawings = plan_note_drawings(wb);
+    push_note_drawing_group(&mut stream, &note_drawings)?;
 
     // SST + CONTINUE + EXTSST
     let (sst_buckets, ds_st) = push_sst_with_continue(&mut stream, &sst_strings, total_sst_refs)?;
@@ -1429,6 +1678,22 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             push_rec(&mut stream, 0x089C, &hfe)?;
         }
 
+        // Sheet protection: Excel wants it here, before the columns
+        if let Some(sp) = ws.sheet_protection() {
+            for (id, on) in [
+                (0x0012, sp.sheet),
+                (0x00DD, sp.scenarios),
+                (0x0063, sp.objects),
+            ] {
+                if on {
+                    push_rec(&mut stream, id, &1u16.to_le_bytes())?;
+                }
+            }
+            if let Some(crate::grid::PasswordVerifier::LegacyXor { hash }) = sp.password_verifier {
+                push_rec(&mut stream, 0x0013, &hash.to_le_bytes())?;
+            }
+        }
+
         push_rec(&mut stream, 0x0055, &8u16.to_le_bytes())?; // DEFCOLWIDTH
 
         // COLINFO (0x007D)
@@ -1567,7 +1832,8 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             let col = coord.col.to_le_bytes();
             let xf = ixfe.to_le_bytes();
 
-            if let Some(fmla) = encoded_fmla {
+            if let Some(cell_rpn) = encoded_fmla {
+                let fmla = cell_rpn.cell_tokens(BiffVariant::Biff8, *coord);
                 let rgce = &fmla.rgce;
                 let extra = &fmla.extra;
                 let mut fbuf = Vec::with_capacity(22 + rgce.len() + extra.len());
@@ -1615,6 +1881,17 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
                 fbuf.extend_from_slice(rgce);
                 fbuf.extend_from_slice(extra);
                 push_rec(&mut stream, 0x0006, &fbuf)?;
+                if let CellRpn::Array { rpn, last } = cell_rpn {
+                    let mut a = Vec::with_capacity(14 + rpn.rgce.len() + rpn.extra.len());
+                    a.extend_from_slice(&rw);
+                    a.extend_from_slice(&(last.row as u16).to_le_bytes());
+                    a.extend_from_slice(&[coord.col as u8, last.col as u8]);
+                    a.extend_from_slice(&[0u8; 6]); // flags, chn
+                    a.extend_from_slice(&(rpn.rgce.len() as u16).to_le_bytes());
+                    a.extend_from_slice(&rpn.rgce);
+                    a.extend_from_slice(&rpn.extra);
+                    push_rec(&mut stream, 0x0221, &a)?; // ARRAY
+                }
                 if let Some(txt) = inline_str {
                     push_continued_formula_string(&mut stream, txt)?;
                 }
@@ -1668,7 +1945,10 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
         }
 
         // Comments (OBJ + TXO + NOTE)
-        push_biff8_comments(&mut stream, ws)?;
+        if let Some((first_id, _)) = note_drawings[s_idx] {
+            let drawing_id = note_drawings[..=s_idx].iter().flatten().count() as u16;
+            push_biff8_comments(&mut stream, ws, drawing_id, first_id)?;
+        }
 
         // WINDOW2 (0x023E) + optional PANE (0x0041)
         let (fr_rows, fr_cols) = ws.freeze_panes();
@@ -1770,26 +2050,8 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             push_rec(&mut stream, 0x0862, &sext)?;
         }
 
-        // Sheet protection
+        // Sheet protection: what stays allowed
         if let Some(sp) = ws.sheet_protection() {
-            push_rec(
-                &mut stream,
-                0x0012,
-                &(if sp.sheet { 1u16 } else { 0u16 }).to_le_bytes(),
-            )?;
-            push_rec(
-                &mut stream,
-                0x0063,
-                &(if sp.objects { 1u16 } else { 0u16 }).to_le_bytes(),
-            )?;
-            push_rec(
-                &mut stream,
-                0x00DD,
-                &(if sp.scenarios { 1u16 } else { 0u16 }).to_le_bytes(),
-            )?;
-            if let Some(crate::grid::PasswordVerifier::LegacyXor { hash }) = sp.password_verifier {
-                push_rec(&mut stream, 0x0013, &hash.to_le_bytes())?;
-            }
             let mut dw: u32 = 0;
             if !sp.objects {
                 dw |= 0x0001;
@@ -1839,7 +2101,8 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
             let mut fh = [0u8; 23];
             fh[0..2].copy_from_slice(&0x0867u16.to_le_bytes());
             fh[12..14].copy_from_slice(&2u16.to_le_bytes());
-            fh[15..19].copy_from_slice(&4u32.to_le_bytes());
+            fh[14] = 1;
+            fh[15..19].copy_from_slice(&u32::MAX.to_le_bytes()); // Excel refuses any other size
             fh[19..23].copy_from_slice(&dw.to_le_bytes());
             push_rec(&mut stream, 0x0867, &fh)?;
         }

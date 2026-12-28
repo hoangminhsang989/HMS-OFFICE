@@ -1322,6 +1322,13 @@ pub(crate) fn shift_rule_relative_formulas(kind: &mut CfRuleKind, dr: i32, dc: i
     );
 }
 
+/// Follows a renamed sheet in the formulas of a rule.
+pub(crate) fn rename_sheet_in_rule(kind: &mut CfRuleKind, old_sheet: &str, new_sheet: &str) {
+    let rename =
+        |raw: &str| super::chart::rewrite_sheet_prefix_in_formula(raw, old_sheet, new_sheet);
+    map_cf_rule_formulas(kind, &rename, &rename);
+}
+
 /// Shifts formula references in a `CfRuleKind` structurally across rows/columns for `target_sheet`.
 pub(crate) fn shift_rule_formulas_structural(
     kind: &mut CfRuleKind,

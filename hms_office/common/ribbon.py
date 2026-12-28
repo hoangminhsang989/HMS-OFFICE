@@ -7,7 +7,6 @@ from typing import Callable
 import unicodedata
 
 from PySide6.QtCore import QSignalBlocker, QSize, QStringListModel, Qt, Signal
-from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -53,6 +52,28 @@ class RibbonTabDef:
     groups: tuple[RibbonGroupDef, ...] = ()
 
 
+# Sizes in pixels at 100 %, measured on Microsoft Office with a window of the same size.
+HEADER_H = 36
+TAB_BAR_H = 32
+BODY_H = 104
+LARGE_ICON = 32
+SMALL_ICON = 18
+QAT_ICON = 20
+
+
+class _RibbonStack(QStackedWidget):
+    """Pages of the Ribbon; the window may become as narrow as the pages are with their small text."""
+
+    narrow_width = 0
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        hint = super().minimumSizeHint()
+        return QSize(self.narrow_width, hint.height()) if self.narrow_width else hint
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSizeHint()
+
+
 class OfficeRibbon(QWidget):
     """Office21 Ribbon header + QAT + stacked tab groups respecting <= 1200px width."""
 
@@ -92,7 +113,7 @@ class OfficeRibbon(QWidget):
         # Top colored caption + QAT + Title + Window buttons
         self.header_bar = QWidget(self)
         self.header_bar.setObjectName("OfficeRibbonHeader")
-        self.header_bar.setFixedHeight(32)
+        self.header_bar.setFixedHeight(HEADER_H)
         hl = QHBoxLayout(self.header_bar)
         self._header_layout = hl
         hl.setContentsMargins(8, 0, 0, 0)
@@ -122,6 +143,7 @@ class OfficeRibbon(QWidget):
             self.header_bar,
             fg_color=self._pal.ribbon_header_fg,
             hover_bg=self._pal.ribbon_header_hover,
+            button_height=HEADER_H,
         )
         hl.addWidget(self.caption_buttons)
         self._drag_controller = TitleBarDragController(self.header_bar, self._win)
@@ -129,7 +151,7 @@ class OfficeRibbon(QWidget):
 
         # Tab strip: File + tabs + Language switcher + Collapse toggle
         self.tab_bar = QWidget(self)
-        self.tab_bar.setFixedHeight(28)
+        self.tab_bar.setFixedHeight(TAB_BAR_H)
         tl = QHBoxLayout(self.tab_bar)
         self._tab_bar_layout = tl
         tl.setContentsMargins(6, 2, 8, 0)
@@ -138,7 +160,7 @@ class OfficeRibbon(QWidget):
         self.file_btn = QToolButton(self.tab_bar)
         self.file_btn.setText(t("ribbon.file", lang=self._lang))
         self.file_btn.setFont(ui_font(9, bold=False))
-        self.file_btn.setFixedHeight(26)
+        self.file_btn.setFixedHeight(TAB_BAR_H - 2)
         self.file_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.file_btn.clicked.connect(self.file_clicked)
         tl.addWidget(self.file_btn)
@@ -155,7 +177,7 @@ class OfficeRibbon(QWidget):
         self.tell_me_edit = QLineEdit(self.tab_bar)
         self.tell_me_edit.setObjectName("OfficeTellMe")
         self.tell_me_edit.setFont(ui_font(8))
-        self.tell_me_edit.setFixedSize(168, 22)
+        self.tell_me_edit.setFixedSize(168, 25)
         self.tell_me_edit.setClearButtonEnabled(True)
         self._tell_me_completer = QCompleter(self._tell_me_model, self.tell_me_edit)
         self._tell_me_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -167,7 +189,7 @@ class OfficeRibbon(QWidget):
 
         self.lang_combo = QComboBox(self.tab_bar)
         self.lang_combo.setFont(ui_font(8))
-        self.lang_combo.setFixedHeight(22)
+        self.lang_combo.setFixedHeight(25)
         self.lang_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         for code, label in SUPPORTED_LANGUAGES:
             self.lang_combo.addItem(label, code)
@@ -184,8 +206,10 @@ class OfficeRibbon(QWidget):
         root.addWidget(self.tab_bar)
 
         # Ribbon body stack
-        self.body_stack = QStackedWidget(self)
-        self.body_stack.setFixedHeight(86)
+        self._wide = False
+        self._wide_need = 0
+        self.body_stack = _RibbonStack(self)
+        self.body_stack.setFixedHeight(BODY_H)
         for tdef in tabs:
             panel = self._build_tab_panel(tdef)
             self.body_stack.addWidget(panel)
@@ -193,14 +217,15 @@ class OfficeRibbon(QWidget):
         root.addWidget(self.body_stack)
 
         self.apply_palette(self._pal)
+        self._measure_pages()
         if self._tab_buttons:
             self.select_tab(0)
 
     def _create_qat_button(self, qcmd: RibbonCommandDef) -> QToolButton:
         qb = QToolButton(self.header_bar)
         qb.setAutoRaise(True)
-        qb.setFixedSize(26, 26)
-        qb.setIconSize(QSize(15, 15))
+        qb.setFixedSize(30, 30)
+        qb.setIconSize(QSize(QAT_ICON, QAT_ICON))
         qb.setToolTip(qcmd.tooltip or qcmd.label)
         qb.setProperty("cmd_id", qcmd.cmd_id)
         qb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -212,7 +237,7 @@ class OfficeRibbon(QWidget):
         tb.setText(tdef.title)
         tb.setCheckable(True)
         tb.setFont(ui_font(9, bold=False))
-        tb.setFixedHeight(26)
+        tb.setFixedHeight(TAB_BAR_H - 2)
         tb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         tb.clicked.connect(lambda _c=False, i=idx: self.select_tab(i))
         return tb
@@ -381,6 +406,7 @@ class OfficeRibbon(QWidget):
             self.select_tab(target)
         if was_collapsed:
             self.set_collapsed(True)
+        self._measure_pages()
         self._tab_bar_layout.invalidate()
         self._tab_bar_layout.activate()
         self.tab_bar.updateGeometry()
@@ -434,6 +460,8 @@ class OfficeRibbon(QWidget):
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setFont(ui_font(8))
             lbl.setObjectName("RibbonGroupLabel")
+            lbl.setFixedHeight(16)  # the names of all groups stand on one line
+            gl.addStretch(0)
             gl.addWidget(lbl)
             layout.addWidget(gbox)
 
@@ -451,23 +479,15 @@ class OfficeRibbon(QWidget):
         btn.setProperty("is_large", cmd.large)
         if cmd.large:
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
-            btn.setIconSize(QSize(24, 24))
-            btn.setFont(ui_font(8))
-            lines = cmd.label.split("\n")
-            fm = QFontMetrics(btn.font())
-            tw = max(fm.horizontalAdvance(line) for line in lines) + 14
-            btn.setMinimumWidth(max(44, tw))
-            btn.setFixedHeight(60)
+            btn.setIconSize(QSize(LARGE_ICON, LARGE_ICON))
+            btn.setFixedHeight(76)
             btn.setText(cmd.label)
         else:
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            btn.setIconSize(QSize(15, 15))
-            btn.setFont(ui_font(8))
-            fm = QFontMetrics(btn.font())
-            tw = fm.horizontalAdvance(cmd.label) + 34 if cmd.label else 26
-            btn.setMinimumWidth(max(26, tw))
-            btn.setFixedHeight(26)
+            btn.setIconSize(QSize(SMALL_ICON, SMALL_ICON))
+            btn.setFixedHeight(34)
             btn.setText(cmd.label)
+        self._set_text_size(btn, wide=False)
 
         if cmd.menu_builder is not None:
             btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
@@ -478,6 +498,50 @@ class OfficeRibbon(QWidget):
         else:
             btn.clicked.connect(lambda _c=False, cid=cmd.cmd_id: self.command_triggered.emit(cid))
         return btn
+
+    @staticmethod
+    def _set_text_size(btn: QToolButton, *, wide: bool) -> None:
+        """Text of 9 pt and more air when the window has room, the text of 8 pt otherwise."""
+        btn.setFont(ui_font(9 if wide else 8))
+        width = max(btn.fontMetrics().horizontalAdvance(line) for line in btn.text().split("\n"))
+        if btn.property("is_large"):
+            btn.setMinimumWidth(max(52, width + 20) if wide else max(46, width + 14))
+        else:
+            btn.setMinimumWidth((width + 42 if wide else width + 34) if btn.text() else (32 if wide else 28))
+
+    def _use_text_size(self, wide: bool) -> int:
+        """Change all pages; returns the width the widest page needs."""
+        self._wide = wide
+        for btn in self.body_stack.findChildren(QToolButton):
+            if btn.property("cmd_id"):
+                self._set_text_size(btn, wide=wide)
+        for panel in self._tab_panels:
+            for box in panel.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+                if box.layout() is not None:
+                    box.layout().invalidate()
+                    box.layout().activate()
+            panel.layout().invalidate()
+            panel.layout().activate()
+        return max((p.layout().minimumSize().width() for p in self._tab_panels), default=0)
+
+    def _measure_pages(self) -> None:
+        self._wide_need = self._use_text_size(True)
+        self.body_stack.narrow_width = self._use_text_size(False)
+        self.body_stack.updateGeometry()
+        self._fit_text_size()
+
+    def _fit_text_size(self) -> None:
+        wide = bool(self._wide_need) and self.width() >= self._wide_need
+        if wide != self._wide:
+            self._use_text_size(wide)
+
+    def showEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().showEvent(event)
+        self._measure_pages()
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_text_size()
 
     def set_document_title(self, title: str) -> None:
         self.title_label.setText(title)
@@ -506,9 +570,9 @@ class OfficeRibbon(QWidget):
         return self._buttons.get(cmd_id)
 
     def max_tab_content_width(self) -> int:
-        """Return widest Ribbon tab minimumSizeHint width under current font engine."""
-        widths = [p.minimumSizeHint().width() for p in self._tab_panels]
-        return max(widths) if widths else 0
+        """Return the width the widest tab needs with its small text, under the current font engine."""
+        self._measure_pages()
+        return self.body_stack.narrow_width
 
     def apply_palette(self, pal: OfficeThemePalette) -> None:
         self._pal = pal
@@ -556,10 +620,10 @@ class OfficeRibbon(QWidget):
             f"QToolButton:checked {{ background: {pal.accent_tint}; border-color: {pal.accent}; font-weight: 600; }}"
         )
         for qb, qcmd in self._qat_buttons:
-            qb.setIcon(render_command_icon(qcmd.icon_key, pal, size=15, on_header=True))
+            qb.setIcon(render_command_icon(qcmd.icon_key, pal, size=QAT_ICON, on_header=True))
         for btn in self.body_stack.findChildren(QToolButton):
             ikey = btn.property("icon_key")
             if not ikey:
                 continue
             is_large = bool(btn.property("is_large"))
-            btn.setIcon(render_command_icon(str(ikey), pal, size=24 if is_large else 15))
+            btn.setIcon(render_command_icon(str(ikey), pal, size=LARGE_ICON if is_large else SMALL_ICON))

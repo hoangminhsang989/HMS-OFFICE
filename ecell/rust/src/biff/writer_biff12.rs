@@ -6,10 +6,11 @@ use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
 use super::formula_rpn::{
-    encode_formula_rpn, excel_error_to_code, BiffVariant, EncodeRpnContext, EncodedRpn,
-    ExternSheetRef, RpnNameEntry,
+    encode_cell, encode_formula_rpn, excel_error_to_code, BiffVariant, CellRpn, EncodeRpnContext,
+    EncodedRpn, ExternSheetRef, RpnNameEntry,
 };
 use super::{biff8_builtin_code, biff_code_from_border, biff_code_from_fill_pattern};
+use crate::formula::array_class::range_names;
 use crate::grid::{
     BorderEdge, CalcMode, CellComment, CellCoord, CellHyperlink, CellStyle, CellValue, DefinedName,
     FillPattern, GridError, HorizontalAlign, PageOrientation, PrintCommentsMode, PrintErrorsMode,
@@ -19,6 +20,22 @@ use crate::grid::{
 use crate::ooxml::{
     col_width_px_to_chars, escape_ooxml_text, reverse_builtin_num_fmt, row_height_px_to_pt,
 };
+
+/// `xl/metadata.bin` as Excel writes it. A cell that points to its one entry holds a dynamic array
+/// formula; without it Excel shows the formula in braces.
+const DYNAMIC_ARRAY_METADATA: &[u8] = &[
+    0xCC, 0x02, 0x00, 0xCE, 0x02, 0x04, 0x01, 0x00, 0x00, 0x00, 0xCF, 0x02, 0x18, 0xB0, 0xC0, 0x6A,
+    0xD8, 0xC0, 0xD4, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x58, 0x00, 0x4C, 0x00, 0x44, 0x00, 0x41,
+    0x00, 0x50, 0x00, 0x52, 0x00, 0xD0, 0x02, 0x00, 0xD3, 0x02, 0x14, 0x01, 0x00, 0x00, 0x00, 0x06,
+    0x00, 0x00, 0x00, 0x58, 0x00, 0x4C, 0x00, 0x44, 0x00, 0x41, 0x00, 0x50, 0x00, 0x52, 0x00, 0x34,
+    0x00, 0x23, 0x04, 0x02, 0x00, 0x02, 0x00, 0x80, 0x20, 0x00, 0x81, 0x20, 0x02, 0x01, 0x00, 0x24,
+    0x00, 0x35, 0x00, 0xD4, 0x02, 0x00, 0xD1, 0x02, 0x08, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x33, 0x0C, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xD2,
+    0x02, 0x00, 0xCD, 0x02, 0x00,
+];
+
+/// Names the program: a reader knows by it that ranges taken as one cell are marked in the file.
+const APP_PROPS: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>HMS-ECELL</Application></Properties>"#;
 
 #[inline]
 fn push_brt(out: &mut Vec<u8>, id: u16, payload: &[u8]) {
@@ -457,13 +474,7 @@ fn encode_biff12_sheet_protection(sp: &crate::grid::SheetProtection) -> Vec<u8> 
     p
 }
 
-type SheetCellEntry = (
-    CellCoord,
-    u16,
-    CellValue,
-    Option<String>,
-    Option<EncodedRpn>,
-);
+type SheetCellEntry = (CellCoord, u16, CellValue, Option<String>, Option<CellRpn>);
 type RelTuple = (String, String, String, bool);
 
 fn build_rels_xml(entries: &[RelTuple]) -> Vec<u8> {
@@ -699,71 +710,47 @@ fn build_sheet_bin_and_rels(
                 let col_b = (coord.col as u32).to_le_bytes();
                 let xf_b = (*style_id as u32).to_le_bytes();
 
-                if let Some(fmla) = encoded_fmla {
-                    let rgce = &fmla.rgce;
-                    let extra = &fmla.extra;
-                    match resolved {
+                if let Some(cell_rpn) = encoded_fmla {
+                    let fmla = cell_rpn.cell_tokens(BiffVariant::Biff12, *coord);
+                    let mut d = Vec::with_capacity(32 + fmla.rgce.len() + fmla.extra.len());
+                    d.extend_from_slice(&col_b);
+                    d.extend_from_slice(&xf_b);
+                    let record = match resolved {
                         CellValue::Text(s) => {
-                            let mut d =
-                                Vec::with_capacity(20 + s.len() * 2 + rgce.len() + extra.len());
-                            d.extend_from_slice(&col_b);
-                            d.extend_from_slice(&xf_b);
                             push_wide_str(&mut d, s);
-                            d.extend_from_slice(&0x0002u16.to_le_bytes()); // fCalcOnLoad
-                            d.extend_from_slice(&(rgce.len() as u32).to_le_bytes());
-                            d.extend_from_slice(rgce);
-                            d.extend_from_slice(&(extra.len() as u32).to_le_bytes());
-                            d.extend_from_slice(extra);
-                            push_brt(&mut out, 0x0008, &d); // BrtFmlaString
+                            0x0008 // BrtFmlaString
                         }
                         CellValue::Number(n) => {
-                            let mut d = Vec::with_capacity(26 + rgce.len() + extra.len());
-                            d.extend_from_slice(&col_b);
-                            d.extend_from_slice(&xf_b);
                             d.extend_from_slice(&n.to_le_bytes());
-                            d.extend_from_slice(&0x0002u16.to_le_bytes());
-                            d.extend_from_slice(&(rgce.len() as u32).to_le_bytes());
-                            d.extend_from_slice(rgce);
-                            d.extend_from_slice(&(extra.len() as u32).to_le_bytes());
-                            d.extend_from_slice(extra);
-                            push_brt(&mut out, 0x0009, &d); // BrtFmlaNum
+                            0x0009 // BrtFmlaNum
                         }
                         CellValue::Bool(b) => {
-                            let mut d = Vec::with_capacity(19 + rgce.len() + extra.len());
-                            d.extend_from_slice(&col_b);
-                            d.extend_from_slice(&xf_b);
-                            d.push(if *b { 1 } else { 0 });
-                            d.extend_from_slice(&0x0002u16.to_le_bytes());
-                            d.extend_from_slice(&(rgce.len() as u32).to_le_bytes());
-                            d.extend_from_slice(rgce);
-                            d.extend_from_slice(&(extra.len() as u32).to_le_bytes());
-                            d.extend_from_slice(extra);
-                            push_brt(&mut out, 0x000A, &d); // BrtFmlaBool
+                            d.push(u8::from(*b));
+                            0x000A // BrtFmlaBool
                         }
                         CellValue::Error(e) => {
-                            let mut d = Vec::with_capacity(19 + rgce.len() + extra.len());
-                            d.extend_from_slice(&col_b);
-                            d.extend_from_slice(&xf_b);
                             d.push(excel_error_to_code(*e));
-                            d.extend_from_slice(&0x0002u16.to_le_bytes());
-                            d.extend_from_slice(&(rgce.len() as u32).to_le_bytes());
-                            d.extend_from_slice(rgce);
-                            d.extend_from_slice(&(extra.len() as u32).to_le_bytes());
-                            d.extend_from_slice(extra);
-                            push_brt(&mut out, 0x000B, &d); // BrtFmlaError
+                            0x000B // BrtFmlaError
                         }
                         CellValue::Empty => {
-                            let mut d = Vec::with_capacity(20 + rgce.len() + extra.len());
-                            d.extend_from_slice(&col_b);
-                            d.extend_from_slice(&xf_b);
                             push_wide_str(&mut d, "");
-                            d.extend_from_slice(&0x0002u16.to_le_bytes());
-                            d.extend_from_slice(&(rgce.len() as u32).to_le_bytes());
-                            d.extend_from_slice(rgce);
-                            d.extend_from_slice(&(extra.len() as u32).to_le_bytes());
-                            d.extend_from_slice(extra);
-                            push_brt(&mut out, 0x0008, &d);
+                            0x0008
                         }
+                    };
+                    d.extend_from_slice(&0x0002u16.to_le_bytes()); // fCalcOnLoad
+                    push_rpn(&mut d, &fmla);
+                    if let CellRpn::Array { rpn, last } = cell_rpn {
+                        push_brt(&mut out, 0x0031, &1u32.to_le_bytes()); // BrtCellMeta: dynamic
+                        push_brt(&mut out, record, &d);
+                        let mut a = Vec::with_capacity(32 + rpn.rgce.len() + rpn.extra.len());
+                        for edge in [coord.row, last.row, coord.col as u32, last.col as u32] {
+                            a.extend_from_slice(&edge.to_le_bytes());
+                        }
+                        a.push(0);
+                        push_rpn(&mut a, rpn);
+                        push_brt(&mut out, 0x01AA, &a); // BrtArrFmla
+                    } else {
+                        push_brt(&mut out, record, &d);
                     }
                     continue;
                 }
@@ -960,7 +947,8 @@ fn build_sheet_bin_and_rels(
             push_null_wide_str(&mut hfb, opt_str(&hf.even_footer));
             push_null_wide_str(&mut hfb, opt_str(&hf.first_header));
             push_null_wide_str(&mut hfb, opt_str(&hf.first_footer));
-            push_brt(&mut out, 0x01DF, &hfb);
+            push_brt(&mut out, 0x01DF, &hfb); // BrtBeginHeaderFooter
+            push_brt(&mut out, 0x01E0, &[]); // BrtEndHeaderFooter: Excel refuses the file without it
         }
     }
 
@@ -1054,14 +1042,9 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
     let mut sst_index: HashMap<String, u32> = HashMap::new();
     let mut total_sst_refs: u32 = 0;
 
-    type SheetCellVec = Vec<(
-        CellCoord,
-        u16,
-        CellValue,
-        Option<String>,
-        Option<EncodedRpn>,
-    )>;
+    type SheetCellVec = Vec<(CellCoord, u16, CellValue, Option<String>, Option<CellRpn>)>;
     let mut per_sheet_cells: Vec<SheetCellVec> = Vec::with_capacity(wb.sheet_count());
+    let range_names = range_names(wb);
     for s_idx in 0..wb.sheet_count() {
         let ws = wb.sheet_by_index(s_idx);
         enc_ctx.default_sheet = Some(s_idx);
@@ -1069,12 +1052,14 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
         for (coord, rec) in ws.iter_records() {
             let xf_idx = rec.style_id as u16;
             let resolved = wb.resolve_value(&rec.value);
-            let encoded_fmla = rec.formula.as_deref().map(|f| {
-                encode_formula_rpn(f, &mut enc_ctx).unwrap_or(EncodedRpn {
-                    rgce: vec![0x1C, 0x17],
-                    extra: Vec::new(),
-                })
-            });
+            let encoded_fmla = encode_cell(
+                wb,
+                s_idx,
+                coord,
+                rec.formula.as_deref(),
+                &range_names,
+                &mut enc_ctx,
+            );
             if encoded_fmla.is_none() {
                 if let CellValue::Text(ref txt) = resolved {
                     total_sst_refs = total_sst_refs.saturating_add(1);
@@ -1254,6 +1239,36 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
         push_brt(&mut wb_bin, 0x0027, &nm);
     }
 
+    // Hidden names behind functions newer than the format and behind LET/LAMBDA names
+    for name in &enc_ctx.compat_names {
+        if EncodeRpnContext::is_unknown_name(name) {
+            let mut nm = vec![0u8; 5]; // flags, chKey
+            nm.extend_from_slice(&u32::MAX.to_le_bytes()); // whole workbook
+            push_wide_str(&mut nm, name);
+            nm.extend_from_slice(&[0u8; 8]); // no formula
+            push_null_wide_str(&mut nm, None);
+            push_brt(&mut wb_bin, 0x0027, &nm);
+            continue;
+        }
+        let flags: u32 = if name.starts_with("_xlpm.") {
+            0x0002_0019
+        } else {
+            0x0002_000B
+        };
+        let mut nm = Vec::with_capacity(48 + name.len() * 2);
+        nm.extend_from_slice(&flags.to_le_bytes());
+        nm.push(0); // chKey
+        nm.extend_from_slice(&u32::MAX.to_le_bytes()); // whole workbook
+        push_wide_str(&mut nm, name);
+        nm.extend_from_slice(&2u32.to_le_bytes());
+        nm.extend_from_slice(&[0x1C, 0x1D]); // #NAME?
+        nm.extend_from_slice(&0u32.to_le_bytes());
+        for _ in 0..5 {
+            push_null_wide_str(&mut nm, None); // comment, menu, description, help, status bar
+        }
+        push_brt(&mut wb_bin, 0x0027, &nm);
+    }
+
     // BrtCalcProp (0x009D)
     {
         let mut cp = [0u8; 26];
@@ -1293,6 +1308,20 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
         ));
     }
 
+    let has_arrays = per_sheet_cells
+        .iter()
+        .flatten()
+        .any(|(.., rpn)| matches!(rpn, Some(CellRpn::Array { .. })));
+    if has_arrays {
+        wb_rels.push((
+            format!("rId{}", wb_rels.len() + 1),
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata"
+                .to_string(),
+            "metadata.bin".to_string(),
+            false,
+        ));
+    }
+
     // 3. Assemble ZIP container
     let mut zip_buf = Cursor::new(Vec::with_capacity(8192));
     {
@@ -1322,6 +1351,14 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
                 comment_parts.push((c_part, c_bin));
             }
         }
+        if has_arrays {
+            ct.push_str(
+                r#"<Override PartName="/xl/metadata.bin" ContentType="application/vnd.ms-excel.sheetMetadata"/>"#,
+            );
+        }
+        ct.push_str(
+            r#"<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>"#,
+        );
         ct.push_str("</Types>");
 
         let mut write_part = |path: &str, data: &[u8]| -> Result<(), GridError> {
@@ -1333,14 +1370,27 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
         write_part("[Content_Types].xml", ct.as_bytes())?;
         write_part(
             "_rels/.rels",
-            &build_rels_xml(&[(
-                "rId1".to_string(),
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
-                    .to_string(),
-                "xl/workbook.bin".to_string(),
-                false,
-            )]),
+            &build_rels_xml(&[
+                (
+                    "rId1".to_string(),
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+                        .to_string(),
+                    "xl/workbook.bin".to_string(),
+                    false,
+                ),
+                (
+                    "rId2".to_string(),
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties"
+                        .to_string(),
+                    "docProps/app.xml".to_string(),
+                    false,
+                ),
+            ]),
         )?;
+        write_part("docProps/app.xml", APP_PROPS.as_bytes())?;
+        if has_arrays {
+            write_part("xl/metadata.bin", DYNAMIC_ARRAY_METADATA)?;
+        }
         write_part("xl/workbook.bin", &wb_bin)?;
         write_part("xl/_rels/workbook.bin.rels", &build_rels_xml(&wb_rels))?;
         write_part("xl/styles.bin", &styles_bin)?;
@@ -1382,6 +1432,13 @@ pub fn write_xlsb_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>
     match password.filter(|p| !p.is_empty()) {
         Some(pw) => crate::crypto::encrypt_offcrypto_agile_xlsx(&plain, pw),
         None => Ok(plain),
+    }
+}
+
+fn push_rpn(out: &mut Vec<u8>, rpn: &EncodedRpn) {
+    for part in [&rpn.rgce, &rpn.extra] {
+        out.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        out.extend_from_slice(part);
     }
 }
 

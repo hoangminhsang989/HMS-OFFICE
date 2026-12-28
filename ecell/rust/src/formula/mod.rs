@@ -1,5 +1,6 @@
 use thiserror::Error;
 
+pub(crate) mod array_class;
 pub mod ast;
 pub mod dag;
 pub mod eval;

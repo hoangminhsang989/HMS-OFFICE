@@ -74,3 +74,38 @@ def test_ecell_tell_me_search_and_execute_across_languages() -> None:
     if app.platformName().lower() == "windows":
         assert win.ribbon.minimumSizeHint().width() <= 1200
     win.close()
+
+
+def test_ribbon_is_as_large_as_in_excel_and_still_fits_a_small_window() -> None:
+    """Excel at 100 %: large pictures of 32 px, small ones in buttons of 24 px or more, body near 100 px."""
+    app = _app()
+    win = ExcelMainWindow()
+    win._bypass_unsaved_prompt = True
+    win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+    win.resize(1700, 800)
+    win.show()
+    app.processEvents()
+    rb = win.ribbon
+    rb.ensure_all_tabs_built()
+    assert rb._body.height() >= 98
+    large = rb.command_button("home.paste")
+    small = rb.command_button("home.cut")
+    assert large.iconSize().width() == 32 and large.height() >= 72
+    assert small.iconSize().width() >= 18 and small.height() >= 24
+    for btn in dict.values(rb._command_buttons):  # the text and picture have room
+        if btn.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon:
+            lines = btn.text().count("\n") + 1
+            assert btn.height() >= 32 + lines * btn.fontMetrics().height(), btn.objectName()
+
+    wide_btn, wide_combo = small.width(), rb.font_family_combo.width()
+    narrowest = rb._stack.minimumSizeHint().width()
+    if app.platformName() != "offscreen":  # its replacement font is much wider than the real one
+        assert win.minimumSizeHint().width() <= 1200
+    rb.resize(rb._page_needs[rb._stack.currentIndex()], rb.height())  # just too narrow for the wide Home tab
+    assert small.width() < wide_btn and rb.font_family_combo.width() < wide_combo
+    assert small.iconSize().width() >= 18, "a small window has less air, not smaller pictures"
+    assert rb._stack.minimumSizeHint().width() == narrowest, "the wide buttons must not stop the window from shrinking"
+    win.resize(1700, 800)
+    app.processEvents()
+    assert small.width() == wide_btn
+    win.close()

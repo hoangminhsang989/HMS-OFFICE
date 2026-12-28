@@ -374,15 +374,26 @@ pub(crate) fn biff_print_comments(has_comments_bit: bool, end_bit: bool) -> Prin
     }
 }
 
+/// `ranges_unmarked`: written by HMS-ECELL up to 0.1.2, which gave no sign of the formulas that
+/// work on whole ranges.
 pub(crate) fn finalize_loaded_workbook(
     mut wb: Workbook,
     sheets: Vec<Worksheet>,
     formulas: Vec<(String, CellCoord, String)>,
     defined_names: Vec<DefinedName>,
+    ranges_unmarked: bool,
 ) -> Result<Workbook, GridError> {
     wb.set_loaded_sheets(sheets);
     wb.set_loaded_defined_names(defined_names);
-    for (sheet_name, coord, formula) in formulas {
+    if !ranges_unmarked {
+        crate::formula::array_class::mark_loaded_formulas(&mut wb);
+    }
+    for (sheet_name, coord, read) in formulas {
+        let formula = wb
+            .sheet(&sheet_name)
+            .ok()
+            .and_then(|ws| ws.get_record(coord)?.formula.clone())
+            .unwrap_or(read);
         wb.sync_formula_deps_only(&sheet_name, coord, &formula);
         wb.mark_cell_dirty(&sheet_name, coord);
     }

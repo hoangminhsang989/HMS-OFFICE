@@ -24,9 +24,15 @@ use crate::grid::{
     VerticalAlign, WindowViewMode, Workbook, WorkbookProtection, Worksheet, DEFAULT_COL_WIDTH,
     DEFAULT_ROW_HEIGHT,
 };
-use crate::grid::{resolve_drawing_rect, AnchorKind, CfOperator, FormControlKind, EMU_PER_PX};
+use crate::grid::{
+    resolve_drawing_rect, AnchorKind, CfOperator, ExcelError, FormControlKind, EMU_PER_PX,
+};
 use crate::{MAX_COLS, MAX_ROWS};
 
+use super::chartex_xml::{
+    chartex_xml_for_save, is_saved_as_chartex, required_namespace, CT_CHARTEX, CT_CHART_COLORS,
+    CT_CHART_STYLE, REL_CHART_COLORS, REL_CHART_STYLE,
+};
 use super::charts_xml::write_chart_xml;
 use super::drawings_xml::{write_drawing_rels_xml, write_drawing_xml};
 use super::pivot_xml::{
@@ -279,6 +285,7 @@ struct PackagePlan<'a> {
     vba_path: Option<String>,
     persons_path: Option<String>,
     metadata_path: Option<String>,
+    file_formulas: FileFormulas,
     calc_chain_path: Option<String>,
     calc_chain_entries: Vec<crate::grid::CalcChainEntry>,
     is_macro_enabled: bool,
@@ -311,6 +318,41 @@ struct SstBuilder {
     entries: Vec<SstEntry>,
     index: HashMap<SstEntry, u32>,
     total_count: usize,
+    /// Goes with the strings to every cell being written.
+    file_formulas: FileFormulas,
+}
+
+/// A formula that an `.xlsx` file holds in another way than the workbook does.
+struct FileFormula {
+    /// Text for the file, when `@` or `#` have to be written as calls.
+    text: Option<String>,
+    is_array: bool,
+}
+
+/// By sheet name and cell; ordinary formulas are not listed.
+type FileFormulas = HashMap<String, HashMap<CellCoord, FileFormula>>;
+
+fn collect_file_formulas(wb: &Workbook) -> FileFormulas {
+    let names = crate::formula::array_class::range_names(wb);
+    let mut found = FileFormulas::new();
+    for ws in wb.sheets() {
+        let mut cells = HashMap::new();
+        for (coord, rec) in ws.iter_records() {
+            let Some(formula) = rec.formula.as_deref() else {
+                continue;
+            };
+            if let Some((text, is_array)) = crate::formula::array_class::ooxml_text(formula, &names)
+            {
+                if text.is_some() || is_array {
+                    cells.insert(coord, FileFormula { text, is_array });
+                }
+            }
+        }
+        if !cells.is_empty() {
+            found.insert(ws.name().to_string(), cells);
+        }
+    }
+    found
 }
 
 impl SstBuilder {
@@ -353,6 +395,38 @@ impl SstBuilder {
     fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+}
+
+/// Error text for a file. Excel refuses a workbook that has `#SPILL!` or `#CALC!` as a value.
+pub(super) fn file_error_text(err: ExcelError) -> &'static str {
+    match err {
+        ExcelError::Spill | ExcelError::Calc => ExcelError::Value.as_str(),
+        _ => err.as_str(),
+    }
+}
+
+/// Style and colour parts beside `chartEx{n}.xml`: link type, content type, path and XML.
+fn chartex_looks<'a>(
+    chart: &'a ChartSpec,
+    chart_path: &str,
+) -> Vec<(&'static str, &'static str, String, &'a str)> {
+    let Some(src) = chart
+        .chartex
+        .as_ref()
+        .filter(|_| is_saved_as_chartex(chart))
+    else {
+        return Vec::new();
+    };
+    [
+        (REL_CHART_STYLE, CT_CHART_STYLE, "styleEx", &src.style),
+        (REL_CHART_COLORS, CT_CHART_COLORS, "colorsEx", &src.colors),
+    ]
+    .into_iter()
+    .filter_map(|(rel, ct, name, xml)| {
+        let path = chart_path.replacen("charts/chartEx", &format!("charts/{name}"), 1);
+        Some((rel, ct, path, xml.as_deref()?))
+    })
+    .collect()
 }
 
 struct OutRel {
@@ -512,7 +586,7 @@ fn write_xlsx_bytes_with_options(
     is_xlsm_hint: bool,
     is_template_hint: Option<bool>,
 ) -> Result<Vec<u8>, GridError> {
-    let plan = build_package_plan_with_options(wb, is_xlsm_hint, is_template_hint);
+    let mut plan = build_package_plan_with_options(wb, is_xlsm_hint, is_template_hint);
     let dxf_reg = DxfRegistry::build(wb);
     let mut buf = Cursor::new(Vec::new());
     {
@@ -526,13 +600,22 @@ fn write_xlsx_bytes_with_options(
         let custom_fmt_map = write_styles_xml(&mut zw, wb, &dxf_reg)?;
 
         // 2. Stream worksheets (populating SST) + per-sheet comments + per-sheet rels
-        let mut sst = SstBuilder::default();
+        let mut sst = SstBuilder {
+            file_formulas: std::mem::take(&mut plan.file_formulas),
+            ..SstBuilder::default()
+        };
         let active_tab = plan
             .cache
             .and_then(|c| c.active_tab)
             .filter(|&t| (t as usize) < plan.sheets.len())
             .unwrap_or(0) as usize;
 
+        let chartex_by_id: HashMap<u32, (&'static str, &'static str)> = plan
+            .chart_files
+            .iter()
+            .filter(|(chart, _)| is_saved_as_chartex(chart))
+            .map(|(chart, _)| (chart.id, required_namespace(chart)))
+            .collect();
         for sp in &plan.sheets {
             let sheet_rels = build_sheet_rels(plan.cache, sp, &plan.existing_output_lower)?;
 
@@ -606,6 +689,7 @@ fn write_xlsx_bytes_with_options(
                     d_path,
                     &plan.media_path_by_id,
                     &plan.chart_path_by_id,
+                    &chartex_by_id,
                     plan.cache.map(|c| &c.unmanaged_chart_targets),
                     sheet_slicers,
                     sheet_timelines,
@@ -753,7 +837,31 @@ fn write_xlsx_bytes_with_options(
 
         for (chart, c_path) in &plan.chart_files {
             start_unique_file(&mut zw, c_path, opts, &mut written_lower)?;
-            write_chart_xml(&mut zw, wb, chart)?;
+            if !is_saved_as_chartex(chart) {
+                write_chart_xml(&mut zw, wb, chart)?;
+                continue;
+            }
+            zw.write_all(chartex_xml_for_save(wb, chart).as_bytes())?;
+            let looks = chartex_looks(chart, c_path);
+            for (_, _, path, xml) in &looks {
+                start_unique_file(&mut zw, path, opts, &mut written_lower)?;
+                zw.write_all(xml.as_bytes())?;
+            }
+            if !looks.is_empty() {
+                let rels: Vec<OutRel> = looks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (rel_type, _, path, _))| OutRel {
+                        id: format!("rId{}", i + 1),
+                        rel_type: rel_type.to_string(),
+                        target: relative_rel_target(c_path, path),
+                        is_external: false,
+                    })
+                    .collect();
+                let rels_path = rels_path_for_part(c_path);
+                start_unique_file(&mut zw, &rels_path, opts, &mut written_lower)?;
+                write_relationships_xml(&mut zw, &rels)?;
+            }
         }
 
         for (asset, m_path) in &plan.media_files {
@@ -1638,7 +1746,12 @@ fn build_package_plan_with_options<'a>(
     for cid in active_chart_ids {
         if let Some(chart) = wb.get_chart(cid) {
             let c_path = loop {
-                let cand = join_wb(&format!("charts/chart{next_chart_num}.xml"));
+                let kind = if is_saved_as_chartex(chart) {
+                    "chartEx"
+                } else {
+                    "chart"
+                };
+                let cand = join_wb(&format!("charts/{kind}{next_chart_num}.xml"));
                 next_chart_num += 1;
                 let low = cand.to_ascii_lowercase();
                 if !unmanaged_cache_lower.contains(&low) && used_charts_lower.insert(low) {
@@ -1646,6 +1759,9 @@ fn build_package_plan_with_options<'a>(
                 }
             };
             replaced_lower.insert(c_path.to_ascii_lowercase());
+            for (_, _, path, _) in chartex_looks(chart, &c_path) {
+                replaced_lower.insert(path.to_ascii_lowercase());
+            }
             chart_files.push((chart, c_path.clone()));
             chart_path_by_id.insert(cid, c_path);
         }
@@ -1878,7 +1994,11 @@ fn build_package_plan_with_options<'a>(
         None
     };
 
-    let metadata_path = if wb.has_any_dynamic_array_spills() {
+    let file_formulas = collect_file_formulas(wb);
+    let has_arrays = file_formulas
+        .values()
+        .any(|sheet| sheet.values().any(|f| f.is_array));
+    let metadata_path = if has_arrays || wb.has_any_dynamic_array_spills() {
         let p = join_wb("metadata.xml");
         replaced_lower.insert(p.to_ascii_lowercase());
         Some(p)
@@ -1961,8 +2081,11 @@ fn build_package_plan_with_options<'a>(
     for tc in &timeline_cache_files {
         existing_output_lower.insert(tc.path.to_ascii_lowercase());
     }
-    for (_, cp) in &chart_files {
+    for (chart, cp) in &chart_files {
         existing_output_lower.insert(cp.to_ascii_lowercase());
+        for (_, _, path, _) in chartex_looks(chart, cp) {
+            existing_output_lower.insert(path.to_ascii_lowercase());
+        }
     }
     for (_, mp) in &media_files {
         existing_output_lower.insert(mp.to_ascii_lowercase());
@@ -2038,6 +2161,7 @@ fn build_package_plan_with_options<'a>(
         vba_path,
         persons_path,
         metadata_path,
+        file_formulas,
         calc_chain_path,
         calc_chain_entries,
         is_macro_enabled,
@@ -5247,7 +5371,15 @@ fn emit_cell_elem<W: Write>(
         c_elem = c_elem.with_attribute(("s", "0"));
     }
 
-    if let Some(formula_raw) = rec.formula.as_deref() {
+    if let Some(formula_own) = rec.formula.as_deref() {
+        let in_file = sst
+            .file_formulas
+            .get(ws.name())
+            .and_then(|sheet| sheet.get(&coord));
+        let formula_raw = in_file
+            .and_then(|f| f.text.as_deref())
+            .unwrap_or(formula_own);
+        let is_array = in_file.is_some_and(|f| f.is_array);
         let context_table = ws
             .tables()
             .iter()
@@ -5270,7 +5402,7 @@ fn emit_cell_elem<W: Write>(
             StoredValue::Number(n) if n.is_finite() => (None, Some(fmt_num(*n))),
             StoredValue::Number(_) => (Some("e"), Some("#NUM!".to_string())),
             StoredValue::Bool(b) => (Some("b"), Some(if *b { "1" } else { "0" }.to_string())),
-            StoredValue::Error(e) => (Some("e"), Some(e.as_str().to_string())),
+            StoredValue::Error(e) => (Some("e"), Some(file_error_text(*e).to_string())),
             StoredValue::InlineText(s) => (Some("str"), Some(escape_ooxml_text(s))),
             StoredValue::SharedText(id) => {
                 let s = wb.shared_strings().get(*id).unwrap_or_default();
@@ -5280,7 +5412,8 @@ fn emit_cell_elem<W: Write>(
         if let Some(t) = t_attr {
             c_elem = c_elem.with_attribute(("t", t));
         }
-        let spill_ref = ws.spill_bounds(coord).map(|(r0, c0, r1, c1)| {
+        let own_cell = is_array.then_some((coord.row, coord.col, coord.row, coord.col));
+        let spill_ref = ws.spill_bounds(coord).or(own_cell).map(|(r0, c0, r1, c1)| {
             if r1 > r0 || c1 > c0 {
                 format!(
                     "{}:{}",
@@ -5294,6 +5427,10 @@ fn emit_cell_elem<W: Write>(
         if spill_ref.is_some() {
             c_elem = c_elem.with_attribute(("cm", "1"));
         }
+        let is_new_error = matches!(
+            &rec.value,
+            StoredValue::Error(e) if file_error_text(*e) != e.as_str()
+        );
         c_elem
             .write_inner_content(|w| {
                 let mut f_elem = w.create_element("f");
@@ -5301,6 +5438,9 @@ fn emit_cell_elem<W: Write>(
                     f_elem = f_elem
                         .with_attribute(("t", "array"))
                         .with_attribute(("ref", ref_attr));
+                }
+                if is_new_error {
+                    f_elem = f_elem.with_attribute(("ca", "1")); // Excel works it out on opening
                 }
                 f_elem.write_text_content(BytesText::new(&f_body))?;
                 if let Some(v) = v_text.as_deref() {
@@ -5326,7 +5466,7 @@ fn emit_cell_elem<W: Write>(
             StoredValue::Number(n) if n.is_finite() => (None, Some(fmt_num(*n))),
             StoredValue::Number(_) => (Some("e"), Some("#NUM!".to_string())),
             StoredValue::Bool(b) => (Some("b"), Some(if *b { "1" } else { "0" }.to_string())),
-            StoredValue::Error(e) => (Some("e"), Some(e.as_str().to_string())),
+            StoredValue::Error(e) => (Some("e"), Some(file_error_text(*e).to_string())),
             StoredValue::InlineText(s) => (Some("str"), Some(escape_ooxml_text(s))),
             StoredValue::SharedText(id) => {
                 let s = wb.shared_strings().get(*id).unwrap_or_default();
@@ -5404,7 +5544,7 @@ fn emit_cell_elem<W: Write>(
                 .with_attribute(("t", "e"))
                 .write_inner_content(|w| {
                     w.create_element("v")
-                        .write_text_content(BytesText::new(err.as_str()))?;
+                        .write_text_content(BytesText::new(file_error_text(*err)))?;
                     Ok(())
                 })
                 .map_err(xml_io_err)?;
@@ -6867,11 +7007,13 @@ fn write_cf_rule_elem<'a, W: Write>(
                 formula2,
                 ..
             } => {
+                let formula1 = &*crate::formula::array_class::signs_as_calls(formula1);
                 let f1 = escape_ooxml_text(formula1.strip_prefix('=').unwrap_or(formula1));
                 w.create_element("formula")
                     .write_text_content(BytesText::new(&f1))?;
                 if operator.needs_two_formulas() {
                     if let Some(ref raw2) = formula2 {
+                        let raw2 = &*crate::formula::array_class::signs_as_calls(raw2);
                         let f2 = escape_ooxml_text(raw2.strip_prefix('=').unwrap_or(raw2));
                         w.create_element("formula")
                             .write_text_content(BytesText::new(&f2))?;
@@ -6879,6 +7021,7 @@ fn write_cf_rule_elem<'a, W: Write>(
                 }
             }
             CfRuleKind::Expression { formula, .. } => {
+                let formula = &*crate::formula::array_class::signs_as_calls(formula);
                 let f = escape_ooxml_text(formula.strip_prefix('=').unwrap_or(formula));
                 w.create_element("formula")
                     .write_text_content(BytesText::new(&f))?;
@@ -7530,6 +7673,7 @@ fn write_sheet_ext_lst<W: Write>(
 }
 
 fn format_dv_formula_for_xml(rule: &ValidationRule, raw: &str) -> String {
+    let raw = &*crate::formula::array_class::signs_as_calls(raw);
     let trimmed = raw.trim();
     if rule.dv_type == ValidationType::List {
         if let Some(stripped) = trimmed.strip_prefix('=') {
@@ -8809,8 +8953,15 @@ fn write_content_types_xml<W: Write>(
     for tc in &plan.timeline_cache_files {
         push_override(&tc.path, CT_TIMELINE_CACHE);
     }
-    for (_, cp) in &plan.chart_files {
-        push_override(cp, CT_CHART);
+    for (chart, cp) in &plan.chart_files {
+        if is_saved_as_chartex(chart) {
+            push_override(cp, CT_CHARTEX);
+            for (_, content_type, path, _) in chartex_looks(chart, cp) {
+                push_override(&path, content_type);
+            }
+        } else {
+            push_override(cp, CT_CHART);
+        }
     }
     for el in &plan.external_links {
         push_override(&el.xml_path, CT_EXTERNAL_LINK);
@@ -9386,7 +9537,7 @@ fn write_external_link_xml<W: Write>(
                                                                     .to_string(),
                                                             ),
                                                             crate::grid::CellValue::Error(e) => {
-                                                                (Some("e"), e.as_str().to_string())
+                                                                (Some("e"), file_error_text(*e).to_string())
                                                             }
                                                             crate::grid::CellValue::Text(s) => {
                                                                 let plain = crate::formula::excel_formula_xll_calc::excel_unescape_to_utf8(s);
@@ -9606,7 +9757,7 @@ fn write_default_app_props_xml<W: Write>(
         xml.push_str("</HyperlinkBase>");
     }
     xml.push_str(&format!(
-        "<HyperlinksChanged>{}</HyperlinksChanged><AppVersion>16.0300</AppVersion>",
+        "<HyperlinksChanged>{}</HyperlinksChanged><AppVersion>16.0301</AppVersion>",
         if props.hyperlinks_changed {
             "true"
         } else {

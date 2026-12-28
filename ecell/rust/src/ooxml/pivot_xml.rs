@@ -253,7 +253,7 @@ fn write_cache_value_elem<W: Write>(
         }
         PivotCacheValue::Error(e) => {
             w.create_element("e")
-                .with_attribute(("v", e.as_str()))
+                .with_attribute(("v", super::writer::file_error_text(*e)))
                 .write_empty()?;
         }
         PivotCacheValue::DateTime(serial) => {
@@ -1207,7 +1207,7 @@ pub(crate) fn parse_pivot_cache_def_xml(
                     let f = &mut rf.field;
                     f.contains_date = get_attr_bool(&e, "containsDate").unwrap_or(false);
                     f.contains_number = get_attr_bool(&e, "containsNumber").unwrap_or(false);
-                    f.contains_string = get_attr_bool(&e, "containsString").unwrap_or(false);
+                    f.contains_string = get_attr_bool(&e, "containsString").unwrap_or(true);
                     f.contains_blank = get_attr_bool(&e, "containsBlank").unwrap_or(false);
                     f.min_value = get_attr_f64(&e, "minValue").or_else(|| {
                         get_attr(&e, "minDate")

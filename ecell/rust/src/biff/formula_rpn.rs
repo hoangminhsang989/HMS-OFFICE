@@ -1,8 +1,12 @@
 use std::collections::HashMap;
 
+use crate::formula::array_class::{
+    for_file, is_toolpak_function, is_volatile, signature, Class, RangeNames, Want,
+};
 use crate::formula::ast::{BinaryOp, Expr, PostfixOp, RefCoord, SheetRefTarget, UnaryOp};
-use crate::formula::parser::parse_formula;
-use crate::grid::{ExcelError, GridError};
+use crate::formula::eval::resolve_structured_ref_area;
+use crate::formula::parser::{ooxml_future_function_prefix, parse_formula};
+use crate::grid::{CellCoord, ExcelError, GridError, Workbook};
 use crate::{MAX_COLS, MAX_ROWS};
 
 /// Binary worksheet formula encoding flavor.
@@ -597,6 +601,18 @@ fn pop_binary(stack: &mut Vec<ExprNode>) -> Result<(ExprNode, ExprNode), GridErr
     Ok((lhs, rhs))
 }
 
+fn call_node(name: &str, args: Vec<ExprNode>) -> ExprNode {
+    // `x#` and `@x` are calls in a file
+    if args.len() == 1 && name.eq_ignore_ascii_case("ANCHORARRAY") {
+        return ExprNode::with_prec(format!("{}#", args[0].wrap_if_lt(95)), 95);
+    }
+    if args.len() == 1 && name.eq_ignore_ascii_case("SINGLE") {
+        return ExprNode::with_prec(format!("@{}", args[0].wrap_if_lt(75)), 75);
+    }
+    let args: Vec<String> = args.into_iter().map(|a| a.text).collect();
+    ExprNode::atom(format!("{name}({})", args.join(",")))
+}
+
 /// Decompiles BIFF8 or BIFF12 RPN bytes (`rgce` + trailing `extra`) into an Excel formula string.
 pub(crate) fn decompile_rpn(
     ctx: &RpnContext<'_>,
@@ -916,15 +932,7 @@ pub(crate) fn decompile_rpn(
                 })? as usize;
                 let args = pop_args(&mut stack, argc)?;
                 let fname = strip_excel_fn_prefix(raw_name);
-                if fname.eq_ignore_ascii_case("ANCHORARRAY") && args.len() == 1 {
-                    stack.push(ExprNode::with_prec(
-                        format!("{}#", args[0].wrap_if_lt(95)),
-                        95,
-                    ));
-                    continue;
-                }
-                let arg_str: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                stack.push(ExprNode::atom(format!("{fname}({})", arg_str.join(","))));
+                stack.push(call_node(fname, args));
             }
             0x22 => {
                 // PtgFuncVar
@@ -942,15 +950,7 @@ pub(crate) fn decompile_rpn(
                     let mut args = pop_args(&mut stack, cparams)?;
                     let fn_node = args.remove(0);
                     let fname = strip_excel_fn_prefix(&fn_node.text).to_string();
-                    if fname.eq_ignore_ascii_case("ANCHORARRAY") && args.len() == 1 {
-                        stack.push(ExprNode::with_prec(
-                            format!("{}#", args[0].wrap_if_lt(95)),
-                            95,
-                        ));
-                        continue;
-                    }
-                    let arg_str: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                    stack.push(ExprNode::atom(format!("{fname}({})", arg_str.join(","))));
+                    stack.push(call_node(&fname, args));
                 } else {
                     let (raw_name, _) = BIFF_FUNCTIONS
                         .get(iftab as usize)
@@ -963,15 +963,7 @@ pub(crate) fn decompile_rpn(
                     }
                     let args = pop_args(&mut stack, cparams)?;
                     let fname = strip_excel_fn_prefix(raw_name);
-                    if fname.eq_ignore_ascii_case("ANCHORARRAY") && args.len() == 1 {
-                        stack.push(ExprNode::with_prec(
-                            format!("{}#", args[0].wrap_if_lt(95)),
-                            95,
-                        ));
-                        continue;
-                    }
-                    let arg_str: Vec<String> = args.into_iter().map(|a| a.text).collect();
-                    stack.push(ExprNode::atom(format!("{fname}({})", arg_str.join(","))));
+                    stack.push(call_node(fname, args));
                 }
             }
             0x23 => {
@@ -987,7 +979,7 @@ pub(crate) fn decompile_rpn(
                 let text = name_idx
                     .checked_sub(1)
                     .and_then(|i| ctx.defined_names.get(i))
-                    .map(|n| n.name.clone())
+                    .map(|n| n.name.strip_prefix("_xlpm.").unwrap_or(&n.name).to_string())
                     .unwrap_or_else(|| "#NAME?".to_string());
                 stack.push(ExprNode::atom(text));
             }
@@ -2040,6 +2032,12 @@ pub(crate) struct EncodeRpnContext<'a> {
     pub addin_ixti: Option<u16>,
     pub addin_names: Vec<String>,
     pub compat_names: Vec<String>,
+    /// Names declared by the `LET`/`LAMBDA` calls around the part being encoded.
+    params: Vec<String>,
+    /// The formula being encoded works on whole ranges.
+    array_formula: bool,
+    /// The formula of a cell: its own sheet needs no name.
+    in_cell: bool,
 }
 
 impl<'a> EncodeRpnContext<'a> {
@@ -2057,6 +2055,9 @@ impl<'a> EncodeRpnContext<'a> {
             addin_ixti: None,
             addin_names: Vec::new(),
             compat_names: Vec::new(),
+            params: Vec::new(),
+            array_formula: false,
+            in_cell: false,
         }
     }
 
@@ -2109,6 +2110,26 @@ impl<'a> EncodeRpnContext<'a> {
         (ixti, self.addin_names.len() as u16)
     }
 
+    /// `.xlsb` keeps `LET`/`LAMBDA` names as hidden workbook names `_xlpm.*`.
+    fn intern_param(&mut self, name: &str) -> Option<u16> {
+        let known = self.params.iter().any(|p| p.eq_ignore_ascii_case(name));
+        known.then(|| self.intern_compat_name(&format!("_xlpm.{name}")))
+    }
+
+    /// Functions newer than the file format are called by a hidden name (`_xlfn.XLOOKUP`).
+    /// Excel crashes on their numbers.
+    fn needs_function_name(&self, iftab: u16) -> bool {
+        match self.variant {
+            BiffVariant::Biff8 => iftab >= 480,
+            BiffVariant::Biff12 => iftab > 484,
+        }
+    }
+
+    /// Whether a name of `compat_names` is one that the workbook does not know.
+    pub(crate) fn is_unknown_name(name: &str) -> bool {
+        !name.starts_with("_xl")
+    }
+
     pub(crate) fn intern_compat_name(&mut self, name: &str) -> u16 {
         if let Some(pos) = self
             .compat_names
@@ -2129,6 +2150,7 @@ impl<'a> EncodeRpnContext<'a> {
 
     fn resolve_target_ixti(&mut self, sheet: &SheetRefTarget) -> Option<Option<u16>> {
         match sheet {
+            SheetRefTarget::Current if self.in_cell => None,
             SheetRefTarget::Current => self
                 .default_sheet
                 .map(|idx| Some(self.intern_self_sheet(idx))),
@@ -2218,61 +2240,17 @@ fn emit_biff_string_short(
     Ok(())
 }
 
-fn is_ref_expr(expr: &Expr) -> bool {
-    match expr {
-        Expr::Paren(inner) => is_ref_expr(inner),
-        Expr::CellRef { .. }
-        | Expr::RangeRef { .. }
-        | Expr::ColRange { .. }
-        | Expr::RowRange { .. }
-        | Expr::R1C1Ref { .. }
-        | Expr::R1C1Range { .. }
-        | Expr::R1C1ColRange { .. }
-        | Expr::R1C1RowRange { .. }
-        | Expr::Name(..)
-        | Expr::ScopedName { .. }
-        | Expr::Intersect(..)
-        | Expr::Range(..)
-        | Expr::Union(..) => true,
-        _ => false,
+/// Token of the wanted class: `0x20` reference, `0x40` value, `0x60` array.
+fn ptg(base: u8, class: Class) -> u8 {
+    base | match class {
+        Class::Ref => 0x20,
+        Class::Value => 0x40,
+        Class::Array => 0x60,
     }
 }
 
-fn arg_expects_ref(upper_name: &str, arg_idx: usize) -> bool {
-    match upper_name {
-        "SUM" | "AVERAGE" | "AVERAGEA" | "COUNT" | "COUNTA" | "COUNTBLANK" | "MIN" | "MINA"
-        | "MAX" | "MAXA" | "MEDIAN" | "MODE" | "MODE.SNGL" | "STDEV" | "STDEVA" | "STDEVP"
-        | "STDEVPA" | "STDEV.S" | "STDEV.P" | "VAR" | "VARA" | "VARP" | "VARPA" | "VAR.S"
-        | "VAR.P" | "SUMPRODUCT" | "NPV" | "AREAS" | "ROWS" | "COLUMNS" | "ROW" | "COLUMN"
-        | "ISREF" | "FORMULATEXT" => true,
-        "SUBTOTAL" | "AGGREGATE" => arg_idx >= 1,
-        "SUMIF" | "COUNTIF" | "AVERAGEIF" | "LARGE" | "SMALL" | "IRR" | "MIRR" | "XIRR"
-        | "XNPV" | "INDEX" | "OFFSET" | "PERCENTILE" | "PERCENTILE.INC" | "PERCENTILE.EXC"
-        | "QUARTILE" | "QUARTILE.INC" | "QUARTILE.EXC" => {
-            arg_idx == 0
-                || (upper_name == "SUMIF" && arg_idx == 2)
-                || (upper_name == "AVERAGEIF" && arg_idx == 2)
-        }
-        "SUMIFS" | "AVERAGEIFS" | "MINIFS" | "MAXIFS" => arg_idx == 0 || !arg_idx.is_multiple_of(2),
-        "COUNTIFS" => arg_idx.is_multiple_of(2),
-        "VLOOKUP" | "HLOOKUP" | "MATCH" | "XMATCH" | "RANK" | "RANK.EQ" | "RANK.AVG" | "LOOKUP" => {
-            arg_idx == 1 || (upper_name == "LOOKUP" && arg_idx == 2)
-        }
-        "XLOOKUP" => arg_idx == 1 || arg_idx == 2,
-        "CORREL" | "COVAR" | "COVARIANCE.P" | "COVARIANCE.S" | "SLOPE" | "INTERCEPT" | "RSQ" => {
-            arg_idx <= 1
-        }
-        _ => false,
-    }
-}
-
-fn emit_ptg_name(
-    ctx: &EncodeRpnContext<'_>,
-    one_based_idx: u16,
-    want_value: bool,
-    rgce: &mut Vec<u8>,
-) {
-    rgce.push(if want_value { 0x43 } else { 0x23 });
+fn emit_ptg_name(ctx: &EncodeRpnContext<'_>, one_based_idx: u16, class: Class, rgce: &mut Vec<u8>) {
+    rgce.push(ptg(0x03, class));
     match ctx.variant {
         BiffVariant::Biff8 => {
             rgce.extend_from_slice(&one_based_idx.to_le_bytes());
@@ -2288,10 +2266,10 @@ fn emit_ptg_namex(
     ctx: &EncodeRpnContext<'_>,
     ixti: u16,
     name_idx: u16,
-    want_value: bool,
+    class: Class,
     rgce: &mut Vec<u8>,
 ) {
-    rgce.push(if want_value { 0x59 } else { 0x39 });
+    rgce.push(ptg(0x19, class));
     match ctx.variant {
         BiffVariant::Biff8 => {
             rgce.extend_from_slice(&ixti.to_le_bytes());
@@ -2309,7 +2287,7 @@ fn emit_cell_ref(
     ctx: &mut EncodeRpnContext<'_>,
     sheet: &SheetRefTarget,
     coord: RefCoord,
-    want_value: bool,
+    class: Class,
     rgce: &mut Vec<u8>,
 ) -> Result<(), GridError> {
     let max_r = max_row_for(ctx.variant);
@@ -2318,7 +2296,7 @@ fn emit_cell_ref(
     match ctx.resolve_target_ixti(sheet) {
         None => {
             if !in_bounds {
-                rgce.push(if want_value { 0x4A } else { 0x2A });
+                rgce.push(ptg(0x0A, class));
                 let skip = if ctx.variant == BiffVariant::Biff8 {
                     4
                 } else {
@@ -2328,7 +2306,7 @@ fn emit_cell_ref(
                 return Ok(());
             }
             let raw_col = encode_rel_col(ctx.variant, coord)?;
-            rgce.push(if want_value { 0x44 } else { 0x24 });
+            rgce.push(ptg(0x04, class));
             match ctx.variant {
                 BiffVariant::Biff8 => {
                     rgce.extend_from_slice(&(coord.row as u16).to_le_bytes());
@@ -2341,7 +2319,7 @@ fn emit_cell_ref(
             }
         }
         Some(None) => {
-            rgce.push(if want_value { 0x5C } else { 0x3C });
+            rgce.push(ptg(0x1C, class));
             let skip = if ctx.variant == BiffVariant::Biff8 {
                 6
             } else {
@@ -2351,7 +2329,7 @@ fn emit_cell_ref(
         }
         Some(Some(ixti)) => {
             if !in_bounds {
-                rgce.push(if want_value { 0x5C } else { 0x3C });
+                rgce.push(ptg(0x1C, class));
                 let skip = if ctx.variant == BiffVariant::Biff8 {
                     6
                 } else {
@@ -2361,7 +2339,7 @@ fn emit_cell_ref(
                 return Ok(());
             }
             let raw_col = encode_rel_col(ctx.variant, coord)?;
-            rgce.push(if want_value { 0x5A } else { 0x3A });
+            rgce.push(ptg(0x1A, class));
             rgce.extend_from_slice(&ixti.to_le_bytes());
             match ctx.variant {
                 BiffVariant::Biff8 => {
@@ -2383,7 +2361,7 @@ fn emit_area_ref(
     sheet: &SheetRefTarget,
     start: RefCoord,
     end: RefCoord,
-    want_value: bool,
+    class: Class,
     rgce: &mut Vec<u8>,
 ) -> Result<(), GridError> {
     let max_r = max_row_for(ctx.variant);
@@ -2415,7 +2393,7 @@ fn emit_area_ref(
     match ctx.resolve_target_ixti(sheet) {
         None => {
             if !in_bounds {
-                rgce.push(if want_value { 0x4B } else { 0x2B });
+                rgce.push(ptg(0x0B, class));
                 let skip = if ctx.variant == BiffVariant::Biff8 {
                     8
                 } else {
@@ -2426,7 +2404,7 @@ fn emit_area_ref(
             }
             let rc0 = encode_rel_col(ctx.variant, RefCoord { row: r0, ..c0 })?;
             let rc1 = encode_rel_col(ctx.variant, RefCoord { row: r1, ..c1 })?;
-            rgce.push(if want_value { 0x45 } else { 0x25 });
+            rgce.push(ptg(0x05, class));
             match ctx.variant {
                 BiffVariant::Biff8 => {
                     rgce.extend_from_slice(&(r0 as u16).to_le_bytes());
@@ -2443,7 +2421,7 @@ fn emit_area_ref(
             }
         }
         Some(None) => {
-            rgce.push(if want_value { 0x5D } else { 0x3D });
+            rgce.push(ptg(0x1D, class));
             let skip = if ctx.variant == BiffVariant::Biff8 {
                 10
             } else {
@@ -2453,7 +2431,7 @@ fn emit_area_ref(
         }
         Some(Some(ixti)) => {
             if !in_bounds {
-                rgce.push(if want_value { 0x5D } else { 0x3D });
+                rgce.push(ptg(0x1D, class));
                 let skip = if ctx.variant == BiffVariant::Biff8 {
                     10
                 } else {
@@ -2464,7 +2442,7 @@ fn emit_area_ref(
             }
             let rc0 = encode_rel_col(ctx.variant, RefCoord { row: r0, ..c0 })?;
             let rc1 = encode_rel_col(ctx.variant, RefCoord { row: r1, ..c1 })?;
-            rgce.push(if want_value { 0x5B } else { 0x3B });
+            rgce.push(ptg(0x1B, class));
             rgce.extend_from_slice(&ixti.to_le_bytes());
             match ctx.variant {
                 BiffVariant::Biff8 => {
@@ -2592,26 +2570,41 @@ fn encode_array_extra(
     Ok(())
 }
 
+fn declare_params(function: &str, args: &[Option<Expr>], params: &mut Vec<String>) {
+    let step = match function {
+        "LET" => 2,
+        "LAMBDA" => 1,
+        _ => return,
+    };
+    let last = args.len().saturating_sub(1);
+    for arg in args[..last].iter().step_by(step) {
+        if let Some(Expr::Name(name)) = arg {
+            params.push(name.clone());
+        }
+    }
+}
+
 fn emit_ref_compat_func(
     fn_name: &str,
     expr: &Expr,
-    want_value: bool,
+    want: Want,
     ctx: &mut EncodeRpnContext<'_>,
     out: &mut EncodedRpn,
 ) -> Result<(), GridError> {
+    let class = signature(fn_name).result_at(want, ctx.array_formula);
     let (iftab, _) = find_biff_func(fn_name)
         .ok_or_else(|| GridError::Ooxml(format!("missing {fn_name} BIFF id")))?;
-    if ctx.variant == BiffVariant::Biff8 && iftab >= 480 {
+    if ctx.needs_function_name(iftab) {
         let xlfn = format!("_xlfn.{fn_name}");
         let compat_idx = ctx.intern_compat_name(&xlfn);
-        emit_ptg_name(ctx, compat_idx, false, &mut out.rgce);
-        compile_expr(expr, false, ctx, out)?;
-        out.rgce.push(if want_value { 0x42 } else { 0x22 });
+        emit_ptg_name(ctx, compat_idx, Class::Ref, &mut out.rgce);
+        compile_expr(expr, Want::REF, ctx, out)?;
+        out.rgce.push(ptg(0x02, class));
         out.rgce.push(2);
         out.rgce.extend_from_slice(&255u16.to_le_bytes());
     } else {
-        compile_expr(expr, false, ctx, out)?;
-        out.rgce.push(if want_value { 0x41 } else { 0x21 });
+        compile_expr(expr, Want::REF, ctx, out)?;
+        out.rgce.push(ptg(0x01, class));
         out.rgce.extend_from_slice(&iftab.to_le_bytes());
     }
     Ok(())
@@ -2619,7 +2612,7 @@ fn emit_ref_compat_func(
 
 fn compile_expr(
     expr: &Expr,
-    want_value: bool,
+    want: Want,
     ctx: &mut EncodeRpnContext<'_>,
     out: &mut EncodedRpn,
 ) -> Result<(), GridError> {
@@ -2646,6 +2639,10 @@ fn compile_expr(
             out.rgce.push(excel_error_to_code(*e));
         }
         Expr::Name(name) => {
+            if let Some(idx) = ctx.intern_param(name) {
+                emit_ptg_name(ctx, idx, want.class, &mut out.rgce);
+                return Ok(());
+            }
             let active_scope = ctx.default_sheet;
             let idx = ctx
                 .defined_names
@@ -2657,10 +2654,11 @@ fn compile_expr(
                     })
                 });
             if let Some(pos) = idx {
-                emit_ptg_name(ctx, (pos + 1) as u16, want_value, &mut out.rgce);
+                emit_ptg_name(ctx, (pos + 1) as u16, want.class, &mut out.rgce);
             } else {
-                let (ixti, nidx) = ctx.intern_addin_name(name);
-                emit_ptg_namex(ctx, ixti, nidx, want_value, &mut out.rgce);
+                // Excel keeps an unknown name as a workbook name without a formula
+                let idx = ctx.intern_compat_name(name);
+                emit_ptg_name(ctx, idx, want.class, &mut out.rgce);
             }
         }
         Expr::ScopedName { sheet, name } => {
@@ -2673,14 +2671,16 @@ fn compile_expr(
                 .iter()
                 .position(|dn| dn.name.eq_ignore_ascii_case(name) && dn.scope_sheet == scope_idx);
             if let Some(pos) = idx {
-                emit_ptg_name(ctx, (pos + 1) as u16, want_value, &mut out.rgce);
+                emit_ptg_name(ctx, (pos + 1) as u16, want.class, &mut out.rgce);
             } else {
-                let (ixti, nidx) = ctx.intern_addin_name(name);
-                emit_ptg_namex(ctx, ixti, nidx, want_value, &mut out.rgce);
+                // Excel keeps an unknown name as a workbook name without a formula
+                let idx = ctx.intern_compat_name(name);
+                emit_ptg_name(ctx, idx, want.class, &mut out.rgce);
             }
         }
         Expr::ArrayLit(rows) => {
-            out.rgce.push(0x20);
+            // Always the array class, as Excel does: 0x20 inside an operator stops Excel.
+            out.rgce.push(0x60);
             let skip = if ctx.variant == BiffVariant::Biff8 {
                 7
             } else {
@@ -2690,10 +2690,10 @@ fn compile_expr(
             encode_array_extra(ctx.variant, rows, &mut out.extra)?;
         }
         Expr::CellRef { sheet, coord } => {
-            emit_cell_ref(ctx, sheet, *coord, want_value, &mut out.rgce)?;
+            emit_cell_ref(ctx, sheet, *coord, want.class, &mut out.rgce)?;
         }
         Expr::RangeRef { sheet, start, end } => {
-            emit_area_ref(ctx, sheet, *start, *end, want_value, &mut out.rgce)?;
+            emit_area_ref(ctx, sheet, *start, *end, want.class, &mut out.rgce)?;
         }
         Expr::ColRange {
             sheet,
@@ -2718,7 +2718,7 @@ fn compile_expr(
                     abs_row: true,
                     abs_col: *abs_end,
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2745,7 +2745,7 @@ fn compile_expr(
                     abs_row: *abs_end,
                     abs_col: true,
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2760,7 +2760,7 @@ fn compile_expr(
                     abs_row: matches!(coord.row, crate::formula::R1C1Axis::Abs(_)),
                     abs_col: matches!(coord.col, crate::formula::R1C1Axis::Abs(_)),
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2782,7 +2782,7 @@ fn compile_expr(
                     abs_row: matches!(end.row, crate::formula::R1C1Axis::Abs(_)),
                     abs_col: matches!(end.col, crate::formula::R1C1Axis::Abs(_)),
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2805,7 +2805,7 @@ fn compile_expr(
                     abs_row: true,
                     abs_col: matches!(end, crate::formula::R1C1Axis::Abs(_)),
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2828,7 +2828,7 @@ fn compile_expr(
                     abs_row: matches!(end, crate::formula::R1C1Axis::Abs(_)),
                     abs_col: true,
                 },
-                want_value,
+                want.class,
                 &mut out.rgce,
             )?;
         }
@@ -2838,34 +2838,37 @@ fn compile_expr(
             ));
         }
         Expr::Paren(inner) => {
-            compile_expr(inner, want_value, ctx, out)?;
-            out.rgce.push(0x15);
+            compile_expr(inner, want, ctx, out)?;
+            if !matches!(**inner, Expr::Union(_)) {
+                out.rgce.push(0x15); // a union brings its own
+            }
         }
         Expr::Unary { op, expr } => match op {
             UnaryOp::Plus => {
-                compile_expr(expr, true, ctx, out)?;
+                compile_expr(expr, want.operand(ctx.array_formula), ctx, out)?;
                 out.rgce.push(0x12);
             }
             UnaryOp::Minus => {
-                compile_expr(expr, true, ctx, out)?;
+                compile_expr(expr, want.operand(ctx.array_formula), ctx, out)?;
                 out.rgce.push(0x13);
             }
             UnaryOp::ImplicitIntersect => {
-                emit_ref_compat_func("SINGLE", expr, want_value, ctx, out)?;
+                emit_ref_compat_func("SINGLE", expr, want, ctx, out)?;
             }
         },
         Expr::Postfix { op, expr } => match op {
             PostfixOp::Percent => {
-                compile_expr(expr, true, ctx, out)?;
+                compile_expr(expr, want.operand(ctx.array_formula), ctx, out)?;
                 out.rgce.push(0x14);
             }
             PostfixOp::SpillRange => {
-                emit_ref_compat_func("ANCHORARRAY", expr, want_value, ctx, out)?;
+                emit_ref_compat_func("ANCHORARRAY", expr, want, ctx, out)?;
             }
         },
         Expr::Binary { op, left, right } => {
-            compile_expr(left, true, ctx, out)?;
-            compile_expr(right, true, ctx, out)?;
+            let operand = want.operand(ctx.array_formula);
+            compile_expr(left, operand, ctx, out)?;
+            compile_expr(right, operand, ctx, out)?;
             let code = match op {
                 BinaryOp::Add => 0x03,
                 BinaryOp::Sub => 0x04,
@@ -2883,24 +2886,25 @@ fn compile_expr(
             out.rgce.push(code);
         }
         Expr::Intersect(l, r) => {
-            compile_expr(l, false, ctx, out)?;
-            compile_expr(r, false, ctx, out)?;
+            compile_expr(l, Want::REF, ctx, out)?;
+            compile_expr(r, Want::REF, ctx, out)?;
             out.rgce.push(0x0F);
         }
         Expr::Range(l, r) => {
-            compile_expr(l, false, ctx, out)?;
-            compile_expr(r, false, ctx, out)?;
+            compile_expr(l, Want::REF, ctx, out)?;
+            compile_expr(r, Want::REF, ctx, out)?;
             out.rgce.push(0x11);
         }
         Expr::Union(items) => {
             if items.is_empty() {
                 return Err(GridError::Ooxml("empty union in BIFF formula".into()));
             }
-            compile_expr(&items[0], false, ctx, out)?;
+            compile_expr(&items[0], Want::REF, ctx, out)?;
             for it in &items[1..] {
-                compile_expr(it, false, ctx, out)?;
+                compile_expr(it, Want::REF, ctx, out)?;
                 out.rgce.push(0x10);
             }
+            out.rgce.push(0x15);
         }
         Expr::Call { name, args } => {
             if args.len() > 254 {
@@ -2909,53 +2913,92 @@ fn compile_expr(
                 ));
             }
             let up = strip_excel_fn_prefix(name).to_ascii_uppercase();
-            if let Some((iftab, fixed)) = find_biff_func(name) {
-                let is_xl2007_plus_for_biff8 = ctx.variant == BiffVariant::Biff8 && iftab >= 480;
-                if is_xl2007_plus_for_biff8 {
-                    let xlfn = format!("_xlfn.{up}");
-                    let compat_idx = ctx.intern_compat_name(&xlfn);
-                    emit_ptg_name(ctx, compat_idx, false, &mut out.rgce);
+            let sig = signature(&up);
+            let class = sig.result_at(want, ctx.array_formula);
+            let arg_want = |i: usize, ctx: &EncodeRpnContext<'_>| {
+                sig.arg(&up, i, args.len(), want, ctx.array_formula)
+            };
+            let known = find_biff_func(name)
+                .filter(|_| ctx.variant != BiffVariant::Biff8 || !is_toolpak_function(&up));
+            if let Some((iftab, fixed)) = known {
+                if ctx.needs_function_name(iftab) {
+                    let prefix = match ctx.variant {
+                        BiffVariant::Biff8 => "_xlfn.",
+                        BiffVariant::Biff12 => {
+                            ooxml_future_function_prefix(&up).unwrap_or("_xlfn.")
+                        }
+                    };
+                    let compat_idx = ctx.intern_compat_name(&format!("{prefix}{up}"));
+                    emit_ptg_name(ctx, compat_idx, Class::Ref, &mut out.rgce);
+                    let outer = ctx.params.len();
+                    if ctx.variant == BiffVariant::Biff12 {
+                        declare_params(&up, args, &mut ctx.params);
+                    }
+                    let is_declared = |i: usize| match up.as_str() {
+                        "LET" => i.is_multiple_of(2) && i + 1 < args.len(),
+                        "LAMBDA" => i + 1 < args.len(),
+                        _ => false,
+                    };
                     for (i, a) in args.iter().enumerate() {
                         match a {
+                            Some(Expr::Name(n)) if is_declared(i) && ctx.params.len() > outer => {
+                                if let Some(idx) = ctx.intern_param(n) {
+                                    emit_ptg_name(ctx, idx, Class::Ref, &mut out.rgce);
+                                }
+                            }
                             Some(sub) => {
-                                let arg_want_val = !(arg_expects_ref(&up, i) && is_ref_expr(sub));
-                                compile_expr(sub, arg_want_val, ctx, out)?;
+                                let want = arg_want(i, ctx);
+                                compile_expr(sub, want, ctx, out)?;
                             }
                             None => out.rgce.push(0x16),
                         }
                     }
-                    out.rgce.push(if want_value { 0x42 } else { 0x22 });
+                    ctx.params.truncate(outer);
+                    out.rgce.push(ptg(0x02, class));
                     out.rgce.push((args.len() + 1) as u8);
                     out.rgce.extend_from_slice(&255u16.to_le_bytes());
                 } else {
                     for (i, a) in args.iter().enumerate() {
                         match a {
                             Some(sub) => {
-                                let arg_want_val = !(arg_expects_ref(&up, i) && is_ref_expr(sub));
-                                compile_expr(sub, arg_want_val, ctx, out)?;
+                                let want = arg_want(i, ctx);
+                                compile_expr(sub, want, ctx, out)?;
                             }
                             None => out.rgce.push(0x16),
                         }
                     }
                     if fixed == Some(args.len() as u8) && !args.iter().any(|a| a.is_none()) {
-                        out.rgce.push(if want_value { 0x41 } else { 0x21 });
+                        out.rgce.push(ptg(0x01, class));
                         out.rgce.extend_from_slice(&iftab.to_le_bytes());
                     } else {
-                        out.rgce.push(if want_value { 0x42 } else { 0x22 });
+                        out.rgce.push(ptg(0x02, class));
                         out.rgce.push(args.len() as u8);
                         out.rgce.extend_from_slice(&iftab.to_le_bytes());
                     }
                 }
             } else {
-                let (ixti, nidx) = ctx.intern_addin_name(name);
-                emit_ptg_namex(ctx, ixti, nidx, false, &mut out.rgce);
-                for a in args {
+                if let Some(idx) = ctx.intern_param(name) {
+                    emit_ptg_name(ctx, idx, Class::Ref, &mut out.rgce); // a LAMBDA kept in a LET name
+                } else {
+                    let bare = strip_excel_fn_prefix(name);
+                    if ctx.variant == BiffVariant::Biff8 && is_toolpak_function(&up) {
+                        let (ixti, nidx) = ctx.intern_addin_name(bare);
+                        emit_ptg_namex(ctx, ixti, nidx, Class::Ref, &mut out.rgce);
+                    } else {
+                        let idx = ctx.intern_compat_name(bare);
+                        emit_ptg_name(ctx, idx, Class::Ref, &mut out.rgce);
+                    }
+                }
+                for (i, a) in args.iter().enumerate() {
                     match a {
-                        Some(sub) => compile_expr(sub, true, ctx, out)?,
+                        Some(sub) => {
+                            let want = arg_want(i, ctx);
+                            compile_expr(sub, want, ctx, out)?;
+                        }
                         None => out.rgce.push(0x16),
                     }
                 }
-                out.rgce.push(if want_value { 0x42 } else { 0x22 });
+                out.rgce.push(ptg(0x02, class));
                 out.rgce.push((args.len() + 1) as u8);
                 out.rgce.extend_from_slice(&255u16.to_le_bytes());
             }
@@ -2964,30 +3007,231 @@ fn compile_expr(
     Ok(())
 }
 
-/// Compiles an Excel `=...` formula string into BIFF8/BIFF12 RPN bytecode (`rgce` + `extra`).
+fn compile_whole(
+    expr: &Expr,
+    want: Want,
+    ctx: &mut EncodeRpnContext<'_>,
+) -> Result<EncodedRpn, GridError> {
+    let mut out = EncodedRpn::default();
+    compile_expr(expr, want, ctx, &mut out)?;
+    if matches!(expr, Expr::Union(_)) {
+        out.rgce.pop(); // no parentheses around a whole formula
+    }
+    Ok(out)
+}
+
+fn parse_for_rpn(formula: &str) -> Result<Expr, GridError> {
+    let trimmed = formula.trim();
+    let body = trimmed.strip_prefix('=').unwrap_or(trimmed);
+    parse_formula(body)
+        .map_err(|e| GridError::Ooxml(format!("cannot compile formula {formula:?}: {e}")))
+}
+
+/// Compiles the formula of a workbook name into BIFF8/BIFF12 RPN bytecode (`rgce` + `extra`).
+/// Excel works names out as arrays.
 pub(crate) fn encode_formula_rpn(
     formula: &str,
     ctx: &mut EncodeRpnContext<'_>,
 ) -> Result<EncodedRpn, GridError> {
-    let trimmed = formula.trim();
-    let body = trimmed.strip_prefix('=').unwrap_or(trimmed);
-    let expr = parse_formula(body)
-        .map_err(|e| GridError::Ooxml(format!("cannot compile formula {formula:?}: {e}")))?;
-    let want_value = !matches!(
-        expr,
-        Expr::RangeRef { .. }
-            | Expr::ColRange { .. }
-            | Expr::RowRange { .. }
-            | Expr::R1C1Range { .. }
-            | Expr::R1C1ColRange { .. }
-            | Expr::R1C1RowRange { .. }
-            | Expr::Intersect(..)
-            | Expr::Range(..)
-            | Expr::Union(..)
-    );
-    let mut out = EncodedRpn::default();
-    compile_expr(&expr, want_value, ctx, &mut out)?;
-    Ok(out)
+    let expr = parse_for_rpn(formula)?;
+    ctx.array_formula = true;
+    let done = compile_whole(&expr, Want::REF, ctx);
+    ctx.array_formula = false;
+    done
+}
+
+/// What a formula cell holds in an `.xls` or `.xlsb` file.
+#[derive(Debug, Clone)]
+pub(crate) enum CellRpn {
+    Ordinary(EncodedRpn),
+    /// The first cell of an array formula, which fills the cells up to the given one.
+    Array {
+        rpn: EncodedRpn,
+        last: CellCoord,
+    },
+    /// A cell filled by the array formula of another cell.
+    PartOf(CellCoord),
+}
+
+impl CellRpn {
+    /// Formula tokens of the cell record itself: a cell of an array formula points to its first.
+    pub(crate) fn cell_tokens(&self, variant: BiffVariant, own: CellCoord) -> EncodedRpn {
+        let first = match self {
+            CellRpn::Ordinary(rpn) => return rpn.clone(),
+            CellRpn::Array { .. } => own,
+            CellRpn::PartOf(first) => *first,
+        };
+        let mut out = EncodedRpn::default();
+        out.rgce.push(0x01); // PtgExp
+        match variant {
+            BiffVariant::Biff8 => {
+                out.rgce
+                    .extend_from_slice(&(first.row as u16).to_le_bytes());
+                out.rgce.extend_from_slice(&first.col.to_le_bytes());
+            }
+            BiffVariant::Biff12 => {
+                out.rgce.extend_from_slice(&first.row.to_le_bytes());
+                out.extra
+                    .extend_from_slice(&(first.col as u32).to_le_bytes());
+            }
+        }
+        out
+    }
+}
+
+/// The formula of one cell, or its part of an array formula. `None`: the cell holds a plain value.
+pub(crate) fn encode_cell(
+    wb: &Workbook,
+    sheet_idx: usize,
+    coord: CellCoord,
+    formula: Option<&str>,
+    range_names: &RangeNames,
+    ctx: &mut EncodeRpnContext<'_>,
+) -> Option<CellRpn> {
+    let ws = wb.sheet_by_index(sheet_idx);
+    let Some(formula) = formula else {
+        let first = ws.spill_origin_for(coord)?;
+        let filled = ws.get_record(first).is_some_and(|r| r.formula.is_some());
+        return (first != coord && filled).then_some(CellRpn::PartOf(first));
+    };
+    let broken = || {
+        CellRpn::Ordinary(EncodedRpn {
+            rgce: vec![0x1C, 0x17],
+            extra: Vec::new(),
+        })
+    };
+    let Ok(parsed) = parse_for_rpn(formula) else {
+        return Some(broken());
+    };
+    let (mut expr, needs_array) = for_file(&parsed, range_names);
+    tables_to_ranges(&mut expr, wb, sheet_idx, coord, ctx.variant);
+    let spill = ws.spill_bounds(coord);
+    ctx.array_formula = needs_array || spill.is_some();
+    ctx.in_cell = true;
+    let want = if ctx.array_formula {
+        Want::ARRAY
+    } else {
+        Want::VALUE
+    };
+    let done = compile_whole(&expr, want, ctx);
+    let is_array = std::mem::take(&mut ctx.array_formula);
+    ctx.in_cell = false;
+    let Ok(mut rpn) = done else {
+        return Some(broken());
+    };
+    if is_volatile(&expr) {
+        rpn.rgce.splice(0..0, [0x19, 0x01, 0x00, 0x00]); // worked out again on every change
+    }
+    Some(if is_array {
+        let (_, _, row, col) = spill.unwrap_or((coord.row, coord.col, coord.row, coord.col));
+        let last = CellCoord {
+            row: row.min(max_row_for(ctx.variant)),
+            col: col.min(max_col_for(ctx.variant)),
+        };
+        CellRpn::Array { rpn, last }
+    } else {
+        CellRpn::Ordinary(rpn)
+    })
+}
+
+/// These formats have no table references that older Excel understands: the ranges take their
+/// place. So does `C1#` in `.xls`, where no cell knows how far its array may grow.
+fn tables_to_ranges(
+    expr: &mut Expr,
+    wb: &Workbook,
+    sheet_idx: usize,
+    coord: CellCoord,
+    variant: BiffVariant,
+) {
+    if let Expr::Postfix {
+        op: PostfixOp::SpillRange,
+        expr: first,
+    } = expr
+    {
+        if let (BiffVariant::Biff8, Expr::CellRef { sheet, coord: at }) = (variant, &**first) {
+            let ws = match sheet {
+                SheetRefTarget::Current => Some(wb.sheet_by_index(sheet_idx)),
+                SheetRefTarget::Sheet(name) => wb.sheet(name).ok(),
+                _ => None,
+            };
+            let origin = CellCoord {
+                row: at.row,
+                col: at.col,
+            };
+            if let Some((_, _, row, col)) = ws.and_then(|ws| ws.spill_bounds(origin)) {
+                *expr = Expr::RangeRef {
+                    sheet: sheet.clone(),
+                    start: *at,
+                    end: RefCoord { row, col, ..*at },
+                };
+                return;
+            }
+        }
+    }
+    let each = |args: &mut [Option<Expr>]| {
+        for arg in args.iter_mut().flatten() {
+            tables_to_ranges(arg, wb, sheet_idx, coord, variant);
+        }
+    };
+    match expr {
+        Expr::StructuredRef { sheet, table, spec } => {
+            let area = resolve_structured_ref_area(
+                sheet,
+                table.as_deref(),
+                spec,
+                sheet_idx,
+                Some(coord),
+                wb,
+            );
+            *expr = match area {
+                Ok(area) => {
+                    let sheet = match area.sheet_indices.first() {
+                        Some(&idx) if idx != sheet_idx => {
+                            SheetRefTarget::Sheet(wb.sheet_by_index(idx).name().to_string())
+                        }
+                        _ => SheetRefTarget::Current,
+                    };
+                    let at = |row, col| RefCoord {
+                        row,
+                        col,
+                        abs_row: true,
+                        abs_col: true,
+                    };
+                    let start = at(area.min_row, area.min_col);
+                    let end = at(area.max_row, area.max_col);
+                    if start == end {
+                        Expr::CellRef {
+                            sheet,
+                            coord: start,
+                        }
+                    } else {
+                        Expr::RangeRef { sheet, start, end }
+                    }
+                }
+                Err(e) => Expr::Error(e),
+            };
+        }
+        Expr::Paren(e) | Expr::Unary { expr: e, .. } | Expr::Postfix { expr: e, .. } => {
+            tables_to_ranges(e, wb, sheet_idx, coord, variant);
+        }
+        Expr::Binary { left, right, .. }
+        | Expr::Intersect(left, right)
+        | Expr::Range(left, right) => {
+            tables_to_ranges(left, wb, sheet_idx, coord, variant);
+            tables_to_ranges(right, wb, sheet_idx, coord, variant);
+        }
+        Expr::Union(items) => {
+            for item in items {
+                tables_to_ranges(item, wb, sheet_idx, coord, variant);
+            }
+        }
+        Expr::Call { args, .. } => each(args),
+        Expr::DynamicCall { callee, args } => {
+            each(args);
+            tables_to_ranges(callee, wb, sheet_idx, coord, variant);
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]
