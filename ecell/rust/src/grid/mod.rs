@@ -57,7 +57,7 @@ pub use drawing::{
     reorder_drawings, resolve_drawing_rect, row_y_px, send_backward, send_to_back,
     sheet_scroll_geometry, AnchorKind, AnchorPlacement, AnchorPoint, DrawingKind, DrawingObject,
     DrawingReorderOp, DrawingUpdate, FormControlKind, MediaAsset, ShapePreset, ShapeStyle,
-    EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
+    ShapeTextAnchor, EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
 };
 pub use filter_sort::{
     detect_current_region, AutoFilterOperator, AutoFilterState, ColumnFilterOptions,
@@ -67,7 +67,7 @@ pub use filter_sort::{
 };
 pub use page_setup::{
     compose_header_footer_sections, compute_print_pages, compute_print_pages_with_areas,
-    format_header_footer_sections, format_header_footer_sections_with_sequence,
+    default_cell_size, format_header_footer_sections, format_header_footer_sections_with_sequence,
     format_print_area_formula, format_print_titles_formula, generate_custom_view_guid,
     normalize_custom_view_guid, parse_header_footer_sections, parse_print_area_for_sheet,
     parse_print_area_formula, parse_print_titles_formula, CustomSheetViewSpec,

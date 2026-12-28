@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -22,9 +24,11 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QTextLayout,
 )
 
 from hms_excel.bridge import WorkbookBridge, col_to_letters
+from hms_excel.i18n import tr
 from hms_excel.ui.cell_render_helpers import (
     build_smooth_ink_path,
     draw_border_edge_parity,
@@ -37,19 +41,17 @@ from hms_excel.ui.cell_render_helpers import (
 )
 from hms_excel.ui.charts.chart_renderer import DEFAULT_SERIES_PALETTE, paint_chart
 from hms_excel.ui.theme import (
-    CELL_TEXT_COLOR,
     DEFAULT_COL_WIDTH,
     DEFAULT_ROW_HEIGHT,
-    GRID_LINE_COLOR,
-    HEADER_BG_COLOR,
-    HEADER_BORDER_COLOR,
-    HEADER_TEXT_COLOR,
     UI_FONT_FAMILY,
 )
 
 _PT_PER_IN = 72.0
 _PX_PER_IN = 96.0
 _PX_TO_PT = _PT_PER_IN / _PX_PER_IN
+_PT_PER_DOT = _PT_PER_IN / 600.0
+# Lines of a wrapped cell are a little further apart in Excel than the font asks for.
+_PAPER_LINE_FACTOR = 1.083
 
 PAGE_MARGIN_PRESETS: tuple[tuple[str, dict[str, float]], ...] = (
     ("Normal", {"top": 0.75, "bottom": 0.75, "left": 0.70, "right": 0.70, "header": 0.30, "footer": 0.30}),
@@ -65,7 +67,7 @@ def _bw_color(color: QColor, black_and_white: bool) -> QColor:
     return QColor(0, 0, 0) if luma < 128 else QColor(255, 255, 255)
 
 
-def _rgb_color(rgb: int | None, *, bw: bool = False, default: str = CELL_TEXT_COLOR) -> QColor:
+def _rgb_color(rgb: int | None, *, bw: bool = False, default: str = "#000000") -> QColor:
     if rgb is None:
         return _bw_color(QColor(default), bw)
     val = int(rgb) & 0xFFFFFF
@@ -75,6 +77,12 @@ def _rgb_color(rgb: int | None, *, bw: bool = False, default: str = CELL_TEXT_CO
 def _effective_scale(page_info: dict[str, Any], pagination: dict[str, Any]) -> float:
     raw = float(page_info.get("effective_scale", pagination.get("effective_scale", 1.0)))
     return max(0.05, min(5.0, raw))
+
+
+def _paper_size(px: float, factor: float, scale: float) -> float:
+    """Points a column or row takes on paper: whole printer dots, as ``scaled_to_dots`` counts them."""
+    dots = math.floor(max(1.0, px * _PX_TO_PT * float(factor)) / _PT_PER_DOT + 0.5)
+    return math.floor(dots * scale + 0.5) * _PT_PER_DOT
 
 
 def _print_qfont(
@@ -93,6 +101,9 @@ def _print_qfont(
     logical_pt = max(1.0, float(point_size))
     f = QFont(family)
     f.setPointSizeF(max(0.1, logical_pt * (_PT_PER_IN / dev_dpi_y)))
+    # Without this the letters are placed on whole units of the painter, which is far too coarse
+    # for a printer: words get gaps and numbers no longer fit their cells.
+    f.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     f.setBold(bold)
     f.setItalic(italic)
     f.setUnderline(underline)
@@ -110,6 +121,18 @@ def _format_cell_display_for_print(raw_display: str, value_kind: str, errors_mod
     if errors_mode == "na":
         return "#N/A"
     return raw_display
+
+
+def _fit_number_on_paper(
+    painter: QPainter, font: QFont, shown: str, width: float, unfitted: Callable[[], str]
+) -> str:
+    """The number as it fits a printed cell: columns are not as wide on paper as on the screen."""
+    device = painter.device()
+    metrics = QFontMetricsF(font, device) if device is not None else QFontMetricsF(font)
+    text = unfitted() if shown and not shown.strip("#") else shown
+    if not text or metrics.horizontalAdvance(text) <= width + 0.5:
+        return text
+    return "#" * max(1, int(width / max(0.01, metrics.horizontalAdvance("#"))))
 
 
 def _expand_axis_with_repeats(
@@ -167,13 +190,14 @@ def _draw_hf_runs(
     bw: bool,
     *,
     v_align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignVCenter,
+    normal_font: tuple[str, float] = (UI_FONT_FAMILY, 11.0),
 ) -> None:
     if not plain_text and not runs:
         return
     if not runs and "\n" not in plain_text and "\r" not in plain_text:
-        f = _print_qfont(painter, UI_FONT_FAMILY, max(6.0, 9.0 * scale_factor))
+        f = _print_qfont(painter, normal_font[0], normal_font[1] * scale_factor)
         painter.setFont(f)
-        painter.setPen(QColor("#000000" if bw else CELL_TEXT_COLOR))
+        painter.setPen(QColor("#000000"))
         painter.drawText(rect, int(align | v_align), plain_text)
         return
 
@@ -188,17 +212,17 @@ def _draw_hf_runs(
             txt = str(r.get("text", ""))
             if not txt:
                 continue
-            default_pt = 9.0 if not runs else float(r.get("font_size_pt") or 10.0)
+            default_pt = float(r.get("font_size_pt") or normal_font[1])
             f = _print_qfont(
                 painter,
-                str(r.get("font_name") or UI_FONT_FAMILY),
-                max(5.0, default_pt * scale_factor),
+                str(r.get("font_name") or normal_font[0]),
+                default_pt * scale_factor,
                 bold=bool(r.get("bold", False)),
                 italic=bool(r.get("italic", False)),
                 underline=bool(r.get("underline", False) or r.get("double_underline", False)),
                 strikeout=bool(r.get("strikethrough", False)),
             )
-            col = _rgb_color(r.get("color_rgb"), bw=bw)
+            col = QColor("#000000") if r.get("color_rgb") is None else _rgb_color(r["color_rgb"], bw=bw)
             fm = QFontMetricsF(f, dev) if dev is not None else QFontMetricsF(f)
             w = fm.horizontalAdvance(txt)
             line_h = max(line_h, default_pt * scale_factor * 1.3)
@@ -267,7 +291,8 @@ def _paint_print_data_bar(painter: QPainter, cell_rect: QRectF, dbar: dict[str, 
         if dbar.get("gradient", True) and not bw:
             grad = QLinearGradient(bar_rect.topLeft(), bar_rect.topRight())
             light = QColor(base_color)
-            light.setAlpha(60)
+            # Mixed with the white of the paper: printers and PDF drop the opacity of gradients.
+            light = QColor(*(int(c + (255 - c) * 0.88) for c in light.getRgb()[:3]))
             if is_neg:
                 grad.setColorAt(0.0, light)
                 grad.setColorAt(1.0, base_color)
@@ -512,20 +537,21 @@ def render_print_page_to_painter(
     hf_right = m_right if hf_spec.get("align_with_margins", True) else 18.0
     hf_width = max(36.0, page_w_pt - hf_left - hf_right)
 
-    hdr_top = max(4.0, min(m_header, m_top - 14.0))
-    hdr_rect = QRectF(hf_left, hdr_top, hf_width, max(14.0, m_top - hdr_top))
-    ftr_bottom = min(page_h_pt - 4.0, max(page_h_pt - m_footer, page_h_pt - m_bottom + 14.0))
-    ftr_top = max(4.0, min(page_h_pt - m_bottom, ftr_bottom - 14.0))
-    ftr_rect = QRectF(hf_left, ftr_top, hf_width, max(14.0, ftr_bottom - ftr_top))
+    # Excel hangs the header from its margin and stands the footer on its margin.
+    hdr_rect = QRectF(hf_left, m_header, hf_width, max(14.0, m_top - m_header))
+    ftr_bottom = page_h_pt - m_footer
+    ftr_top = min(page_h_pt - m_bottom, ftr_bottom - 14.0)
+    ftr_rect = QRectF(hf_left, ftr_top, hf_width, ftr_bottom - ftr_top)
 
     h_sec = hf_data.get("header", {})
     f_sec = hf_data.get("footer", {})
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("left_runs", []), h_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("center_runs", []), h_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("right_runs", []), h_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("left_runs", []), f_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("center_runs", []), f_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("right_runs", []), f_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, min(1.15, max(0.75, hf_scale)), bw, v_align=Qt.AlignmentFlag.AlignVCenter)
+    normal_font = bridge.normal_font(sheet)
+    _draw_hf_runs(painter, hdr_rect, h_sec.get("left_runs", []), h_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
+    _draw_hf_runs(painter, hdr_rect, h_sec.get("center_runs", []), h_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
+    _draw_hf_runs(painter, hdr_rect, h_sec.get("right_runs", []), h_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
+    _draw_hf_runs(painter, ftr_rect, f_sec.get("left_runs", []), f_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
+    _draw_hf_runs(painter, ftr_rect, f_sec.get("center_runs", []), f_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
+    _draw_hf_runs(painter, ftr_rect, f_sec.get("right_runs", []), f_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
 
     body_clip = QRectF(
         m_left,
@@ -554,18 +580,22 @@ def render_print_page_to_painter(
         return
 
     scale = _effective_scale(page_info, pagination)
-    rh_header_pt = 26.0 * scale if print_headings else 0.0
-    ch_header_pt = 16.0 * scale if print_headings else 0.0
+    # Cells have other proportions on paper than on the screen (see ``paper_cell_factors``).
+    px_x = _PX_TO_PT * float(pagination.get("col_factor", 1.0)) * scale
+    px_y = _PX_TO_PT * float(pagination.get("row_factor", 1.0)) * scale
+    heading_w, heading_h = pagination.get("heading_size_pt", (0.0, 0.0))
+    rh_header_pt = heading_w * scale if print_headings else 0.0
+    ch_header_pt = heading_h * scale if print_headings else 0.0
     rtl = bool(bridge.get_window_view(sheet=sheet).get("right_to_left", False))
 
     row_layout: list[tuple[int, float, float]] = []
     cur_y = ch_header_pt
     for r in rows:
-        h_pt = max(4.0, bridge.get_row_height(r, sheet=sheet) * _PX_TO_PT * scale)
+        h_pt = _paper_size(bridge.get_row_height(r, sheet=sheet), pagination.get("row_factor", 1.0), scale)
         row_layout.append((r, cur_y, h_pt))
         cur_y += h_pt
 
-    col_widths = [max(6.0, bridge.get_col_width(c, sheet=sheet) * _PX_TO_PT * scale) for c in cols]
+    col_widths = [_paper_size(bridge.get_col_width(c, sheet=sheet), pagination.get("col_factor", 1.0), scale) for c in cols]
     cols_total_w = sum(col_widths)
     total_w = cols_total_w + rh_header_pt
     col_layout: list[tuple[int, float, float]] = []
@@ -581,7 +611,9 @@ def render_print_page_to_painter(
             col_layout.append((c, cur_x, w_pt))
             cur_x += w_pt
 
-    origin_x = body_clip.left() + (max(0.0, (body_clip.width() - cur_x) * 0.5) if center_h else 0.0)
+    spare_x = max(0.0, body_clip.width() - cur_x)
+    # Sheets written from right to left start at the right margin.
+    origin_x = body_clip.left() + (spare_x * 0.5 if center_h else spare_x if rtl else 0.0)
     origin_y = body_clip.top() + (max(0.0, (body_clip.height() - cur_y) * 0.5) if center_v else 0.0)
 
     row_map = {r: (origin_y + y, h) for r, y, h in row_layout}
@@ -643,16 +675,19 @@ def render_print_page_to_painter(
     painter.save()
     painter.setClipRect(body_clip)
 
+    rich_runs = bridge.rich_text_runs(r_min, c_min, r_max, c_max, sheet=sheet)
+
     # Headings background & labels
     if print_headings:
-        hdr_bg = QColor("#FFFFFF" if bw else HEADER_BG_COLOR)
-        hdr_bd = QColor("#444444" if bw else HEADER_BORDER_COLOR)
-        hdr_fg = QColor("#000000" if bw else HEADER_TEXT_COLOR)
-        painter.setFont(_print_qfont(painter, UI_FONT_FAMILY, max(5.5, 8.5 * scale)))
+        hdr_bg = QColor("#FFFFFF")
+        hdr_bd = hdr_fg = QColor("#000000")
+        hdr_pen = QPen(hdr_bd, 0.96)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setFont(_print_qfont(painter, normal_font[0], normal_font[1] * scale))
         for c, cx, cw in col_layout:
             rect = QRectF(origin_x + cx, origin_y, cw, ch_header_pt)
             painter.fillRect(rect, hdr_bg)
-            painter.setPen(QPen(hdr_bd, 0.6))
+            painter.setPen(hdr_pen)
             painter.drawRect(rect)
             painter.setPen(hdr_fg)
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), col_to_letters(c))
@@ -660,18 +695,18 @@ def render_print_page_to_painter(
         for r, ry, rh in row_layout:
             rect = QRectF(row_hdr_left, origin_y + ry, rh_header_pt, rh)
             painter.fillRect(rect, hdr_bg)
-            painter.setPen(QPen(hdr_bd, 0.6))
+            painter.setPen(hdr_pen)
             painter.drawRect(rect)
             painter.setPen(hdr_fg)
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), str(r + 1))
         corner = QRectF(row_hdr_left, origin_y, rh_header_pt, ch_header_pt)
         painter.fillRect(corner, hdr_bg)
-        painter.setPen(QPen(hdr_bd, 0.6))
+        painter.setPen(hdr_pen)
         painter.drawRect(corner)
 
     # Gridlines
     if print_gridlines:
-        painter.setPen(QPen(QColor("#888888" if bw else GRID_LINE_COLOR), 0.5))
+        painter.setPen(QPen(QColor("#000000"), 0.12))
         gx0 = origin_x if rtl else origin_x + rh_header_pt
         gy0 = origin_y + ch_header_pt
         gx1 = origin_x + cols_total_w if rtl else origin_x + cur_x
@@ -801,7 +836,7 @@ def render_print_page_to_painter(
                             eff_font_spec[key_dst] = cf_vis[key_src]
                     ic = cf_vis.get("icon_set")
                     if ic is not None and not draft:
-                        ic_size = min(10.0 * scale, max(6.0, cell_rect.height() - 3.0))
+                        ic_size = min(12.0 * scale, max(6.0, cell_rect.height() - 3.0))
                         _paint_print_icon_set(
                             painter,
                             QRectF(
@@ -843,19 +878,20 @@ def render_print_page_to_painter(
                     f = _print_qfont(
                         painter,
                         str(eff_font_spec.get("name") or UI_FONT_FAMILY),
-                        max(5.0, float(eff_font_spec.get("size") or 11.0) * scale),
+                        float(eff_font_spec.get("size") or 11.0) * scale,
                         bold=bool(eff_font_spec.get("bold", False)),
                         italic=bool(eff_font_spec.get("italic", False)),
                         underline=str(eff_font_spec.get("underline", "none")) == "single",
                         strikeout=bool(eff_font_spec.get("strikethrough", False)),
                     )
                     align = st.get("alignment", {})
+                    shrink = bool(align.get("shrink_to_fit", False))
                     ha = str(align.get("horizontal", "general"))
                     rot = int(align.get("text_rotation", 0) or 0)
                     wrap_text = bool(align.get("wrap_text", False))
                     clip_rect = cell_rect
                     draw_rect = text_area_rect
-                    if (not rtl) and rot == 0 and not wrap_text and "\n" not in disp and (ha == "left" or (ha == "general" and vkind not in ("number", "bool", "error"))):
+                    if (not rtl) and rot == 0 and not wrap_text and not shrink and "\n" not in disp and (ha == "left" or (ha == "general" and vkind not in ("number", "bool", "error"))):
                         ext_right = cell_rect.right()
                         for nc, _nx, _nw in col_layout[c_pos + 1 :]:
                             if nc <= end_col:
@@ -878,8 +914,16 @@ def render_print_page_to_painter(
                         if ext_right > cell_rect.right():
                             clip_rect = QRectF(cell_rect.left(), cell_rect.top(), ext_right - cell_rect.left(), cell_rect.height())
                             draw_rect = QRectF(text_area_rect.left(), text_area_rect.top(), ext_right - text_area_rect.left(), text_area_rect.height())
-                    pad_x = max(1.0, 2.0 * scale)
-                    pad_y = max(0.5, 1.0 * scale)
+                    pad_x = 2.0 * scale
+                    pad_y = 0.4 * scale
+                    if vkind == "number" and rot == 0 and not shrink:
+                        disp = _fit_number_on_paper(
+                            painter,
+                            f,
+                            disp,
+                            text_area_rect.width() - pad_x,
+                            lambda r=r, c=c: bridge.cell_text_unfitted(r, c, sheet=sheet),
+                        )
                     eff_st = {**st, "font": eff_font_spec}
                     draw_cell_text_with_parity(
                         painter,
@@ -887,7 +931,7 @@ def render_print_page_to_painter(
                         clip_rect,
                         disp,
                         eff_st,
-                        eff_color_rgb,
+                        0 if eff_color_rgb is None else eff_color_rgb,
                         str(vkind),
                         f,
                         scale,
@@ -895,6 +939,8 @@ def render_print_page_to_painter(
                         pad_x=pad_x,
                         pad_y=pad_y,
                         allow_clip_overflow=True,
+                        runs=rich_runs.get((r, c)),
+                        line_factor=_PAPER_LINE_FACTOR,
                     )
 
             borders = st.get("borders", {})
@@ -965,14 +1011,14 @@ def render_print_page_to_painter(
             if drw.get("hidden"):
                 continue
             dx, dy, dw, dh = drw.get("rect", (0.0, 0.0, 0.0, 0.0))
-            pw = max(8.0, dw * _PX_TO_PT * scale)
-            ph = max(8.0, dh * _PX_TO_PT * scale)
+            pw = max(1.0, dw * px_x)
+            ph = max(1.0, dh * px_y)
             px = (
-                (body_right - (dx - base_x_px) * _PX_TO_PT * scale - pw)
+                (body_right - (dx - base_x_px) * px_x - pw)
                 if rtl
-                else (body_origin_x + (dx - base_x_px) * _PX_TO_PT * scale)
+                else (body_origin_x + (dx - base_x_px) * px_x)
             )
-            py = body_origin_y + (dy - base_y_px) * _PX_TO_PT * scale
+            py = body_origin_y + (dy - base_y_px) * px_y
             drect = QRectF(px, py, pw, ph)
             if not drect.intersects(body_draw_clip):
                 continue
@@ -1023,8 +1069,8 @@ def render_print_page_to_painter(
                 style = drw.get("style", {})
                 sf = _print_qfont(
                     painter,
-                    UI_FONT_FAMILY,
-                    max(5.0, float(style.get("font_size_pt", 11.0)) * scale),
+                    normal_font[0],
+                    float(style.get("font_size_pt", 11.0)) * scale,
                     bold=bool(style.get("bold", False)),
                 )
                 paint_shape_or_textbox_parity(
@@ -1044,11 +1090,11 @@ def render_print_page_to_painter(
                 sx = float(sx_raw)
                 sy = float(sy_raw)
                 ix = (
-                    (body_right - (sx - base_x_px) * _PX_TO_PT * scale)
+                    (body_right - (sx - base_x_px) * px_x)
                     if rtl
-                    else (body_origin_x + (sx - base_x_px) * _PX_TO_PT * scale)
+                    else (body_origin_x + (sx - base_x_px) * px_x)
                 )
-                iy = body_origin_y + (sy - base_y_px) * _PX_TO_PT * scale
+                iy = body_origin_y + (sy - base_y_px) * px_y
                 pt_coords.append(QPointF(ix, iy))
             ink_path = build_smooth_ink_path(pt_coords)
             if not ink_path.boundingRect().intersects(body_draw_clip):
@@ -1070,7 +1116,7 @@ def render_print_page_to_painter(
         if comments:
             painter.save()
             painter.setClipRect(body_clip)
-            painter.setFont(_print_qfont(painter, UI_FONT_FAMILY, max(5.5, 7.5 * scale)))
+            painter.setFont(_print_qfont(painter, UI_FONT_FAMILY, 9.0 * scale))
             for cm in comments:
                 cr = int(cm.get("row", -1))
                 cc = int(cm.get("col", -1))
@@ -1087,17 +1133,16 @@ def render_print_page_to_painter(
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(_rgb_color(0xC00000, bw=bw))
                 painter.drawPolygon(tri)
-                box_w = min(130.0, max(60.0, body_clip.width() * 0.25))
-                box_x = min(cx + cw + 4.0, body_clip.right() - box_w - 2.0)
-                box_h = 34.0
-                box_y = min(cy, body_clip.bottom() - box_h - 2.0)
+                # Excel's default note: two columns wide, four rows high, beside the cell above.
+                box_w = min(128.0 * px_x, body_clip.width())
+                box_h = min(86.0 * px_y, body_clip.height())
+                box_x = min(cx + cw + 15.0 * px_x, body_clip.right() - box_w)
+                box_y = min(cy - 10.0 * px_y, body_clip.bottom() - box_h)
                 cbox = QRectF(max(body_clip.left(), box_x), max(body_clip.top(), box_y), box_w, box_h)
                 painter.setPen(QPen(_rgb_color(0x555555, bw=bw), 0.7))
-                painter.setBrush(QColor("#FFFFFF" if bw else "#FFFDE7"))
+                painter.setBrush(QColor("#FFFFFF" if bw else "#FFFFE1"))
                 painter.drawRect(cbox)
-                author = str(cm.get("author", "")).strip()
-                txt = str(cm.get("text", "")).strip()
-                label = f"{author}: {txt}" if author else txt
+                label = str(cm.get("text", "")).strip()
                 painter.setPen(_rgb_color(0x111111, bw=bw))
                 painter.drawText(cbox.adjusted(3.0, 2.0, -3.0, -2.0), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), label)
             painter.restore()
@@ -1106,21 +1151,70 @@ def render_print_page_to_painter(
     painter.restore()
 
 
+_NOTE_LINE_PT = 14.5
+
+
+def _setup_with_font(bridge: WorkbookBridge, sheet: str) -> dict[str, Any]:
+    return {**bridge.get_page_setup(sheet), "normal_font": bridge.normal_font(sheet)[0]}
+
+
+def _note_text_layout(ps: dict[str, Any]) -> tuple[QFont, float, float, list[str]]:
+    """Font (in points), label width, text width and labels of the pages with the notes."""
+    font = QFont(str(ps.get("normal_font") or UI_FONT_FAMILY))
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    font.setPixelSize(11)
+    bold = QFont(font)
+    bold.setBold(True)
+    labels = [tr("Ô:", "Cell:", "셀:"), tr("Chú thích:", "Comment:", "메모:")]
+    label_w = max(QFontMetricsF(bold).horizontalAdvance(s) for s in labels) + 1.0
+    margins = ps.get("margins", {})
+    page_w = max(72.0, float(ps.get("paper_width_in", 8.5)) * _PT_PER_IN)
+    side = (float(margins.get("left", 0.7)) + float(margins.get("right", 0.7))) * _PT_PER_IN
+    return font, label_w, max(36.0, page_w - side - label_w - 2.5), labels
+
+
+def _note_lines(ps: dict[str, Any], comment: dict[str, Any]) -> list[str]:
+    """Text of a note broken into the lines it takes on paper."""
+    font, _label_w, width, _labels = _note_text_layout(ps)
+    lines: list[str] = []
+    for paragraph in str(comment.get("text", "")).strip().splitlines() or [""]:
+        layout = QTextLayout(paragraph, font)
+        layout.beginLayout()
+        while (line := layout.createLine()).isValid():
+            line.setLineWidth(width)
+            lines.append(paragraph[line.textStart() : line.textStart() + line.textLength()].rstrip())
+        layout.endLayout()
+        if not paragraph:
+            lines.append("")
+    return lines
+
+
 def comments_end_page_chunks(
     ps: dict[str, Any], comments: list[dict[str, Any]]
 ) -> list[list[dict[str, Any]]]:
     """Split comments into ``at_end`` printable chunks matching ``ps`` page dimensions."""
     if not comments or str(ps.get("print_comments", "none")).lower() != "at_end":
         return []
-    h_in = max(1.0, float(ps.get("paper_height_in", 11.0)))
-    page_h_pt = max(72.0, h_in * _PT_PER_IN)
+    page_h_pt = max(72.0, float(ps.get("paper_height_in", 11.0)) * _PT_PER_IN)
     margins = ps.get("margins", {})
     m_top = float(margins.get("top", 0.75)) * _PT_PER_IN
     m_bottom = float(margins.get("bottom", 0.75)) * _PT_PER_IN
-    row_h_pt = 22.0
-    usable_h = max(44.0, page_h_pt - m_top - m_bottom - 26.0)
-    per_page = max(1, int(usable_h // row_h_pt))
-    return [comments[i : i + per_page] for i in range(0, len(comments), per_page)]
+    room = max(3, int((page_h_pt - m_top - m_bottom) // _NOTE_LINE_PT))
+    chunks: list[list[dict[str, Any]]] = [[]]
+    used = 0
+    for comment in comments:
+        lines = _note_lines(ps, comment)
+        # A note longer than a page goes on over the next pages.
+        while lines:
+            free = room - used - 1
+            if chunks[-1] and len(lines) > free:
+                chunks.append([])
+                used = 0
+                continue
+            part, lines = lines[:free], lines[free:]
+            chunks[-1].append({**comment, "lines": part})
+            used += len(part) + 2
+    return chunks
 
 
 def _bw_rgb_int(rgb: int) -> int:
@@ -1211,7 +1305,7 @@ def get_effective_print_pages(
         grid_pages = []
 
     chunks = (
-        comments_end_page_chunks(ps, bridge.list_comments(sheet=sheet))
+        comments_end_page_chunks(_setup_with_font(bridge, sheet), bridge.list_comments(sheet=sheet))
         if (print_areas is None or raw_grid)
         else []
     )
@@ -1313,10 +1407,7 @@ def render_comments_end_page_to_painter(
     page_h_pt = max(72.0, h_in * _PT_PER_IN)
     margins = ps.get("margins", {})
     m_left = float(margins.get("left", 0.7)) * _PT_PER_IN
-    m_right = float(margins.get("right", 0.7)) * _PT_PER_IN
     m_top = float(margins.get("top", 0.75)) * _PT_PER_IN
-    bw = bool(ps.get("black_and_white", False))
-    row_h_pt = 22.0
 
     painter.save()
     painter.translate(target_rect_pt.topLeft())
@@ -1329,42 +1420,29 @@ def render_comments_end_page_to_painter(
     )
     painter.scale(s, s)
     painter.fillRect(QRectF(0.0, 0.0, page_w_pt, page_h_pt), Qt.GlobalColor.white)
-    painter.setPen(_rgb_color(0x111111, bw=bw))
-    painter.setFont(_print_qfont(painter, UI_FONT_FAMILY, 11.0, bold=True))
-    painter.drawText(
-        QRectF(m_left, m_top, page_w_pt - m_left - m_right, 20.0),
-        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-        f"Comments — {sheet}",
-    )
-    painter.setFont(_print_qfont(painter, UI_FONT_FAMILY, 9.0))
-    y = m_top + 24.0
+    painter.setPen(QColor("#000000"))
+    family = str(ps.get("normal_font") or UI_FONT_FAMILY)
+    _font, label_w, text_w, (cell_label, note_label) = _note_text_layout(ps)
+    bold = _print_qfont(painter, family, 11.0, bold=True)
+    normal = _print_qfont(painter, family, 11.0)
+    right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip)
+    left = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip)
+    y = m_top
     for cm in comments:
-        r = int(cm.get("row", 0))
-        c = int(cm.get("col", 0))
-        ref = f"{col_to_letters(c)}{r + 1}"
-        author = str(cm.get("author", "")).strip()
-        txt = str(cm.get("text", "")).strip()
-        painter.setPen(QPen(QColor("#CCCCCC"), 0.5))
-        painter.drawLine(
-            QPointF(m_left, y + row_h_pt - 2.0), QPointF(page_w_pt - m_right, y + row_h_pt - 2.0)
-        )
-        painter.setPen(_rgb_color(0x111111, bw=bw))
-        painter.drawText(
-            QRectF(m_left, y, 54.0, row_h_pt),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            ref,
-        )
-        painter.drawText(
-            QRectF(m_left + 58.0, y, 110.0, row_h_pt),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            author,
-        )
-        painter.drawText(
-            QRectF(m_left + 172.0, y, max(40.0, page_w_pt - m_left - m_right - 172.0), row_h_pt),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            txt,
-        )
-        y += row_h_pt
+        ref = f"{col_to_letters(int(cm.get('col', 0)))}{int(cm.get('row', 0)) + 1}"
+        lines = cm.get("lines")
+        rows = [(cell_label, ref)]
+        rows += [("", s) for s in (_note_lines(ps, cm) if lines is None else lines)]
+        if len(rows) > 1:
+            rows[1] = (note_label, rows[1][1])
+        for label, text in rows:
+            if label:
+                painter.setFont(bold)
+                painter.drawText(QRectF(m_left, y, label_w, _NOTE_LINE_PT), right, label)
+            painter.setFont(normal)
+            painter.drawText(QRectF(m_left + label_w + 2.5, y, text_w, _NOTE_LINE_PT), left, text)
+            y += _NOTE_LINE_PT
+        y += _NOTE_LINE_PT
     painter.restore()
 
 
@@ -1384,7 +1462,7 @@ def render_effective_page_to_painter(
         render_comments_end_page_to_painter(
             painter,
             target_rect_pt,
-            bridge.get_page_setup(sheet),
+            _setup_with_font(bridge, sheet),
             sheet,
             list(page_info.get("comments") or []),
         )

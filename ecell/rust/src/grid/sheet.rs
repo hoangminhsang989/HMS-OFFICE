@@ -12,6 +12,7 @@ use super::page_setup::{PageSetupSpec, WindowViewMode};
 use super::protection::{ProtectedRange, SheetProtection};
 use super::sparkline::SparklineGroup;
 use super::style::validate_rgb;
+use super::style::FontVertAlign;
 use super::table::{ExcelTable, TableCellVisual};
 use super::validation::ValidationRule;
 use super::GridError;
@@ -110,6 +111,8 @@ pub struct RichTextRun {
     pub font_size_tenth_pt: Option<u16>,
     /// 8-hex ARGB color string (e.g. `"FFFF0000"`).
     pub color_argb: Option<String>,
+    #[serde(default)]
+    pub vert_align: FontVertAlign,
 }
 
 impl RichTextRun {
@@ -121,6 +124,7 @@ impl RichTextRun {
             || self.font_name.as_deref().is_some_and(|s| !s.is_empty())
             || self.font_size_tenth_pt.is_some()
             || self.color_argb.as_deref().is_some_and(|s| !s.is_empty())
+            || self.vert_align != FontVertAlign::None
     }
 }
 
@@ -418,6 +422,11 @@ pub struct Worksheet {
     sheet_format_thick_top: bool,
     sheet_format_thick_bottom: bool,
     base_col_width: Option<u8>,
+    /// Size of cells that have none of their own, when it is not the usual one.
+    default_col_px: Option<f64>,
+    default_row_px: Option<f64>,
+    /// Style of the Normal font, which column widths and paper sizes are based on.
+    normal_style_id: u32,
     cell_watches: Vec<String>,
     sheet_calc_full_on_load: bool,
     phonetic_type: Option<String>,
@@ -525,6 +534,9 @@ impl Worksheet {
             sheet_format_thick_top: false,
             sheet_format_thick_bottom: false,
             base_col_width: None,
+            default_col_px: None,
+            default_row_px: None,
+            normal_style_id: 0,
             cell_watches: Vec::new(),
             sheet_calc_full_on_load: false,
             phonetic_type: None,
@@ -1192,6 +1204,27 @@ impl Worksheet {
         self.sheet_format_thick_bottom = enabled;
     }
 
+    pub fn default_col_px(&self) -> f64 {
+        self.default_col_px.unwrap_or(DEFAULT_COL_WIDTH)
+    }
+
+    pub fn default_row_px(&self) -> f64 {
+        self.default_row_px.unwrap_or(DEFAULT_ROW_HEIGHT)
+    }
+
+    pub fn normal_style_id(&self) -> u32 {
+        self.normal_style_id
+    }
+
+    /// Sets the Normal style and the size of the cells that have none of their own.
+    pub(crate) fn set_normal_cell(&mut self, style_id: u32, col_px: f64, row_px: f64) {
+        self.normal_style_id = style_id;
+        self.default_col_px =
+            (validate_dimension(col_px).is_ok() && col_px != DEFAULT_COL_WIDTH).then_some(col_px);
+        self.default_row_px =
+            (validate_dimension(row_px).is_ok() && row_px != DEFAULT_ROW_HEIGHT).then_some(row_px);
+    }
+
     pub fn base_col_width(&self) -> Option<u8> {
         self.base_col_width
     }
@@ -1435,6 +1468,10 @@ impl Worksheet {
     pub fn set_zoom_scale_page_break(&mut self, pct: Option<u16>) -> Option<u16> {
         let clamped = pct.map(|v| v.clamp(10, 400));
         std::mem::replace(&mut self.zoom_scale_page_break, clamped)
+    }
+
+    pub fn cell_rich_texts(&self) -> &HashMap<CellCoord, Vec<RichTextRun>> {
+        &self.cell_rich_text
     }
 
     pub fn cell_rich_text(&self, coord: CellCoord) -> Option<&[RichTextRun]> {
@@ -1937,7 +1974,7 @@ impl Worksheet {
             .get(&col)
             .copied()
             .or_else(|| band_map_get(&self.col_width_bands, col as u32))
-            .unwrap_or(DEFAULT_COL_WIDTH))
+            .unwrap_or(self.default_col_px()))
     }
 
     pub fn get_col_width_override(&self, col: u16) -> Result<Option<f64>, GridError> {
@@ -1959,7 +1996,7 @@ impl Worksheet {
         let first = self.get_col_width(s)?;
         Ok(uniform_band_value(
             first,
-            DEFAULT_COL_WIDTH,
+            self.default_col_px(),
             s as u32,
             e as u32,
             self.col_widths.iter().map(|(&c, &w)| (c as u32, w)),
@@ -2068,7 +2105,7 @@ impl Worksheet {
             .get(&row)
             .copied()
             .or_else(|| band_map_get(&self.row_height_bands, row))
-            .unwrap_or(DEFAULT_ROW_HEIGHT))
+            .unwrap_or(self.default_row_px()))
     }
 
     pub fn get_row_height_override(&self, row: u32) -> Result<Option<f64>, GridError> {
@@ -2090,7 +2127,7 @@ impl Worksheet {
         let first = self.get_row_height(s)?;
         Ok(uniform_band_value(
             first,
-            DEFAULT_ROW_HEIGHT,
+            self.default_row_px(),
             s,
             e,
             self.row_heights.iter().map(|(&r, &h)| (r, h)),

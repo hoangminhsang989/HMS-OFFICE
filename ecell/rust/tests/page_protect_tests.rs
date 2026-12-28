@@ -453,15 +453,16 @@ fn test_pagination_scale_fit_landscape_order_hidden_titles_and_breaks() {
     wb.set_col_hidden("Sheet1", 2, true).unwrap();
 
     // Default Letter Portrait, 100% scale:
-    // Each row = 20px = 15pt; printable H = (11 - 1.5)*72 = 684pt -> 45 rows/page -> 2 row bands (90/45=2)
-    // Each col = 64px = 48pt; 13 visible cols = 624pt; printable W = (8.5 - 1.4)*72 = 511.2pt -> 10 cols/page -> 2 col bands
+    // Sizes on paper as Excel prints Calibri 11:
+    // Each row = 14.52pt; printable H = (11 - 1.5)*72 = 684pt -> 47 rows/page -> 2 row bands
+    // Each col = 51.6pt; 13 visible cols = 670pt; printable W = (8.5 - 1.4)*72 = 511.2pt -> 9 cols/page -> 2 col bands
     let p_def = compute_print_pages(&wb, "Sheet1").unwrap();
     assert_eq!(p_def.total_pages, 4);
     assert!((p_def.effective_scale - 1.0).abs() < 1e-9);
     // DownThenOver order: (row0,col0), (row1,col0), (row0,col1), (row1,col1)
-    assert_eq!(p_def.pages[0].col_range, (0, 10)); // 10 visible cols (col 2 hidden -> 0..=10 has 10 visible)
-    assert_eq!(p_def.pages[1].col_range, (0, 10));
-    assert_eq!(p_def.pages[2].col_range, (11, 13));
+    assert_eq!(p_def.pages[0].col_range, (0, 9)); // 9 visible cols (col 2 hidden -> 0..=9 has 9 visible)
+    assert_eq!(p_def.pages[1].col_range, (0, 9));
+    assert_eq!(p_def.pages[2].col_range, (10, 13));
 
     // Switch to OverThenDown + Landscape + A4
     let mut ps = wb.sheet("Sheet1").unwrap().page_setup().clone();
@@ -471,7 +472,7 @@ fn test_pagination_scale_fit_landscape_order_hidden_titles_and_breaks() {
     hist.execute(Box::new(UpdatePageSetupCommand::new("Sheet1", ps)), &mut wb)
         .unwrap();
     let p_land = compute_print_pages(&wb, "Sheet1").unwrap();
-    // Landscape A4 printable width = (297/25.4 - 1.4)*72 = 741pt > 624pt -> 1 col band!
+    // Landscape A4 printable width = (297/25.4 - 1.4)*72 = 741pt > 670pt -> 1 col band!
     assert!(p_land.pages.iter().all(|p| p.col_range == (0, 13)));
     assert!(p_land.total_pages >= 3); // printable height A4 landscape ~487pt -> ~32 rows/page
 
@@ -3343,4 +3344,42 @@ fn test_fix_round2_selection_sparse_and_find_redacts_hidden_formulas() {
     assert_eq!(cm.len(), 1);
     assert_eq!(cm[0].raw, "");
     assert!(cm[0].formula.is_none());
+}
+
+/// Pages measured in PDF files made by Excel: Calibri 11 on A4 gives 9 columns and 50 rows.
+#[test]
+fn a4_pages_break_where_excel_breaks_them() {
+    let mut wb = Workbook::new();
+    for row in 0..60 {
+        for col in 0..14 {
+            wb.set_cell_input("Sheet1", row, col, "1").unwrap();
+        }
+    }
+    let set = |wb: &mut Workbook, edit: &dyn Fn(&mut PageSetupSpec)| {
+        let mut setup = wb.sheet("Sheet1").unwrap().page_setup().clone();
+        edit(&mut setup);
+        CommandHistory::new()
+            .execute(Box::new(UpdatePageSetupCommand::new("Sheet1", setup)), wb)
+            .unwrap();
+    };
+    set(&mut wb, &|ps| ps.paper_size = PaperSize::A4);
+    let plain = compute_print_pages(&wb, "Sheet1").unwrap();
+    assert_eq!(
+        (plain.pages[0].row_range, plain.pages[0].col_range),
+        ((0, 49), (0, 8))
+    );
+    assert_eq!(plain.heading_size_pt, (0.0, 0.0));
+
+    set(&mut wb, &|ps| ps.options.headings = true);
+    let headed = compute_print_pages(&wb, "Sheet1").unwrap();
+    assert_eq!(headed.pages[0].row_range, (0, 48));
+
+    // Excel shrinks in whole per cent.
+    set(&mut wb, &|ps| {
+        ps.fit_to_page = true;
+        ps.fit_to_width = 1;
+        ps.fit_to_height = 1;
+    });
+    let percent = compute_print_pages(&wb, "Sheet1").unwrap().effective_scale * 100.0;
+    assert!((percent - percent.round()).abs() < 1e-9);
 }

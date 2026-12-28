@@ -2133,6 +2133,8 @@ pub(crate) fn parse_chart_xml(
     let mut chart = ChartSpec::new(sheet_name, primary_type);
     chart.id = chart_id;
     chart.style_id = style_id;
+    chart.auto_title =
+        !auto_title_deleted && chart_title.is_none() && chart_title_formula.is_none();
     chart.title = if auto_title_deleted && chart_title.as_deref().is_none_or(str::is_empty) {
         None
     } else {
@@ -2406,8 +2408,13 @@ pub(crate) fn write_chart_xml<W: Write>(
                 let eff_title = snapshot
                     .as_ref()
                     .and_then(|s| s.title.as_deref())
-                    .or(chart.title.as_deref());
-                if eff_title.is_some() || chart.title_formula.is_some() {
+                    .or(chart.title.as_deref())
+                    .filter(|_| !chart.auto_title);
+                if chart.auto_title {
+                    w.create_element("c:autoTitleDeleted")
+                        .with_attribute(("val", "0"))
+                        .write_empty()?;
+                } else if eff_title.is_some() || chart.title_formula.is_some() {
                     write_chart_title(w, eff_title, chart.title_formula.as_deref())?;
                     w.create_element("c:autoTitleDeleted")
                         .with_attribute(("val", "0"))

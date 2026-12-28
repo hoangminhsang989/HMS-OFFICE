@@ -8,8 +8,8 @@ use crate::grid::{
     anchor_point_to_px, content_type_for_extension, normalize_drawing_z_orders, px_to_anchor_point,
     resolve_drawing_rect, AnchorKind, AnchorPlacement, AnchorPoint, ChartExSource, ChartSpec,
     DrawingKind, DrawingObject, GridError, HorizontalAlign, MediaAsset, PivotSlicer, PivotTimeline,
-    ShapePreset, ShapeStyle, Workbook, Worksheet, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT,
-    EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
+    ShapePreset, ShapeStyle, ShapeTextAnchor, Workbook, Worksheet, DEFAULT_COL_WIDTH,
+    DEFAULT_ROW_HEIGHT, EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
 };
 use crate::{MAX_COLS, MAX_ROWS};
 
@@ -83,6 +83,7 @@ enum ColorTarget {
     TextFont,
     StyleFillRef,
     StyleLineRef,
+    StyleFontRef,
 }
 
 #[derive(Debug, Clone)]
@@ -266,6 +267,11 @@ fn commit_color(
         }
         ColorTarget::StyleLineRef => {
             obj.style_ln_rgb = Some(pc.rgb);
+        }
+        ColorTarget::StyleFontRef => {
+            if !obj.font_rgb_set {
+                obj.style.font_rgb = Some(pc.rgb);
+            }
         }
         ColorTarget::None => {}
     }
@@ -531,6 +537,17 @@ pub(crate) fn parse_drawing_xml(
                         lum_mod = None;
                         lum_off = None;
                     }
+                    "fontRef" if in_style => {
+                        color_target = ColorTarget::StyleFontRef;
+                        cur_color = None;
+                        lum_mod = None;
+                        lum_off = None;
+                    }
+                    "bodyPr" if in_tx_body => {
+                        if let Some(anchor) = get_attr(&e, "anchor") {
+                            obj.style.v_align = ShapeTextAnchor::from_ooxml(&anchor);
+                        }
+                    }
                     "p" if in_tx_body => {
                         if obj.para_count > 0 {
                             obj.text.push('\n');
@@ -723,6 +740,11 @@ pub(crate) fn parse_drawing_xml(
                             obj.style.fill_rgb = None;
                         }
                     }
+                    "bodyPr" if in_tx_body => {
+                        if let Some(anchor) = get_attr(&e, "anchor") {
+                            obj.style.v_align = ShapeTextAnchor::from_ooxml(&anchor);
+                        }
+                    }
                     "pPr" if in_tx_body => {
                         if !obj.algn_set {
                             if let Some(algn) = get_attr(&e, "algn") {
@@ -898,6 +920,18 @@ pub(crate) fn parse_drawing_xml(
                     "lnRef" if color_target == ColorTarget::StyleLineRef => {
                         commit_color(
                             ColorTarget::StyleLineRef,
+                            cur_color.take(),
+                            lum_mod,
+                            lum_off,
+                            obj,
+                        );
+                        color_target = ColorTarget::None;
+                        lum_mod = None;
+                        lum_off = None;
+                    }
+                    "fontRef" if color_target == ColorTarget::StyleFontRef => {
+                        commit_color(
+                            ColorTarget::StyleFontRef,
                             cur_color.take(),
                             lum_mod,
                             lum_off,
@@ -2038,7 +2072,7 @@ fn write_shape_elem<W: Write>(
                     .with_attribute(("vertOverflow", "clip"))
                     .with_attribute(("horzOverflow", "clip"))
                     .with_attribute(("rtlCol", "0"))
-                    .with_attribute(("anchor", "t"))
+                    .with_attribute(("anchor", style.v_align.as_ooxml()))
                     .write_empty()?;
                 w.create_element("a:lstStyle").write_empty()?;
 

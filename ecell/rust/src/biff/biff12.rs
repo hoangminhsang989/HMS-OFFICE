@@ -24,7 +24,7 @@ use crate::ooxml::theme::{
     ColorSpec, IndexedPalette, RawColorSpec, ThemePalette, DEFAULT_INDEXED_COLORS,
 };
 use crate::ooxml::{
-    builtin_num_fmt, col_width_chars_to_px, normalize_zip_path, rels_path_for_part,
+    builtin_num_fmt, normalize_zip_path, ooxml_col_width_to_px, rels_path_for_part,
     row_height_pt_to_px,
 };
 use crate::{MAX_COLS, MAX_ROWS};
@@ -486,7 +486,11 @@ fn parse_styles_bin(
             hidden: xf.hidden,
         };
         st = ensure_valid_cell_style(st);
-        let sid = if idx == 0 { 0 } else { table.intern(st) };
+        let sid = if idx == 0 {
+            table.set_normal(st)
+        } else {
+            table.intern(st)
+        };
         xf_style_ids.push(sid);
     }
     Ok(xf_style_ids)
@@ -1027,6 +1031,13 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                     let xl_view = r_u32(r.data, 2).unwrap_or(0);
                     ws.set_show_gridlines((grbit & 0x0004) != 0);
                     ws.set_show_headings((grbit & 0x0008) != 0);
+                    ws.set_show_formulas((grbit & 0x0002) != 0);
+                    ws.set_show_zeros((grbit & 0x0010) != 0);
+                    ws.set_right_to_left((grbit & 0x0020) != 0);
+                    ws.set_show_outline_symbols((grbit & 0x0100) != 0);
+                    if let Some(zoom) = r_u16(r.data, 18).filter(|z| (10..=400).contains(z)) {
+                        ws.set_zoom_scale((zoom != 100).then_some(zoom));
+                    }
                     let view = match xl_view {
                         1 => WindowViewMode::PageBreakPreview,
                         2 => WindowViewMode::PageLayout,
@@ -1059,7 +1070,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                     for c in c0..=c1.min((MAX_COLS as u32) - 1) {
                         let col = c as u16;
                         if (custom_w || chars > 0.0) && chars > 0.0 {
-                            let _ = ws.set_col_width(col, Some(col_width_chars_to_px(chars)));
+                            let _ = ws.set_col_width(col, Some(ooxml_col_width_to_px(chars)));
                         }
                         if hidden {
                             let _ = ws.set_col_hidden(col, true);
@@ -1630,6 +1641,15 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         ws.set_merged_ranges(merges);
         ws.mark_comments_clean();
         ws.reconcile_outline_hidden_after_load();
+        let font = &wb.styles().get(default_style_id).font;
+        let (col_px, row_px) = crate::grid::default_cell_size(
+            &font.name,
+            font.size,
+            None,
+            Some(crate::ooxml::row_height_pt_to_px(def_row_pt)),
+            None,
+        );
+        ws.set_normal_cell(default_style_id, col_px, row_px);
         sheets.push(ws);
     }
 

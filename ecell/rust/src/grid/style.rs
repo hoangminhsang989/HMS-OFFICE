@@ -1049,7 +1049,7 @@ fn apply_edge_patch(target: &mut BorderEdge, patch_opt: &Option<Option<BorderEdg
     }
 }
 
-/// Structurally deduplicated workbook style table (`style_id == 0` is Excel default).
+/// Structurally deduplicated workbook style table (`style_id == 0` is the Normal style).
 #[derive(Debug, Clone)]
 pub struct StyleTable {
     styles: Vec<CellStyle>,
@@ -1071,6 +1071,22 @@ impl StyleTable {
             styles: vec![default_style],
             index,
         }
+    }
+
+    /// Makes `style` the Normal style of a workbook being read and returns its id.
+    ///
+    /// Cells without a style of their own, new sheets and saved files all use style 0, so that is
+    /// where it belongs. One with a fill or borders stays apart: those are not drawn for style 0.
+    pub(crate) fn set_normal(&mut self, mut style: CellStyle) -> u32 {
+        style.canonicalize();
+        let plain = CellStyle::default();
+        if self.styles.len() > 1 || style.fill != plain.fill || style.borders != plain.borders {
+            return self.intern(style);
+        }
+        self.index.clear();
+        self.index.insert(style.clone(), 0);
+        self.styles[0] = style;
+        0
     }
 
     pub fn intern(&mut self, mut style: CellStyle) -> u32 {

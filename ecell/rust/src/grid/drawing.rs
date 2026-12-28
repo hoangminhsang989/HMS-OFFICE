@@ -249,6 +249,41 @@ impl ShapePreset {
     }
 }
 
+/// Vertical place of the text inside a shape (DrawingML `<a:bodyPr anchor>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShapeTextAnchor {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+impl ShapeTextAnchor {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Center => "center",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    pub const fn as_ooxml(self) -> &'static str {
+        match self {
+            Self::Top => "t",
+            Self::Center => "ctr",
+            Self::Bottom => "b",
+        }
+    }
+
+    pub fn from_ooxml(s: &str) -> Self {
+        match s.trim() {
+            "ctr" => Self::Center,
+            "b" => Self::Bottom,
+            _ => Self::Top,
+        }
+    }
+}
+
 /// Visual fill, stroke, and text formatting for a floating shape or text box.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShapeStyle {
@@ -260,6 +295,9 @@ pub struct ShapeStyle {
     pub font_size_pt: f64,
     pub bold: bool,
     pub h_align: HorizontalAlign,
+    /// Where the text sits in the shape: `top` (Excel's default), `center` or `bottom`.
+    #[serde(default)]
+    pub v_align: ShapeTextAnchor,
 }
 
 impl Default for ShapeStyle {
@@ -273,6 +311,7 @@ impl Default for ShapeStyle {
             font_size_pt: 11.0,
             bold: false,
             h_align: HorizontalAlign::Left,
+            v_align: ShapeTextAnchor::Top,
         }
     }
 }
@@ -754,18 +793,19 @@ impl DrawingUpdate {
     }
 }
 
+/// The size asked for; the usual one stands for the size the sheet itself has.
 #[inline]
-fn sanitize_default_dim(val: f64, fallback: f64) -> f64 {
-    if val.is_finite() && val > 0.0 {
+fn sheet_default_dim(val: f64, usual: f64, of_sheet: f64) -> f64 {
+    if val.is_finite() && val > 0.0 && val != usual {
         val
     } else {
-        fallback
+        of_sheet
     }
 }
 
 /// Computes cumulative X pixel position of column `col` in O(|column overrides| + |bands|).
 pub fn col_x_px(ws: &Worksheet, col: u16, default_col_px: f64) -> f64 {
-    let def_w = sanitize_default_dim(default_col_px, DEFAULT_COL_WIDTH);
+    let def_w = sheet_default_dim(default_col_px, DEFAULT_COL_WIDTH, ws.default_col_px());
     let clamped = col.min(MAX_COLS) as u32;
     axis_offset_px(
         clamped,
@@ -779,7 +819,7 @@ pub fn col_x_px(ws: &Worksheet, col: u16, default_col_px: f64) -> f64 {
 
 /// Computes cumulative Y pixel position of row `row` in O(|row overrides| + |bands|).
 pub fn row_y_px(ws: &Worksheet, row: u32, default_row_px: f64) -> f64 {
-    let def_h = sanitize_default_dim(default_row_px, DEFAULT_ROW_HEIGHT);
+    let def_h = sheet_default_dim(default_row_px, DEFAULT_ROW_HEIGHT, ws.default_row_px());
     let clamped = row.min(MAX_ROWS);
     axis_offset_px(
         clamped,
@@ -935,7 +975,7 @@ pub fn resolve_drawing_rect(
 }
 
 fn px_to_col_anchor(ws: &Worksheet, x_px: f64, default_col_px: f64) -> (u16, i64) {
-    let def_w = sanitize_default_dim(default_col_px, DEFAULT_COL_WIDTH);
+    let def_w = sheet_default_dim(default_col_px, DEFAULT_COL_WIDTH, ws.default_col_px());
     let (idx, emu) = px_to_axis_anchor(
         x_px,
         def_w,
@@ -949,7 +989,7 @@ fn px_to_col_anchor(ws: &Worksheet, x_px: f64, default_col_px: f64) -> (u16, i64
 }
 
 fn px_to_row_anchor(ws: &Worksheet, y_px: f64, default_row_px: f64) -> (u32, i64) {
-    let def_h = sanitize_default_dim(default_row_px, DEFAULT_ROW_HEIGHT);
+    let def_h = sheet_default_dim(default_row_px, DEFAULT_ROW_HEIGHT, ws.default_row_px());
     px_to_axis_anchor(
         y_px,
         def_h,

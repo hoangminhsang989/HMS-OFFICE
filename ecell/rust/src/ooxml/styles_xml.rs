@@ -783,7 +783,11 @@ pub(crate) fn parse_styles_xml_full_with_num_fmts(
             .filter(|&id| id > 0)
             .and_then(|id| style_name_by_xf_id.get(&id).cloned());
         let cell_style = resolve_raw_xf(xf, base_xf, xf_idx == 0, named_style);
-        xf_style_ids.push(styles.intern(cell_style));
+        xf_style_ids.push(if xf_idx == 0 {
+            styles.set_normal(cell_style)
+        } else {
+            styles.intern(cell_style)
+        });
     }
 
     let dxf_styles = raw_dxfs

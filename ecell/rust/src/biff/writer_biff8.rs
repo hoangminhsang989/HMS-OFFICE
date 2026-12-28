@@ -16,10 +16,9 @@ use crate::grid::{
     BorderEdge, CalcMode, CellCoord, CellHyperlink, CellStyle, CellValue, DefinedName, FillPattern,
     GridError, HorizontalAlign, PageOrientation, PrintCommentsMode, PrintErrorsMode, PrintOrder,
     SheetVisibility, UnderlineStyle, VerticalAlign, WindowViewMode, Workbook, Worksheet,
-    DEFAULT_ROW_HEIGHT,
 };
 use crate::ooxml::theme::DEFAULT_INDEXED_COLORS;
-use crate::ooxml::{col_width_px_to_chars, reverse_builtin_num_fmt, row_height_px_to_pt};
+use crate::ooxml::{px_to_ooxml_col_width, reverse_builtin_num_fmt, row_height_px_to_pt};
 
 const BIFF8_MAX_ROWS: u32 = 65_536;
 const BIFF8_MAX_COLS: u16 = 256;
@@ -1473,7 +1472,7 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
         stream[patch_at..patch_at + 4].copy_from_slice(&(bof_off as u32).to_le_bytes());
 
         let ps = ws.page_setup();
-        let def_row_twips = (row_height_px_to_pt(DEFAULT_ROW_HEIGHT) * 20.0).round() as u16;
+        let def_row_twips = (row_height_px_to_pt(ws.default_row_px()) * 20.0).round() as u16;
         push_rec(
             &mut stream,
             0x0225,
@@ -1714,9 +1713,9 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
                 .get_col_width_override(col)
                 .ok()
                 .flatten()
-                .map(col_width_px_to_chars)
+                .map(px_to_ooxml_col_width)
                 .filter(|&w| w > 0.0)
-                .unwrap_or(8.43);
+                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px()));
             let coldx = (chars * 256.0).round().clamp(0.0, 65535.0) as u16;
             let ixfe = ws
                 .get_col_style_override(col)
@@ -1955,7 +1954,17 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
         let has_freeze = fr_rows > 0 || fr_cols > 0;
         {
             let mut w2 = [0u8; 18];
-            let mut wflags: u16 = 0x00B0; // fPaged | fDefaultHdr | fDisplayZero
+            let mut wflags: u16 = 0x0020; // fDefaultHdr
+            for (on, flag) in [
+                (ws.show_formulas(), 0x0001),
+                (ws.show_zeros(), 0x0010),
+                (ws.right_to_left(), 0x0040),
+                (ws.show_outline_symbols(), 0x0080),
+            ] {
+                if on {
+                    wflags |= flag;
+                }
+            }
             if ws.show_gridlines() {
                 wflags |= 0x0002;
             }

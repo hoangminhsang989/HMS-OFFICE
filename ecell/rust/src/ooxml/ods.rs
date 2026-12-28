@@ -1304,7 +1304,7 @@ fn write_meta_xml<W: Write>(w: &mut W) -> Result<(), GridError> {
     let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
 xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.3\">\
-<office:meta><meta:generator>HMS-ECELL/0.1.4</meta:generator></office:meta>\
+<office:meta><meta:generator>HMS-ECELL/0.1.5</meta:generator></office:meta>\
 </office:document-meta>";
     w.write_all(xml.as_bytes())
         .map_err(|e| GridError::Io(e.to_string()))

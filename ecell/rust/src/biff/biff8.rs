@@ -25,7 +25,7 @@ use crate::grid::{
 use crate::ooxml::theme::{
     ColorSpec, IndexedPalette, RawColorSpec, ThemePalette, DEFAULT_INDEXED_COLORS,
 };
-use crate::ooxml::{builtin_num_fmt, col_width_chars_to_px, row_height_pt_to_px};
+use crate::ooxml::{builtin_num_fmt, ooxml_col_width_to_px, row_height_pt_to_px};
 use crate::{MAX_COLS, MAX_ROWS};
 
 // ---------------------------------------------------------------------------
@@ -1643,7 +1643,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
         }
         st = ensure_valid_cell_style(st);
         let sid = if xf_idx == 0 {
-            0
+            wb.styles_mut().set_normal(st)
         } else {
             wb.styles_mut().intern(st)
         };
@@ -1897,7 +1897,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                     let cstyle = xf_style_ids.get(ixfe as usize).copied();
                     for col in c0..=c1.min(MAX_COLS - 1) {
                         if width_chars > 0.0 {
-                            let _ = ws.set_col_width(col, Some(col_width_chars_to_px(width_chars)));
+                            let _ = ws.set_col_width(col, Some(ooxml_col_width_to_px(width_chars)));
                         }
                         if hidden {
                             let _ = ws.set_col_hidden(col, true);
@@ -2311,6 +2311,10 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                     let flags = u16::from_le_bytes([r.data[0], r.data[1]]);
                     ws.set_show_gridlines((flags & 0x0002) != 0);
                     ws.set_show_headings((flags & 0x0004) != 0);
+                    ws.set_show_formulas((flags & 0x0001) != 0);
+                    ws.set_show_zeros((flags & 0x0010) != 0);
+                    ws.set_right_to_left((flags & 0x0040) != 0);
+                    ws.set_show_outline_symbols((flags & 0x0080) != 0);
                     window2_frozen = (flags & 0x0008) != 0;
                     if (flags & 0x0800) != 0 {
                         ws.set_window_view(WindowViewMode::PageBreakPreview);
@@ -2590,6 +2594,15 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
 
         ws.mark_comments_clean();
         ws.reconcile_outline_hidden_after_load();
+        let font = &wb.styles().get(default_style_id).font;
+        let (col_px, row_px) = crate::grid::default_cell_size(
+            &font.name,
+            font.size,
+            None,
+            Some(crate::ooxml::row_height_pt_to_px(def_row_height_pt)),
+            None,
+        );
+        ws.set_normal_cell(default_style_id, col_px, row_px);
         sheets.push(ws);
     }
 

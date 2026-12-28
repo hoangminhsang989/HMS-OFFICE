@@ -19,6 +19,9 @@ from PySide6.QtGui import (
     QPen,
     QPolygonF,
     QRadialGradient,
+    QTextCharFormat,
+    QTextLayout,
+    QTextOption,
 )
 
 from hms_excel.bridge import WorkbookBridge, parse_a1_or_range
@@ -70,7 +73,7 @@ FILL_BRUSH_STYLES: dict[str, Qt.BrushStyle] = {
     "light_down": Qt.BrushStyle.FDiagPattern,
     "up": Qt.BrushStyle.BDiagPattern,
     "light_up": Qt.BrushStyle.BDiagPattern,
-    "checker": Qt.BrushStyle.CrossPattern,
+    "checker": Qt.BrushStyle.Dense4Pattern,
     "grid": Qt.BrushStyle.CrossPattern,
     "criss_cross": Qt.BrushStyle.DiagCrossPattern,
 }
@@ -168,7 +171,14 @@ def shrink_font_to_width(font: QFont, text: str, max_width: float, device: Any =
         return font
     shrunk = QFont(font)
     ratio = max(0.25, max_width / tw)
-    shrunk.setPointSizeF(max(min_pt, font.pointSizeF() * ratio))
+    # Painters of printers use a fraction of a point per unit, so the floor follows the font.
+    shrunk.setPointSizeF(max(min(min_pt, font.pointSizeF() * 0.25), font.pointSizeF() * ratio))
+    # Letters do not shrink evenly: go on until the text really fits.
+    for _step in range(20):
+        fm = QFontMetricsF(shrunk, device) if device is not None else QFontMetricsF(shrunk)
+        if fm.horizontalAdvance(text) <= max_width * 0.98:
+            break
+        shrunk.setPointSizeF(shrunk.pointSizeF() * 0.97)
     return shrunk
 
 
@@ -216,6 +226,91 @@ def draw_border_edge_parity(
         painter.drawLine(p1, p2)
 
 
+def draw_rich_text(
+    painter: QPainter,
+    rect: QRectF,
+    display: str,
+    runs: list[dict[str, Any]],
+    base_font: QFont,
+    h_flag: Qt.AlignmentFlag,
+    v_flag: Qt.AlignmentFlag,
+    *,
+    cell_size: float = 11.0,
+    wrap: bool = False,
+    bw: bool = False,
+    line_factor: float = 1.0,
+) -> bool:
+    """Draw a cell text whose characters have formats of their own; False when the runs are stale."""
+    if "".join(str(run.get("text") or "") for run in runs) != display:
+        return False
+    # Runs give their size in points; the base font already carries the zoom of the painter.
+    base_pt = max(0.01, base_font.pointSizeF())
+    option = QTextOption()
+    option.setAlignment(h_flag)
+    option.setWrapMode(QTextOption.WrapMode.WordWrap if wrap else QTextOption.WrapMode.NoWrap)
+    formats: list[QTextLayout.FormatRange] = []
+    pos = 0
+    for run in runs:
+        text = str(run.get("text") or "")
+        span = QTextLayout.FormatRange()
+        span.start = pos
+        span.length = len(text.encode("utf-16-le")) // 2
+        pos += span.length
+        plain = not any(
+            run.get(k) for k in ("bold", "italic", "underline", "strike", "font_name", "font_size", "color")
+        ) and str(run.get("vert_align") or "none") == "none"
+        if plain:
+            continue
+        font = QFont(base_font)
+        if run.get("font_name"):
+            font.setFamily(str(run["font_name"]))
+        if run.get("font_size"):
+            font.setPointSizeF(base_pt * float(run["font_size"]) / cell_size)
+        font.setBold(bool(run.get("bold")))
+        font.setItalic(bool(run.get("italic")))
+        font.setUnderline(bool(run.get("underline")))
+        font.setStrikeOut(bool(run.get("strike")))
+        fmt = QTextCharFormat()
+        fmt.setFont(font)
+        shift = str(run.get("vert_align") or "none")
+        if shift == "superscript":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSuperScript)
+        elif shift == "subscript":
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignSubScript)
+        color = str(run.get("color") or "")
+        if len(color) >= 6:
+            fmt.setForeground(_rgb_to_qcolor(int(color[-6:], 16), bw=bw))
+        span.format = fmt
+        formats.append(span)
+
+    layout = QTextLayout(display.replace("\n", "\u2028"), base_font, painter.device())
+    layout.setTextOption(option)
+    layout.setFormats(formats)
+    base = QFontMetricsF(base_font, painter.device())
+    same_size = not any(r.get("font_size") and abs(float(r["font_size"]) - cell_size) > 0.05 for r in runs)
+    layout.beginLayout()
+    height = 0.0
+    while True:
+        line = layout.createLine()
+        if not line.isValid():
+            break
+        line.setLineWidth(max(1.0, rect.width()))
+        # Raised and lowered characters do not push the lines apart.
+        ascent, descent = (base.ascent(), base.descent()) if same_size else (line.ascent(), line.descent())
+        step = (ascent + descent) * line_factor
+        line.setPosition(QPointF(0.0, height + step - descent - line.ascent()))
+        height += step
+    layout.endLayout()
+    if v_flag == Qt.AlignmentFlag.AlignTop:
+        top = rect.top()
+    elif v_flag == Qt.AlignmentFlag.AlignVCenter:
+        top = rect.top() + (rect.height() - height) * 0.5
+    else:
+        top = rect.bottom() - height
+    layout.draw(painter, QPointF(rect.left(), top))
+    return True
+
+
 def draw_cell_text_with_parity(
     painter: QPainter,
     rect: QRectF,
@@ -232,6 +327,8 @@ def draw_cell_text_with_parity(
     pad_x: float | None = None,
     pad_y: float | None = None,
     allow_clip_overflow: bool = False,
+    runs: list[dict[str, Any]] | None = None,
+    line_factor: float = 1.0,
 ) -> None:
     """Shared screen/print cell text renderer supporting ShrinkToFit, Accounting, & Double/Accounting underlines."""
     eff_clip = clip_rect if allow_clip_overflow else rect.adjusted(0.5, 0.5, -0.5, -0.5).intersected(clip_rect)
@@ -292,7 +389,7 @@ def draw_cell_text_with_parity(
     if vert_align in ("superscript", "subscript"):
         base_dev = painter.device()
         base_fm = QFontMetricsF(eff_font, base_dev) if base_dev is not None else QFontMetricsF(eff_font)
-        eff_font.setPointSizeF(max(3.5, eff_font.pointSizeF() * 0.65))
+        eff_font.setPointSizeF(max(min(3.5, eff_font.pointSizeF()), eff_font.pointSizeF() * 0.65))
         sub_fm = QFontMetricsF(eff_font, base_dev) if base_dev is not None else QFontMetricsF(eff_font)
         sup_raise = max(2.5, base_fm.ascent() * 0.34)
         sub_drop = max(2.0, base_fm.ascent() * 0.18)
@@ -322,13 +419,39 @@ def draw_cell_text_with_parity(
             stacked = "\n".join(ch for ch in display if ch != "\n")
             painter.drawText(draw_rect, int(Qt.AlignmentFlag.AlignCenter), stacked)
         else:
-            painter.translate(draw_rect.center())
+            dev = painter.device()
+            fm = QFontMetricsF(eff_font, dev) if dev is not None else QFontMetricsF(eff_font)
+            rows = display.split("\n")
+            text_w = max(fm.horizontalAdvance(row) for row in rows)
+            text_h = fm.height() * len(rows)
+            angle = math.radians(float(rot))
+            # Room the turned text takes; Excel lines that box up with the edges of the cell.
+            box_w = text_w * abs(math.cos(angle)) + text_h * abs(math.sin(angle))
+            box_h = text_w * abs(math.sin(angle)) + text_h * abs(math.cos(angle))
+            side = h_flag
+            if h_name == "general" and not force_left and value_kind not in ("bool", "error"):
+                # Text that climbs ends at the right edge, text that falls starts at the left one.
+                side = Qt.AlignmentFlag.AlignRight if rot > 0 else Qt.AlignmentFlag.AlignLeft
+            if side == Qt.AlignmentFlag.AlignRight:
+                cx = draw_rect.right() - box_w * 0.5
+            elif side == Qt.AlignmentFlag.AlignLeft:
+                cx = draw_rect.left() + box_w * 0.5
+            else:
+                cx = draw_rect.center().x()
+            if v_flag == Qt.AlignmentFlag.AlignTop:
+                cy = draw_rect.top() + box_h * 0.5
+            elif v_flag == Qt.AlignmentFlag.AlignVCenter:
+                cy = draw_rect.center().y()
+            else:
+                cy = draw_rect.bottom() - box_h * 0.5
+            painter.translate(cx, cy)
             painter.rotate(-float(rot))
-            box_w = max(1.0, draw_rect.height() if abs(rot) == 90 else draw_rect.width())
-            box_h = max(1.0, draw_rect.width() if abs(rot) == 90 else draw_rect.height())
-            rot_box = QRectF(-box_w / 2.0, -box_h / 2.0, box_w, box_h)
-            extra = int(Qt.TextFlag.TextDontClip) if allow_clip_overflow else 0
-            painter.drawText(rot_box, int(Qt.AlignmentFlag.AlignCenter) | extra, display)
+            rot_box = QRectF(-text_w / 2.0, -text_h / 2.0, text_w, text_h)
+            painter.drawText(
+                rot_box,
+                int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip),
+                display,
+            )
         painter.restore()
         return
 
@@ -340,6 +463,24 @@ def draw_cell_text_with_parity(
             device=painter.device(),
             min_pt=max(3.5, 4.0 * min(1.0, scale)),
         )
+
+    if not runs and wrap_text and line_factor != 1.0:
+        runs = [{"text": display}]
+    if runs and draw_rich_text(
+        painter,
+        draw_rect,
+        display,
+        runs,
+        eff_font,
+        h_flag,
+        v_flag,
+        cell_size=max(1.0, float(style.get("font", {}).get("size") or 11.0)),
+        wrap=wrap_text,
+        bw=bw,
+        line_factor=line_factor,
+    ):
+        painter.restore()
+        return
 
     painter.setFont(eff_font)
     num_fmt = str(style.get("num_format", "General") or "General")
@@ -877,7 +1018,18 @@ def paint_shape_or_textbox_parity(
         pad_y = max(1.5, 4.0 * max(0.35, float(scale)))
         painter.drawText(
             rect.adjusted(pad_x, pad_y, -pad_x, -pad_y),
-            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+            int(
+                {
+                    "center": Qt.AlignmentFlag.AlignHCenter,
+                    "right": Qt.AlignmentFlag.AlignRight,
+                    "justify": Qt.AlignmentFlag.AlignJustify,
+                }.get(str(style.get("h_align") or "left"), Qt.AlignmentFlag.AlignLeft)
+                | {
+                    "center": Qt.AlignmentFlag.AlignVCenter,
+                    "bottom": Qt.AlignmentFlag.AlignBottom,
+                }.get(str(style.get("v_align") or "top"), Qt.AlignmentFlag.AlignTop)
+                | Qt.TextFlag.TextWordWrap
+            ),
             str(txt),
         )
     painter.restore()

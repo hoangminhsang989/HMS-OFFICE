@@ -8,8 +8,8 @@ use hms_excel_core::commands::{
 use hms_excel_core::grid::{
     px_to_anchor_point, resolve_drawing_rect, AnchorKind, AnchorPlacement, AnchorPoint,
     CellComment, CellCoord, CellHyperlink, DrawingKind, DrawingObject, DrawingReorderOp,
-    DrawingUpdate, HorizontalAlign, ShapePreset, ShapeStyle, Workbook, DEFAULT_COL_WIDTH,
-    DEFAULT_ROW_HEIGHT, EMU_PER_PX,
+    DrawingUpdate, HorizontalAlign, ShapePreset, ShapeStyle, ShapeTextAnchor, Workbook,
+    DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, EMU_PER_PX,
 };
 use hms_excel_core::ooxml::{read_xlsx_bytes, write_xlsx_bytes};
 use hms_excel_core::{MAX_COLS, MAX_ROWS};
@@ -542,6 +542,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
                 font_size_pt: 14.0,
                 bold: true,
                 h_align: HorizontalAlign::Center,
+                v_align: ShapeTextAnchor::Center,
             },
         },
     };

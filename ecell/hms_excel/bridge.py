@@ -2525,6 +2525,30 @@ class WorkbookBridge(QObject):
             shown.append(cell)
         return shown
 
+    def normal_font(self, sheet: str | None = None) -> tuple[str, float]:
+        """Name and size of the font of the Normal style, which columns and rows are measured by."""
+        name, size = self._wb.normal_font(sheet if sheet is not None else self._active_sheet)
+        return str(name), float(size)
+
+    def rich_text_runs(
+        self, r0: int, c0: int, r1: int, c1: int, sheet: str | None = None
+    ) -> dict[tuple[int, int], list[dict[str, Any]]]:
+        """Character formats of the cells in the range that have any."""
+        target = sheet if sheet is not None else self._active_sheet
+        return {
+            (int(r), int(c)): list(self._wb.get_cell_rich_text(target, r, c) or [])
+            for r, c in self._wb.rich_text_cells(target, r0, c0, r1, c1)
+        }
+
+    def cell_text_unfitted(self, row: int, col: int, sheet: str | None = None) -> str:
+        """The formatted text of a number, as if its column were wide enough."""
+        target = sheet if sheet is not None else self._active_sheet
+        text = str(self._wb.cell_text_unfitted(target, int(row), int(col)) or "")
+        if user_entry.entry_locale().decimal == ".":
+            return text
+        fmt = str(self.get_cell_style(row, col, sheet=target).get("num_format") or "")
+        return text if user_entry.is_date_format(fmt) else user_entry.show_number_text(text)
+
     def iter_default_style_overrides(
         self,
         r0: int,

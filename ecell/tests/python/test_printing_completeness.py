@@ -580,3 +580,151 @@ def test_new_sheets_have_the_paper_of_the_country(qtbot, monkeypatch, tmp_path) 
     assert bridge.get_page_setup(added)["paper_size"] == "a4"
     bridge.new_workbook()
     assert bridge.get_page_setup()["paper_size"] == "a4"
+
+
+# --- The same pages as Excel (measured from PDF files made by Excel with Calibri 11 on A4) ---
+
+
+def _a4_bridge(rows: int, cols: int) -> WorkbookBridge:
+    bridge = WorkbookBridge()
+    for r in range(rows):
+        for c in range(cols):
+            bridge.set_cell_input(r, c, f"r{r + 1}c{c + 1}")
+    bridge.set_page_setup({"paper_size": 9})
+    return bridge
+
+
+def _cell_pages(bridge: WorkbookBridge) -> list[tuple[int, int, int, int]]:
+    pages = bridge.compute_print_pages(bridge.active_sheet())["pages"]
+    return [(*p["row_range"], *p["col_range"]) for p in pages]
+
+
+def test_a4_page_holds_nine_columns_and_fifty_rows_like_excel(qapp) -> None:
+    assert _cell_pages(_a4_bridge(60, 10))[0] == (0, 49, 0, 8)
+
+
+def test_printed_headings_take_room_from_the_cells(qapp) -> None:
+    bridge = _a4_bridge(60, 10)
+    bridge.set_page_setup({"options": {"headings": True}})
+    result = bridge.compute_print_pages(bridge.active_sheet())
+    width, height = result["heading_size_pt"]
+    assert width == pytest.approx(20.8, abs=0.5)
+    assert height == pytest.approx(14.5, abs=0.2)
+    assert _cell_pages(bridge)[0] == (0, 48, 0, 8)
+
+
+def test_a_number_too_wide_for_its_printed_cell_becomes_number_signs(qapp) -> None:
+    from PySide6.QtGui import QFont
+
+    from hms_excel.ui.print_engine import _fit_number_on_paper
+
+    image = QImage(200, 50, QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    font = QFont("Calibri", 11)
+    # Cut off, 987654.00 would be read as another number.
+    cut = _fit_number_on_paper(painter, font, "987654.00", 20.0, lambda: "987654.00")
+    # Too wide for the screen, but there is room for it on paper.
+    whole = _fit_number_on_paper(painter, font, "####", 5000.0, lambda: "987654.00")
+    painter.end()
+    assert set(cut) == {"#"}
+    assert whole == "987654.00"
+
+
+def test_letters_with_their_own_format_survive_and_print(qapp, tmp_path: Path) -> None:
+    bridge = _a4_bridge(1, 1)
+    bridge.set_cell_input(0, 0, "H2O")
+    bridge._wb.set_cell_rich_text(
+        bridge.active_sheet(),
+        0,
+        0,
+        [{"text": "H"}, {"text": "2", "vert_align": "subscript", "color": "FF0000"}, {"text": "O"}],
+    )
+    book = tmp_path / "rich.xlsx"
+    bridge.save_file(str(book))
+    again = WorkbookBridge()
+    again.open_file(str(book))
+    runs = again.rich_text_runs(0, 0, 0, 0)[(0, 0)]
+    assert [r["text"] for r in runs] == ["H", "2", "O"]
+    assert runs[1]["vert_align"] == "subscript"
+    image = render_print_page_image(again, again.active_sheet(), 1, 1600)
+    red = sum(
+        1
+        for x in range(image.width() // 5)
+        for y in range(image.height() // 8)
+        if (c := image.pixelColor(x, y)).red() > 200 and c.green() < 80 and c.blue() < 80
+    )
+    assert red > 5
+
+
+def test_notes_after_the_sheet_keep_every_line(qapp, tmp_path: Path) -> None:
+    from hms_excel.ui.print_engine import comments_end_page_chunks
+
+    note = {"row": 1, "col": 1, "text": "\n".join(f"dong {i}" for i in range(130))}
+    setup = {"print_comments": "at_end", "paper_width_in": 8.27, "paper_height_in": 11.69}
+    chunks = comments_end_page_chunks(setup, [note, {"row": 3, "col": 2, "text": "cuoi"}])
+    lines = [line for chunk in chunks for part in chunk for line in part["lines"]]
+    assert lines == [f"dong {i}" for i in range(130)] + ["cuoi"]
+    assert len(chunks) == 3
+
+
+@pytest.mark.parametrize(
+    ("font", "size", "last_row", "last_col"),
+    [("Times New Roman", 13, 43, 7), ("Arial", 10, 58, 8), ("Calibri", 12, 45, 7), ("Aptos Narrow", 11, 47, 8)],
+)
+def test_pages_follow_the_normal_font_of_the_file(
+    qapp, tmp_path: Path, font: str, size: int, last_row: int, last_col: int
+) -> None:
+    import zipfile
+
+    plain = tmp_path / "plain.xlsx"
+    _a4_bridge(70, 12).save_file(str(plain))
+    book = tmp_path / "font.xlsx"
+    with zipfile.ZipFile(plain) as src, zipfile.ZipFile(book, "w") as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "xl/styles.xml":
+                data = data.replace(b'"Calibri"', f'"{font}"'.encode()).replace(
+                    b'<sz val="11"/>', f'<sz val="{size}"/>'.encode()
+                )
+            dst.writestr(name, data)
+    bridge = WorkbookBridge()
+    bridge.open_file(str(book))
+    assert bridge.normal_font() == (font, float(size))
+    # Rows and columns counted on the first page of the PDF file made by Excel.
+    assert _cell_pages(bridge)[0] == (0, last_row, 0, last_col)
+    # And the same again after saving here.
+    again_path = tmp_path / "again.xlsx"
+    bridge.save_file(str(again_path))
+    again = WorkbookBridge()
+    again.open_file(str(again_path))
+    assert _cell_pages(again)[0] == (0, last_row, 0, last_col)
+    assert again.get_row_height(0) == bridge.get_row_height(0)
+
+
+@pytest.mark.parametrize("ext", ["xls", "xlsb"])
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+def test_older_formats_keep_the_page_and_the_columns(qapp, tmp_path: Path, ext: str, orientation: str) -> None:
+    bridge = _a4_bridge(3, 3)
+    bridge.set_page_setup({"orientation": orientation})
+    bridge.set_col_width(1, 145.0)
+    out = tmp_path / f"book.{ext}"
+    bridge.save_file(str(out))
+    again = WorkbookBridge()
+    again.open_file(str(out))
+    setup = again.get_page_setup(again.active_sheet())
+    assert str(setup["orientation"]).lower() == orientation
+    assert setup["paper_size"] == bridge.get_page_setup(bridge.active_sheet())["paper_size"]
+    assert again.get_col_width(1) == pytest.approx(145.0, abs=0.5)
+
+
+@pytest.mark.parametrize("ext", ["xls", "xlsb"])
+@pytest.mark.parametrize("rtl", [False, True])
+def test_older_formats_keep_the_direction_of_the_sheet(qapp, tmp_path: Path, ext: str, rtl: bool) -> None:
+    bridge = _a4_bridge(2, 2)
+    bridge.set_right_to_left(rtl)
+    out = tmp_path / f"view.{ext}"
+    bridge.save_file(str(out))
+    again = WorkbookBridge()
+    again.open_file(str(out))
+    assert again.get_right_to_left() is rtl
+    assert again.get_show_gridlines() is True

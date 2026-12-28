@@ -1314,6 +1314,9 @@ pub struct ChartSpec {
     pub chart_type: ChartType,
     pub title: Option<String>,
     pub title_formula: Option<String>,
+    /// No title of its own, but Excel shows the name of a single series as the title.
+    #[serde(default)]
+    pub auto_title: bool,
     pub show_legend: bool,
     pub legend_pos: ChartLegendPos,
     pub plot_visible_only: bool,
@@ -1397,6 +1400,7 @@ impl ChartSpec {
             chart_type,
             title: None,
             title_formula: None,
+            auto_title: false,
             show_legend: true,
             legend_pos: ChartLegendPos::Right,
             plot_visible_only: true,
@@ -1581,6 +1585,7 @@ impl ChartUpdate {
         }
         if let Some(ref t) = self.title {
             chart.title = t.clone();
+            chart.auto_title = false;
         }
         if let Some(ref tf) = self.title_formula {
             chart.title_formula = tf.clone();
@@ -3139,6 +3144,7 @@ pub fn evaluate_chart_spec(wb: &Workbook, chart: &ChartSpec) -> Result<ChartSnap
         }
         _ => chart.title.clone(),
     };
+    let auto_title = chart.auto_title && title.is_none();
 
     let effective_series_cow: Vec<ChartSeries>;
     let active_series: &[ChartSeries] = if let Some(ref ps) = chart.pivot_source {
@@ -3600,6 +3606,11 @@ pub fn evaluate_chart_spec(wb: &Workbook, chart: &ChartSpec) -> Result<ChartSnap
             (Vec::new(), None)
         };
 
+    // Excel titles a chart of one series with the name of that series.
+    let title = match (auto_title, evaluated_series.as_slice()) {
+        (true, [only]) if !only.name.trim().is_empty() => Some(only.name.clone()),
+        _ => title,
+    };
     Ok(ChartSnapshot {
         chart_id: chart.id,
         sheet: chart.sheet.clone(),

@@ -8,6 +8,7 @@ use zip::ZipArchive;
 
 use crate::format::date_to_serial;
 use crate::formula::shift_formula;
+use crate::grid::default_cell_size;
 use crate::grid::sheet::DEFAULT_COL_WIDTH;
 use crate::grid::{
     normalize_custom_view_guid, parse_legacy_password_hash, parse_sqref_str, rect_to_anchor,
@@ -447,7 +448,9 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
         .as_deref()
         .and_then(|p| tmp_cache.get_part(p))
     {
-        Some(sst_bytes) => parse_shared_strings(sst_bytes, &mut wb)?,
+        Some(sst_bytes) => {
+            parse_shared_strings(sst_bytes, &mut wb, &theme_palette, &indexed_palette)?
+        }
         None => (Vec::new(), Vec::new(), Vec::new()),
     };
 
@@ -898,7 +901,18 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
         if !loaded.custom_sheet_views.is_empty() {
             custom_views_by_sheet.insert(sref.name.clone(), loaded.custom_sheet_views);
         }
-        loaded_sheets.push(loaded.sheet);
+        let mut sheet = loaded.sheet;
+        let normal_sid = xf_style_ids.first().copied().unwrap_or(0);
+        let font = &wb.styles().get(normal_sid).font;
+        let (col_px, row_px) = default_cell_size(
+            &font.name,
+            font.size,
+            loaded.default_col_width_chars.map(ooxml_col_width_to_px),
+            loaded.default_row_height_pt.map(row_height_pt_to_px),
+            sheet.base_col_width(),
+        );
+        sheet.set_normal_cell(normal_sid, col_px, row_px);
+        loaded_sheets.push(sheet);
     }
 
     let mut loaded_slicers: Vec<PivotSlicer> = Vec::new();
@@ -1898,7 +1912,12 @@ type ParsedSharedStrings = (
     Vec<Option<String>>,
 );
 
-fn parse_shared_strings(bytes: &[u8], wb: &mut Workbook) -> Result<ParsedSharedStrings, GridError> {
+fn parse_shared_strings(
+    bytes: &[u8],
+    wb: &mut Workbook,
+    theme: &ThemePalette,
+    indexed: &IndexedPalette,
+) -> Result<ParsedSharedStrings, GridError> {
     let mut ids = Vec::new();
     let mut rich_entries: Vec<Option<Vec<RichTextRun>>> = Vec::new();
     let mut phonetic_entries: Vec<Option<String>> = Vec::new();
@@ -1971,7 +1990,16 @@ fn parse_shared_strings(bytes: &[u8], wb: &mut Workbook) -> Result<ParsedSharedS
                 "color" if in_rpr => {
                     if let Some(rgb) = get_attr(&e, "rgb").filter(|s| !s.is_empty()) {
                         cur_run.color_argb = Some(rgb);
+                    } else if let Some(rgb) =
+                        parse_color_element(&e).and_then(|c| c.resolve(theme, indexed))
+                    {
+                        cur_run.color_argb = Some(format!("FF{:06X}", rgb & 0xFF_FFFF));
                     }
+                }
+                "vertAlign" if in_rpr => {
+                    cur_run.vert_align = get_attr(&e, "val")
+                        .and_then(|v| crate::grid::FontVertAlign::parse_str(&v))
+                        .unwrap_or_default();
                 }
                 "t" if in_si && rph_depth == 0 => {
                     in_t = true;
@@ -2017,7 +2045,16 @@ fn parse_shared_strings(bytes: &[u8], wb: &mut Workbook) -> Result<ParsedSharedS
                 "color" if in_rpr => {
                     if let Some(rgb) = get_attr(&e, "rgb").filter(|s| !s.is_empty()) {
                         cur_run.color_argb = Some(rgb);
+                    } else if let Some(rgb) =
+                        parse_color_element(&e).and_then(|c| c.resolve(theme, indexed))
+                    {
+                        cur_run.color_argb = Some(format!("FF{:06X}", rgb & 0xFF_FFFF));
                     }
+                }
+                "vertAlign" if in_rpr => {
+                    cur_run.vert_align = get_attr(&e, "val")
+                        .and_then(|v| crate::grid::FontVertAlign::parse_str(&v))
+                        .unwrap_or_default();
                 }
                 _ => {}
             },

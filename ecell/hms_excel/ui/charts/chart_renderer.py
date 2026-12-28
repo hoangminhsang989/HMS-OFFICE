@@ -1550,9 +1550,13 @@ def _paint_cartesian(
                     )
                 )
 
+    # Space between the categories, as a part of the width of one column.
+    raw_gap = snapshot.get("gap_width_pct")
+    gap = max(0.0, min(5.0, float(150.0 if raw_gap is None else raw_gap) / 100.0))
+
     # 2. Stacked Column / Bar series
     if stacked_bar_series:
-        bar_th = max(6.0, slot * 0.62)
+        bar_th = max(2.0, slot / (1.0 + gap))
         for group_key in ("primary", "secondary"):
             g_list = [(i, s) for i, s in stacked_bar_series if (s.get("axis_group") or "primary") == group_key]
             if not g_list:
@@ -1615,9 +1619,12 @@ def _paint_cartesian(
     # 3. Clustered Column / Bar series
     n_cl = len(clustered_bar_series)
     if n_cl > 0:
-        inner_pad = slot * 0.16
-        avail = max(4.0, slot - 2.0 * inner_pad)
-        each_th = max(3.0, avail / n_cl)
+        # Overlapping columns share a part of their width; negative values keep them apart.
+        shared = max(-1.0, min(1.0, float(snapshot.get("overlap_pct") or 0.0) / 100.0))
+        bar_th = slot / (n_cl - (n_cl - 1) * shared + gap)
+        inner_pad = bar_th * gap * 0.5
+        each_th = bar_th * (1.0 - shared)
+        bar_th = max(2.0, bar_th - (0.0 if shared > 0.0 else 1.0))
         for cl_pos, (s_idx, ser) in enumerate(clustered_bar_series):
             is_sec = ser.get("axis_group") == "secondary"
             col = _rgb_to_qcolor(ser.get("color_rgb"), s_idx)
@@ -1632,10 +1639,10 @@ def _paint_cartesian(
                 tip_pos = val_to_pos(fv, is_sec)
                 if horiz:
                     by = plot.top() + c_idx * slot + inner_pad + cl_pos * each_th
-                    rect_b = QRectF(min(base_pos, tip_pos), by, max(2.0, abs(tip_pos - base_pos)), max(2.0, each_th - 1.0))
+                    rect_b = QRectF(min(base_pos, tip_pos), by, max(2.0, abs(tip_pos - base_pos)), bar_th)
                 else:
                     bx = plot.left() + c_idx * slot + inner_pad + cl_pos * each_th
-                    rect_b = QRectF(bx, min(base_pos, tip_pos), max(2.0, each_th - 1.0), max(2.0, abs(tip_pos - base_pos)))
+                    rect_b = QRectF(bx, min(base_pos, tip_pos), bar_th, max(2.0, abs(tip_pos - base_pos)))
                 is_hov = hovered is not None and hovered.series_index == s_idx and hovered.point_index == c_idx
                 bar_col = _point_color(ser, c_idx) or col
                 painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)

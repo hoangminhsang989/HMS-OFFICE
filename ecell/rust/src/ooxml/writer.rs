@@ -2205,9 +2205,10 @@ fn write_styles_xml<W: Write>(
     let mut custom_fmt_map: HashMap<String, u32> = HashMap::new();
     let mut next_custom_fmt_id = 164u32;
 
-    let mut fonts: Vec<FontStyle> = vec![FontStyle::default()];
+    let normal_font = styles.get(0).font.clone();
+    let mut fonts: Vec<FontStyle> = vec![normal_font.clone()];
     let mut font_map: HashMap<FontStyle, u32> = HashMap::new();
-    font_map.insert(FontStyle::default(), 0);
+    font_map.insert(normal_font, 0);
 
     // Mandatory Excel invariant: fills[0]=none, fills[1]=gray125; user fills >= 2.
     let mut user_fills: Vec<FillStyle> = Vec::new();
@@ -3231,6 +3232,14 @@ fn write_shared_strings_xml<W: Write>(dest: &mut W, sst: &SstBuilder) -> Result<
                                             if run.underline {
                                                 w.create_element("u").write_empty()?;
                                             }
+                                            if run.vert_align != crate::grid::FontVertAlign::None {
+                                                w.create_element("vertAlign")
+                                                    .with_attribute((
+                                                        "val",
+                                                        run.vert_align.as_str(),
+                                                    ))
+                                                    .write_empty()?;
+                                            }
                                             if let Some(sz_tenth) = run.font_size_tenth_pt {
                                                 let sz_s = if sz_tenth % 10 == 0 {
                                                     (sz_tenth / 10).to_string()
@@ -3898,7 +3907,7 @@ fn write_worksheet_xml<W: Write>(
             let def_ht = bg_row_px
                 .map(row_height_px_to_pt)
                 .or_else(|| sp.meta.and_then(|m| m.default_row_height_pt))
-                .unwrap_or(row_height_px_to_pt(DEFAULT_ROW_HEIGHT));
+                .unwrap_or_else(|| row_height_px_to_pt(ws.default_row_px()));
             let def_ht_s = fmt_num(def_ht);
             let mut sfp = w
                 .create_element("sheetFormatPr")
@@ -4941,7 +4950,7 @@ fn write_cols_section<W: Write>(w: &mut Writer<W>, ws: &Worksheet) -> std::io::R
         return Ok(());
     }
 
-    let default_chars = fmt_num(px_to_ooxml_col_width(DEFAULT_COL_WIDTH));
+    let default_chars = fmt_num(px_to_ooxml_col_width(ws.default_col_px()));
     w.create_element("cols").write_inner_content(|w| {
         for (c0, c1, p) in ranges {
             let min_s = (c0 as u32 + 1).to_string();

@@ -5488,6 +5488,32 @@ impl Workbook {
         Ok(out)
     }
 
+    /// The formatted text of a cell without regard to the width of its column (no `####`).
+    pub(crate) fn cell_text_unfitted(
+        &self,
+        sheet: &str,
+        coord: CellCoord,
+    ) -> Result<Option<String>, GridError> {
+        let ws = self.sheet(sheet)?;
+        Ok(ws.get_record(coord).map(|rec| {
+            let style_id = if rec.style_id != 0 {
+                rec.style_id
+            } else {
+                ws.effective_style_id(coord)
+            };
+            format_record_display_with_style(
+                rec,
+                style_id,
+                (11, None),
+                false,
+                &self.styles,
+                &self.sst,
+                self.options.date_1904,
+            )
+            .0
+        }))
+    }
+
     /// Texts of the non-empty cells for text files: the number format applies, the column width
     /// does not (no `####`, no rounded General numbers).
     pub(crate) fn export_cell_texts(

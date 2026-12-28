@@ -16,6 +16,100 @@ const PTS_PER_INCH: f64 = 72.0;
 const PX_PER_INCH: f64 = 96.0;
 const PTS_PER_PX: f64 = PTS_PER_INCH / PX_PER_INCH;
 
+/// Digit width on the screen that the stored column widths (pixels) are based on.
+const SCREEN_DIGIT_PX: f64 = 7.0;
+/// Printer dots per screen pixel at the 600 dpi that [`PAPER_METRICS`] was measured with.
+const PRINTER_DOTS_PER_PX: f64 = 600.0 / PX_PER_INCH;
+
+/// Points per printer dot at that resolution.
+const PTS_PER_DOT: f64 = PTS_PER_INCH / 600.0;
+
+/// What Excel leaves free at the edge of a page before it takes one more column or row.
+const EDGE_SPARE_PT: f64 = 6.7 * PTS_PER_DOT;
+
+/// Size on paper of a column or row at `scale`: a whole number of printer dots, like in Excel.
+fn scaled_to_dots(size_pt: f64, scale: f64) -> f64 {
+    ((size_pt / PTS_PER_DOT).round() * scale).round() * PTS_PER_DOT
+}
+
+/// How Excel sizes cells on paper, by the font of the Normal style, for 8 to 14 points:
+/// see [`FontMetrics`].
+/// Excel lays paper out with the metrics of the printer font, not with the screen pixels, so
+/// a sheet in Calibri 11 prints 7 % wider and 3 % lower than on the screen. Measured with Excel.
+#[rustfmt::skip]
+const PAPER_METRICS: &[(&str, [FontMetrics; 7])] = &[
+    (".vnarial", [(37, 983, 14, 6), (42, 960, 16, 7), (46, 979, 17, 7), (51, 968, 19, 8), (56, 1000, 20, 9), (60, 975, 22, 9), (65, 967, 24, 11)]),
+    (".vntime", [(34, 949, 14, 6), (38, 910, 16, 6), (42, 941, 17, 7), (46, 926, 19, 8), (50, 952, 20, 8), (54, 924, 22, 9), (59, 913, 24, 10)]),
+    ("aptos", [(36, 1014, 15, 6), (40, 1060, 16, 6), (44, 1031, 18, 7), (49, 1016, 20, 8), (53, 1043, 21, 9), (58, 1029, 23, 9), (62, 1017, 25, 10)]),
+    ("aptos display", [(35, 1014, 15, 6), (39, 1060, 16, 6), (43, 1031, 18, 7), (48, 1016, 20, 8), (52, 1043, 21, 8), (56, 1029, 23, 9), (61, 1017, 25, 10)]),
+    ("aptos narrow", [(34, 1014, 15, 6), (38, 1060, 16, 6), (42, 1031, 18, 7), (47, 1016, 20, 7), (51, 1043, 21, 8), (55, 1029, 23, 9), (59, 1017, 25, 10)]),
+    ("arial", [(37, 907, 15, 6), (42, 930, 16, 7), (46, 969, 17, 7), (51, 960, 19, 8), (56, 984, 20, 9), (60, 960, 22, 9), (65, 953, 24, 11)]),
+    ("calibri", [(34, 960, 15, 6), (38, 990, 16, 6), (42, 1026, 17, 7), (47, 968, 20, 7), (51, 990, 21, 8), (55, 974, 23, 9), (59, 960, 25, 10)]),
+    ("calibri light", [(34, 960, 15, 6), (38, 990, 16, 6), (42, 1026, 17, 7), (47, 968, 20, 8), (51, 990, 21, 8), (55, 974, 23, 9), (59, 960, 25, 10)]),
+    ("cambria", [(37, 994, 14, 6), (42, 960, 16, 7), (46, 988, 17, 7), (51, 968, 19, 8), (55, 952, 21, 9), (60, 982, 22, 9), (65, 967, 24, 11)]),
+    ("consolas", [(37, 928, 15, 6), (41, 960, 16, 7), (46, 988, 17, 7), (51, 928, 20, 8), (55, 952, 21, 9), (59, 975, 22, 9), (64, 928, 25, 10)]),
+    ("courier new", [(40, 843, 15, 7), (45, 880, 16, 7), (50, 853, 18, 8), (55, 856, 20, 9), (60, 876, 21, 10), (65, 863, 23, 10), (70, 851, 25, 11)]),
+    ("georgia", [(41, 907, 15, 8), (46, 940, 16, 8), (51, 979, 17, 9), (56, 952, 19, 9), (61, 976, 20, 10), (66, 960, 22, 10), (72, 940, 24, 12)]),
+    ("malgun gothic", [(37, 1088, 15, 6), (41, 1140, 16, 7), (46, 1102, 18, 7), (51, 1011, 22, 8), (55, 1036, 23, 9), (59, 1003, 26, 9), (64, 1019, 27, 10)]),
+    ("ms sans serif", [(37, 971, 14, 6), (42, 1063, 14, 6), (46, 969, 17, 7), (51, 1073, 17, 7), (56, 937, 21, 9), (60, 1006, 21, 9), (65, 880, 26, 10)]),
+    ("segoe ui", [(36, 1166, 14, 6), (40, 1140, 16, 6), (45, 1044, 19, 7), (50, 1004, 22, 8), (54, 1030, 23, 9), (58, 1037, 25, 9), (63, 1013, 27, 10)]),
+    ("tahoma", [(37, 1017, 14, 6), (41, 1045, 15, 7), (45, 1016, 17, 7), (50, 1002, 19, 8), (55, 1032, 20, 9), (59, 1004, 22, 9), (64, 993, 24, 10)]),
+    ("times new roman", [(34, 928, 15, 6), (38, 960, 16, 6), (42, 998, 17, 6), (46, 928, 20, 7), (50, 960, 21, 8), (54, 989, 22, 9), (59, 928, 25, 9)]),
+    ("trebuchet ms", [(35, 818, 18, 6), (39, 824, 20, 6), (44, 904, 20, 7), (48, 902, 22, 8), (52, 887, 24, 8), (57, 947, 24, 9), (61, 986, 25, 10)]),
+    ("verdana", [(43, 1006, 14, 7), (48, 1067, 15, 8), (53, 1016, 17, 8), (58, 1027, 19, 10), (64, 1032, 20, 10), (69, 1074, 21, 11), (74, 1000, 24, 12)]),
+    ("vni-times", [(34, 951, 17, 6), (38, 987, 18, 6), (42, 1027, 19, 7), (47, 989, 22, 8), (51, 1009, 23, 8), (55, 1047, 24, 9), (60, 1034, 26, 10)]),
+];
+
+/// Digit in 600 dpi dots, row height on paper per mille, row height and digit in screen pixels.
+type FontMetrics = (u16, u16, u16, u16);
+
+fn font_metrics(font_name: &str, font_size_pt: f64) -> Option<FontMetrics> {
+    let size = font_size_pt.round();
+    if !(8.0..=14.0).contains(&size) {
+        return None;
+    }
+    PAPER_METRICS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(font_name.trim()))
+        .map(|(_, sizes)| sizes[size as usize - 8])
+}
+
+/// Factors `(x, y)` from the nominal size of columns and rows to their size on paper.
+pub fn paper_cell_factors(font_name: &str, font_size_pt: f64) -> (f64, f64) {
+    match font_metrics(font_name, font_size_pt) {
+        Some((digit, row, _, _)) => (
+            f64::from(digit) / (SCREEN_DIGIT_PX * PRINTER_DOTS_PER_PX),
+            f64::from(row) / 1000.0,
+        ),
+        None => (1.0, 1.0),
+    }
+}
+
+/// Size `(column, row)` in pixels of the cells of a sheet that have none of their own, from its
+/// Normal font and from what its file says. Columns count in digits of 7 pixels, as everywhere.
+pub fn default_cell_size(
+    font_name: &str,
+    font_size_pt: f64,
+    file_col_px: Option<f64>,
+    file_row_px: Option<f64>,
+    base_col_chars: Option<u8>,
+) -> (f64, f64) {
+    let known = font_metrics(font_name, font_size_pt);
+    let col = file_col_px.filter(|&w| w > 0.0).unwrap_or_else(|| {
+        let digit = known.map_or(SCREEN_DIGIT_PX, |(_, _, _, digit)| f64::from(digit));
+        let padding = 2.0 * (digit / 4.0).ceil() + 1.0;
+        let pixels = f64::from(base_col_chars.unwrap_or(8)) * digit + padding;
+        // Excel rounds this width up to a multiple of 8 pixels.
+        (pixels / 8.0).ceil() * 8.0 / digit * SCREEN_DIGIT_PX
+    });
+    // A file made on a screen of another density has another height; Excel follows the font.
+    let row = known
+        .map(|(_, _, row, _)| f64::from(row))
+        .or_else(|| file_row_px.filter(|&h| h > 0.0))
+        .unwrap_or(super::DEFAULT_ROW_HEIGHT);
+    (col, row)
+}
+
 #[inline]
 const fn mm_to_in(mm: f64) -> f64 {
     mm / MM_PER_INCH
@@ -1357,6 +1451,12 @@ pub struct PrintPaginationResult {
     pub pages: Vec<PrintPageSpec>,
     pub total_pages: u32,
     pub effective_scale: f64,
+    /// Size of columns on paper relative to their nominal size (see [`paper_cell_factors`]).
+    pub col_factor: f64,
+    /// Size of rows on paper relative to their nominal size.
+    pub row_factor: f64,
+    /// Room for printed row headings (width) and column headings (height), before scaling.
+    pub heading_size_pt: (f64, f64),
     pub printable_width_pt: f64,
     pub printable_height_pt: f64,
     pub manual_row_breaks: Vec<u32>,
@@ -1402,26 +1502,26 @@ fn sheet_content_extent(ws: &Worksheet) -> Option<((u32, u16), (u32, u16))> {
     bounds
 }
 
-fn visible_row_items(ws: &Worksheet, r0: u32, r1: u32) -> Vec<(u32, f64)> {
+fn visible_row_items(ws: &Worksheet, r0: u32, r1: u32, factor: f64) -> Vec<(u32, f64)> {
     let mut out = Vec::new();
     for r in r0..=r1 {
         if ws.is_row_hidden(r).unwrap_or(false) {
             continue;
         }
         let h_px = ws.get_row_height(r).unwrap_or(super::DEFAULT_ROW_HEIGHT);
-        out.push((r, (h_px * PTS_PER_PX).max(1.0)));
+        out.push((r, (h_px * PTS_PER_PX * factor).max(1.0)));
     }
     out
 }
 
-fn visible_col_items(ws: &Worksheet, c0: u16, c1: u16) -> Vec<(u16, f64)> {
+fn visible_col_items(ws: &Worksheet, c0: u16, c1: u16, factor: f64) -> Vec<(u16, f64)> {
     let mut out = Vec::new();
     for c in c0..=c1 {
         if ws.is_col_hidden(c).unwrap_or(false) {
             continue;
         }
         let w_px = ws.get_col_width(c).unwrap_or(super::DEFAULT_COL_WIDTH);
-        out.push((c, (w_px * PTS_PER_PX).max(1.0)));
+        out.push((c, (w_px * PTS_PER_PX * factor).max(1.0)));
     }
     out
 }
@@ -1440,6 +1540,7 @@ fn paginate_axis(
     avail_pt: f64,
     scale: f64,
     repeat_size_pt: f64,
+    lead_pt: f64,
     repeat_always: bool,
 ) -> Vec<AxisBand> {
     if items.is_empty() {
@@ -1450,15 +1551,16 @@ fn paginate_axis(
     let mut accum_pt = 0.0f64;
 
     for i in 0..items.len() {
-        let (pos, size_pt) = items[i];
+        let (pos, nominal_pt) = items[i];
+        let size_pt = scaled_to_dots(nominal_pt, scale);
         let band_has_repeat = repeat_always || !bands.is_empty();
         let eff_repeat = if band_has_repeat { repeat_size_pt } else { 0.0 };
-        let limit_pt = (avail_pt - eff_repeat * scale).max(size_pt * scale);
+        let limit_pt = (avail_pt - EDGE_SPARE_PT - (eff_repeat + lead_pt) * scale).max(size_pt);
 
         if i > band_start_idx {
             let prev_pos = items[i - 1].0;
             let manual_hit = manual_breaks.range((prev_pos + 1)..=pos).next().is_some();
-            let auto_hit = (accum_pt + size_pt) * scale > limit_pt + 1e-6;
+            let auto_hit = accum_pt + size_pt > limit_pt + 1e-6;
             if manual_hit || auto_hit {
                 let first_band_repeat = repeat_always || !bands.is_empty();
                 bands.push(AxisBand {
@@ -1502,6 +1604,7 @@ fn solve_fit_scale(
     manual_breaks: &BTreeSet<u32>,
     avail_pt: f64,
     repeat_size_pt: f64,
+    lead_pt: f64,
     repeat_always: bool,
     target_pages: u16,
 ) -> f64 {
@@ -1514,6 +1617,7 @@ fn solve_fit_scale(
         f64::INFINITY,
         1.0,
         repeat_size_pt,
+        lead_pt,
         repeat_always,
     )
     .len();
@@ -1525,6 +1629,7 @@ fn solve_fit_scale(
         avail_pt,
         1.0,
         repeat_size_pt,
+        lead_pt,
         repeat_always,
     )
     .len()
@@ -1543,6 +1648,7 @@ fn solve_fit_scale(
             avail_pt,
             mid,
             repeat_size_pt,
+            lead_pt,
             repeat_always,
         )
         .len();
@@ -1552,7 +1658,25 @@ fn solve_fit_scale(
             hi = mid;
         }
     }
-    lo.clamp(0.01, 1.0)
+    // Excel shrinks in whole per cent only; whole dots can make the best one a step lower.
+    let fits = |percent: u32| {
+        paginate_axis(
+            items,
+            manual_breaks,
+            avail_pt,
+            f64::from(percent) / 100.0,
+            repeat_size_pt,
+            lead_pt,
+            repeat_always,
+        )
+        .len()
+            <= effective_target
+    };
+    let mut percent = ((lo * 100.0).ceil() as u32).clamp(10, 100);
+    while percent > 10 && !fits(percent) {
+        percent -= 1;
+    }
+    f64::from(percent) / 100.0
 }
 
 /// Computes Excel-compatible print pagination for `sheet` without scanning empty cells.
@@ -1574,6 +1698,8 @@ pub fn compute_print_pages_with_areas(
     let ps = ws.page_setup();
     ps.validate()?;
     let (printable_w_pt, printable_h_pt) = ps.printable_size_points();
+    let normal = &wb.styles().get(ws.normal_style_id()).font;
+    let (col_factor, row_factor) = paper_cell_factors(&normal.name, normal.size);
 
     let content_extent = sheet_content_extent(ws);
     let has_override = areas_override.is_some_and(|a| !a.is_empty());
@@ -1639,6 +1765,9 @@ pub fn compute_print_pages_with_areas(
             pages: Vec::new(),
             total_pages: 0,
             effective_scale: base_scale,
+            col_factor,
+            row_factor,
+            heading_size_pt: (0.0, 0.0),
             printable_width_pt: printable_w_pt,
             printable_height_pt: printable_h_pt,
             manual_row_breaks: manual_rows_all,
@@ -1651,14 +1780,14 @@ pub fn compute_print_pages_with_areas(
     let titles = wb.get_print_titles(sheet)?;
     let repeat_row_items = titles
         .row_range
-        .map(|(r0, r1)| visible_row_items(ws, r0.min(r1), r0.max(r1)));
+        .map(|(r0, r1)| visible_row_items(ws, r0.min(r1), r0.max(r1), row_factor));
     let repeat_row_height_pt: f64 = repeat_row_items
         .as_ref()
         .map_or(0.0, |v| v.iter().map(|(_, h)| *h).sum());
 
     let repeat_col_items = titles
         .col_range
-        .map(|(c0, c1)| visible_col_items(ws, c0.min(c1), c0.max(c1)));
+        .map(|(c0, c1)| visible_col_items(ws, c0.min(c1), c0.max(c1), col_factor));
     let repeat_col_width_pt: f64 = repeat_col_items
         .as_ref()
         .map_or(0.0, |v| v.iter().map(|(_, w)| *w).sum());
@@ -1673,8 +1802,8 @@ pub fn compute_print_pages_with_areas(
     }
     let mut prepared: Vec<AreaData> = Vec::with_capacity(areas.len());
     for ((ar0, ac0), (ar1, ac1)) in &areas {
-        let row_items = visible_row_items(ws, *ar0, *ar1);
-        let col_items: Vec<(u32, f64)> = visible_col_items(ws, *ac0, *ac1)
+        let row_items = visible_row_items(ws, *ar0, *ar1, row_factor);
+        let col_items: Vec<(u32, f64)> = visible_col_items(ws, *ac0, *ac1, col_factor)
             .into_iter()
             .map(|(c, w)| (c as u32, w))
             .collect();
@@ -1692,6 +1821,18 @@ pub fn compute_print_pages_with_areas(
         });
     }
 
+    // Printed row and column headings take room beside the cells.
+    let (heading_width_pt, heading_height_pt) = if ps.options.headings {
+        let last_row = areas.iter().map(|&(_, (r1, _))| r1 + 1).max().unwrap_or(1);
+        let digits = last_row.to_string().len().max(3) as f64;
+        (
+            (digits * SCREEN_DIGIT_PX * PTS_PER_PX + 3.6) * col_factor,
+            ws.default_row_px() * PTS_PER_PX * row_factor,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+
     let effective_scale = if ps.fit_to_page {
         let mut min_s = 1.0f64;
         for area in &prepared {
@@ -1701,6 +1842,7 @@ pub fn compute_print_pages_with_areas(
                     &manual_col_u32,
                     printable_w_pt,
                     repeat_col_width_pt,
+                    heading_width_pt,
                     area.repeat_cols_always,
                     ps.fit_to_width,
                 );
@@ -1712,6 +1854,7 @@ pub fn compute_print_pages_with_areas(
                     ws.manual_row_breaks(),
                     printable_h_pt,
                     repeat_row_height_pt,
+                    heading_height_pt,
                     area.repeat_rows_always,
                     ps.fit_to_height,
                 );
@@ -1735,6 +1878,7 @@ pub fn compute_print_pages_with_areas(
             printable_h_pt,
             effective_scale,
             repeat_row_height_pt,
+            heading_height_pt,
             area.repeat_rows_always,
         );
         let col_bands = paginate_axis(
@@ -1743,6 +1887,7 @@ pub fn compute_print_pages_with_areas(
             printable_w_pt,
             effective_scale,
             repeat_col_width_pt,
+            heading_width_pt,
             area.repeat_cols_always,
         );
         if row_bands.is_empty() || col_bands.is_empty() {
@@ -1808,6 +1953,9 @@ pub fn compute_print_pages_with_areas(
         pages,
         total_pages,
         effective_scale,
+        col_factor,
+        row_factor,
+        heading_size_pt: (heading_width_pt, heading_height_pt),
         printable_width_pt: printable_w_pt,
         printable_height_pt: printable_h_pt,
         manual_row_breaks: manual_rows_all,

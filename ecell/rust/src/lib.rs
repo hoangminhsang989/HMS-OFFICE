@@ -3676,6 +3676,13 @@ impl PyWorkbook {
             .ok_or_else(|| PyValueError::new_err(format!("unknown style id: {style_id}")))
     }
 
+    /// Name and size of the Normal font of the file the sheet comes from.
+    pub fn normal_font(&self, sheet: &str) -> PyResult<(String, f64)> {
+        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
+        let font = &self.workbook.styles().get(ws.normal_style_id()).font;
+        Ok((font.name.clone(), font.size))
+    }
+
     pub fn get_axis_styles(&self, sheet: &str) -> PyResult<AxisStylesSnapshot> {
         let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
         Ok((
@@ -10317,6 +10324,13 @@ impl PyWorkbook {
                     }
                 })
                 .filter(|s| s.len() == 8 && s.chars().all(|c| c.is_ascii_hexdigit()));
+            let vert_align = rd
+                .get_item("vert_align")?
+                .filter(|v| !v.is_none())
+                .map(|v| v.extract::<String>())
+                .transpose()?
+                .and_then(|s| crate::grid::FontVertAlign::parse_str(&s))
+                .unwrap_or_default();
             parsed.push(crate::grid::RichTextRun {
                 text,
                 bold,
@@ -10326,6 +10340,7 @@ impl PyWorkbook {
                 font_name,
                 font_size_tenth_pt,
                 color_argb,
+                vert_align,
             });
         }
         let sid = self.workbook.shared_strings_mut().intern(&plain);
@@ -10366,9 +10381,42 @@ impl PyWorkbook {
                 r.font_size_tenth_pt.map(|t| f64::from(t) / 10.0),
             )?;
             d.set_item("color", r.color_argb.as_deref())?;
+            d.set_item("vert_align", r.vert_align.as_str())?;
             out.append(d)?;
         }
         Ok(Some(out.unbind()))
+    }
+
+    /// Cells inside the range whose characters have formats of their own.
+    pub fn rich_text_cells(
+        &self,
+        sheet: &str,
+        r0: u32,
+        c0: u16,
+        r1: u32,
+        c1: u16,
+    ) -> PyResult<Vec<(u32, u16)>> {
+        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
+        let mut out: Vec<(u32, u16)> = ws
+            .cell_rich_texts()
+            .iter()
+            .filter(|(k, runs)| {
+                (r0..=r1).contains(&k.row)
+                    && (c0..=c1).contains(&k.col)
+                    && runs.iter().any(|r| r.has_formatting())
+            })
+            .map(|(k, _)| (k.row, k.col))
+            .collect();
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// The text of a number, date or logical value as if its column were wide enough.
+    pub fn cell_text_unfitted(&self, sheet: &str, row: u32, col: u16) -> PyResult<Option<String>> {
+        let coord = CellCoord::new(row, col).map_err(to_py_err)?;
+        self.workbook
+            .cell_text_unfitted(sheet, coord)
+            .map_err(to_py_err)
     }
 
     pub fn upsert_root_relationship(&mut self, rel_type: &str, target_part: &str) -> PyResult<()> {
@@ -12993,6 +13041,7 @@ fn drawing_to_py_dict(
             st.set_item("font_size_pt", style.font_size_pt)?;
             st.set_item("bold", style.bold)?;
             st.set_item("h_align", style.h_align.as_str())?;
+            st.set_item("v_align", style.v_align.as_str())?;
             d.set_item("style", st)?;
         }
         DrawingKind::ChartRef { chart_id } => {
@@ -15758,6 +15807,9 @@ fn pagination_to_py_dict(py: Python<'_>, res: &PrintPaginationResult) -> PyResul
     let d = PyDict::new(py);
     d.set_item("total_pages", res.total_pages)?;
     d.set_item("effective_scale", res.effective_scale)?;
+    d.set_item("col_factor", res.col_factor)?;
+    d.set_item("row_factor", res.row_factor)?;
+    d.set_item("heading_size_pt", res.heading_size_pt)?;
     d.set_item("printable_width_pt", res.printable_width_pt)?;
     d.set_item("printable_height_pt", res.printable_height_pt)?;
     d.set_item("manual_row_breaks", &res.manual_row_breaks)?;
@@ -16100,6 +16152,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.4");
+        assert_eq!(version(), "0.1.5");
     }
 }

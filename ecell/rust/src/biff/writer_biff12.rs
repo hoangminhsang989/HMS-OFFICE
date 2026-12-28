@@ -15,10 +15,10 @@ use crate::grid::{
     BorderEdge, CalcMode, CellComment, CellCoord, CellHyperlink, CellStyle, CellValue, DefinedName,
     FillPattern, GridError, HorizontalAlign, PageOrientation, PrintCommentsMode, PrintErrorsMode,
     PrintOrder, SheetVisibility, UnderlineStyle, VerticalAlign, WindowViewMode, Workbook,
-    Worksheet, DEFAULT_ROW_HEIGHT,
+    Worksheet,
 };
 use crate::ooxml::{
-    col_width_px_to_chars, escape_ooxml_text, reverse_builtin_num_fmt, row_height_px_to_pt,
+    escape_ooxml_text, px_to_ooxml_col_width, reverse_builtin_num_fmt, row_height_px_to_pt,
 };
 
 /// `xl/metadata.bin` as Excel writes it. A cell that points to its one entry holds a dynamic array
@@ -221,7 +221,7 @@ fn build_styles_bin(wb: &Workbook) -> Vec<u8> {
         p.push(0); // charset
         p.push(0); // unused
         push_brt_color(&mut p, f.color_rgb, 0x00);
-        p.push(2); // bFontScheme (minor)
+        p.push(0); // bFontScheme: none, or Excel would show the font of the theme instead
         let name = if f.name.trim().is_empty() {
             "Calibri"
         } else {
@@ -556,7 +556,17 @@ fn build_sheet_bin_and_rels(
     // BrtBeginWsViews + BrtWsView2 (0x0089) + optional BrtPane (0x0097)
     push_brt(&mut out, 0x0085, &[]);
     {
-        let mut wflags: u16 = 0x00F0;
+        let mut wflags: u16 = 0x0280; // fDspRuler | fDefaultHdr
+        for (on, flag) in [
+            (ws.show_formulas(), 0x0002),
+            (ws.show_zeros(), 0x0010),
+            (ws.right_to_left(), 0x0020),
+            (ws.show_outline_symbols(), 0x0100),
+        ] {
+            if on {
+                wflags |= flag;
+            }
+        }
         if ws.show_gridlines() {
             wflags |= 0x0004;
         }
@@ -564,7 +574,7 @@ fn build_sheet_bin_and_rels(
             wflags |= 0x0008;
         }
         if sheet_idx == 0 {
-            wflags |= 0x0200; // fTabSelected
+            wflags |= 0x0040; // fSelected
         }
         let xl_view: u32 = match ws.window_view() {
             WindowViewMode::Normal => 0,
@@ -575,7 +585,8 @@ fn build_sheet_bin_and_rels(
         wv[0..2].copy_from_slice(&wflags.to_le_bytes());
         wv[2..6].copy_from_slice(&xl_view.to_le_bytes());
         wv[14..16].copy_from_slice(&64u16.to_le_bytes()); // icvHdr
-        wv[18..20].copy_from_slice(&100u16.to_le_bytes()); // wScale
+        let zoom = ws.zoom_scale().unwrap_or(100);
+        wv[18..20].copy_from_slice(&zoom.to_le_bytes()); // wScale
         wv[26..30].copy_from_slice(&0u32.to_le_bytes());
         push_brt(&mut out, 0x0089, &wv);
 
@@ -600,7 +611,7 @@ fn build_sheet_bin_and_rels(
     push_brt(&mut out, 0x0086, &[]); // BrtEndWsViews
 
     // BrtWsFmtInfo (0x01E5)
-    let def_twips = (row_height_px_to_pt(DEFAULT_ROW_HEIGHT) * 20.0).round() as u16;
+    let def_twips = (row_height_px_to_pt(ws.default_row_px()) * 20.0).round() as u16;
     {
         let mut fmt_info = [0u8; 12];
         fmt_info[0..4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
@@ -629,9 +640,9 @@ fn build_sheet_bin_and_rels(
                 .get_col_width_override(col)
                 .ok()
                 .flatten()
-                .map(col_width_px_to_chars)
+                .map(px_to_ooxml_col_width)
                 .filter(|&w| w > 0.0)
-                .unwrap_or(8.43);
+                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px()));
             let coldx = (chars * 256.0).round().clamp(0.0, u32::MAX as f64) as u32;
             let ixfe = ws.get_col_style_override(col).ok().flatten().unwrap_or(0);
             let mut cflags = 0u16;
@@ -853,7 +864,9 @@ fn build_sheet_bin_and_rels(
 
     // Print options & margins & page setup
     {
-        let mut po = 0u16;
+        // Excel always sets this reserved bit. (The one that says "no printer settings" in the
+        // page setup below must stay clear: with it Excel ignores the paper size.)
+        let mut po = 0x0010u16;
         if ps.options.horizontal_centered {
             po |= 0x0001;
         }
@@ -890,7 +903,7 @@ fn build_sheet_bin_and_rels(
         if ps.page_order == PrintOrder::OverThenDown {
             sgrbit |= 0x0001;
         }
-        if ps.orientation == PageOrientation::Portrait {
+        if ps.orientation == PageOrientation::Landscape {
             sgrbit |= 0x0002;
         }
         if ps.black_and_white {
@@ -903,9 +916,6 @@ fn build_sheet_bin_and_rels(
             PrintCommentsMode::None => {}
             PrintCommentsMode::InPlace => sgrbit |= 0x0020,
             PrintCommentsMode::End => sgrbit |= 0x0020 | 0x0100,
-        }
-        if ps.horizontal_dpi.is_none() && ps.vertical_dpi.is_none() {
-            sgrbit |= 0x0004; // fInvalid: no initialized printer DEVMODE
         }
         if ps.first_page_number.is_some() {
             sgrbit |= 0x0080;
