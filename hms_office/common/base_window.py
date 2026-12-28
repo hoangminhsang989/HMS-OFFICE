@@ -10,8 +10,9 @@ import sys
 import time
 from typing import Any, Callable
 
-from PySide6.QtCore import QMarginsF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QPageLayout, QPageSize, QShortcut
+from PySide6.QtCore import QMarginsF, Qt, QTimer, Signal
+from PySide6.QtGui import QDragEnterEvent, QDropEvent, QKeySequence, QPageLayout, QPdfWriter, QPixmap, QShortcut
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QProgressDialog,
     QRadioButton,
     QScrollArea,
     QSlider,
@@ -49,7 +51,9 @@ from hms_office.common.co_editing import CoEditingMixin
 from hms_office.common.lan_share import LanInfoBanner, is_lock_alive, is_network_path, read_sidecar_lock
 from hms_office.common.ribbon import OfficeRibbon, RibbonCommandDef, RibbonTabDef
 from hms_office.common.backstage import BackstageTemplateDef, OfficeBackstageView
-from hms_office.common.safe_files import RecoveryStore, explain_file_error
+from hms_office.common.print_page import PrintPage
+from hms_office.common.printing import PrintJob, PrintOptions, PrintPages, sheet_layout
+from hms_office.common.safe_files import RecoveryStore, UserFileError, explain_file_error
 from hms_office.common.runtime_paths import PORTABLE_VARIABLE, SuiteRuntimePaths, resolve_runtime_paths
 from hms_office.common.theme import OfficeThemePalette, build_global_qss, build_palette, ui_font
 
@@ -231,6 +235,14 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
         self.backstage.save_as_requested.connect(self.save_document_as)
         self.backstage.export_pdf_requested.connect(self.export_pdf_dialog)
         self.backstage.print_requested.connect(self.print_document)
+        self.backstage.print_now_requested.connect(lambda: self._print(dialog=False))
+        self.backstage.export_print_pdf_requested.connect(self._export_print_pdf)
+        self.backstage.print_page_shown.connect(self._show_print_page)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(250)
+        self._preview_timer.timeout.connect(self.refresh_print_preview)
+        self.backstage.print_settings_changed.connect(self._preview_timer.start)
         self.backstage.theme_changed.connect(self.set_office_theme)
         self.backstage.autorecover_changed.connect(self.set_autorecover_minutes)
         self.backstage.language_changed.connect(self.apply_language)
@@ -388,14 +400,14 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
             self._report_file_error(tr("CHƯA LƯU ĐƯỢC tệp", "The file was NOT SAVED", "파일이 저장되지 않았습니다", lang=self._lang), path, exc)
             return False
 
-    def _export_pdf_to(self, path: Path) -> bool:
+    def _export_pdf_to(self, path: Path, write: Callable[[Path], None] | None = None) -> bool:
         """Export and look whether a file was really written: the PDF printer of Qt fails without a word."""
         existed = path.exists()
         before = path.stat() if existed else None
         try:
             with open(path, "ab"):
                 pass
-            self.on_export_pdf(path)
+            (write or self.on_export_pdf)(path)
             after = path.stat() if path.exists() else None
             if after is None or after.st_size == 0 or (before is not None and (after.st_mtime_ns, after.st_size) == (before.st_mtime_ns, before.st_size)):
                 raise OSError("no PDF was written")
@@ -417,37 +429,11 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
             printer.setCopyCount(max(1, int(cfg.get("copies", 1))))
         except Exception:
             pass
-        paper_map = {
-            "a4": QPageSize.PageSizeId.A4,
-            "letter": QPageSize.PageSizeId.Letter,
-            "a5": QPageSize.PageSizeId.A5,
-        }
-        paper = str(cfg.get("paper", "a4")).lower()
-        size = QPageSize(paper_map.get(paper, QPageSize.PageSizeId.A4))
-        if paper == "document" and self._print_paper_filled is not None:
-            short, long = sorted(self._print_paper_filled)
-            size = QPageSize(QSizeF(short, long), QPageSize.Unit.Millimeter)
+        layout = self._sheet_layout(cfg)
         try:
-            printer.setPageSize(size)
-        except Exception:
-            pass
-        orient = (
-            QPageLayout.Orientation.Landscape
-            if str(cfg.get("orientation", "portrait")).lower() == "landscape"
-            else QPageLayout.Orientation.Portrait
-        )
-        try:
-            printer.setPageOrientation(orient)
-        except Exception:
-            pass
-        margin_map = {
-            "normal": QMarginsF(20.0, 20.0, 20.0, 20.0),
-            "narrow": QMarginsF(10.0, 10.0, 10.0, 10.0),
-            "wide": QMarginsF(32.0, 24.0, 32.0, 24.0),
-        }
-        margins = margin_map.get(str(cfg.get("margins", "normal")).lower(), margin_map["normal"])
-        try:
-            printer.setPageMargins(margins, QPageLayout.Unit.Millimeter)
+            printer.setPageSize(layout.pageSize())
+            printer.setPageOrientation(layout.orientation())
+            printer.setPageMargins(layout.margins(), QPageLayout.Unit.Millimeter)
         except Exception:
             pass
         return cfg
@@ -603,11 +589,144 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
             lang=self._lang,
         )
 
-    def render_print_preview_pixmap(self):
-        """Capture clean visual preview of the document area for Backstage Print."""
-        if self.content_host.width() <= 0 or self.content_host.height() <= 0:
+    # ---- printing
+
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages | None:
+        """The document as pages on the paper of ``layout``. The preview, printers and PDF files all use them."""
+        return None
+
+    def _sheet_layout(self, settings: dict[str, Any]) -> QPageLayout:
+        return sheet_layout(
+            str(settings.get("paper", "a4")).lower(),
+            str(settings.get("orientation", "portrait")).lower() == "landscape",
+            str(settings.get("margins", "normal")).lower(),
+            self._print_paper_filled,
+        )
+
+    def _print_job(self, layout: QPageLayout | None = None, options: PrintOptions | None = None) -> PrintJob | None:
+        settings = self.backstage.get_print_settings()
+        pages = self.print_pages(layout or self._sheet_layout(settings), settings)
+        if pages is None or not pages.count:
             return None
-        return self.content_host.grab()
+        try:
+            return PrintJob(pages, options or PrintPage.options(settings))
+        except ValueError as exc:
+            raise UserFileError(
+                tr(
+                    f"Không có trang “{exc}”. Tài liệu có {pages.count} trang; ví dụ cách ghi: 1-3, 5",
+                    f"There is no page “{exc}”. The document has {pages.count} pages; write for example 1-3, 5",
+                    f"“{exc}” 페이지가 없습니다. 문서는 {pages.count}페이지입니다. 예: 1-3, 5",
+                    lang=self._lang,
+                )
+            ) from None
+
+    def render_print_preview_pixmap(self) -> QPixmap | None:
+        """The first sheet as it will be printed."""
+        self._fill_print_settings()
+        job = self._print_job()
+        return QPixmap.fromImage(job.picture(0, 520, 560)) if job else None
+
+    def _show_print_page(self) -> None:
+        self.backstage.print_page.load_printers()
+        self.refresh_print_preview()
+
+    def refresh_print_preview(self) -> None:
+        self._preview_timer.stop()
+        if not self.backstage.print_page_is_shown():
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self.backstage.print_page.set_job(self._print_job())
+        except Exception as exc:
+            self.backstage.print_page.set_job(None, explain_file_error(exc, self._lang))
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _print(self, *, dialog: bool) -> None:
+        try:
+            self._send_to_printer(dialog=dialog)
+        except Exception as exc:
+            if not self._is_interactive():
+                raise
+            QMessageBox.warning(
+                self, self._spec.name, tr("CHƯA IN ĐƯỢC", "NOT PRINTED", "인쇄하지 못했습니다", lang=self._lang) + "\n\n" + explain_file_error(exc, self._lang)
+            )
+
+    def _send_to_printer(self, *, dialog: bool) -> None:
+        settings = self.backstage.get_print_settings()
+        job = self._print_job()
+        if job is None:
+            raise UserFileError(tr("Không có gì để in.", "There is nothing to print.", "인쇄할 내용이 없습니다.", lang=self._lang))
+        name = str(settings.get("printer", ""))
+        info = QPrinterInfo.printerInfo(name) if name else QPrinterInfo.defaultPrinter()
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution) if info.isNull() else QPrinter(info, QPrinter.PrinterMode.HighResolution)
+        printer.setDocName(self._current_path.name if self._current_path else self._spec.name)
+        job.set_up(printer)
+        if dialog:
+            before = printer.pageLayout()
+            box = QPrintDialog(printer, self)
+            box.setOption(QPrintDialog.PrintDialogOption.PrintPageRange, True)
+            box.setOption(QPrintDialog.PrintDialogOption.PrintCollateCopies, True)
+            box.setMinMax(1, job.pages.count)
+            if box.exec() != QDialog.DialogCode.Accepted:
+                return
+            options = job.options
+            if printer.fromPage() > 0:
+                options.pages = f"{printer.fromPage()}-{max(printer.fromPage(), printer.toPage() or job.pages.count)}"
+            after = printer.pageLayout()
+            other_paper = not after.pageSize().isEquivalentTo(before.pageSize()) or after.orientation() != before.orientation()
+            own = self._sheet_layout(settings)
+            if other_paper and options.per_sheet == 1:
+                own.setPageSize(after.pageSize(), QMarginsF(0, 0, 0, 0))
+                own.setOrientation(after.orientation())
+            job = self._print_job(own, options) or job
+        waiting = QProgressDialog(
+            tr("Đang in…", "Printing…", "인쇄 중…", lang=self._lang), tr("Dừng", "Stop", "중지", lang=self._lang), 0, len(job), self
+        )
+        waiting.setWindowTitle(self._spec.name)
+        waiting.setWindowModality(Qt.WindowModality.WindowModal)
+        waiting.setMinimumDuration(1200)
+
+        def progress(done: int, total: int) -> bool:
+            waiting.setMaximum(total)
+            waiting.setValue(done)
+            return not waiting.wasCanceled()
+
+        try:
+            sides = job.send(printer, progress)
+        finally:
+            waiting.close()
+            waiting.deleteLater()
+        where = printer.printerName() or name
+        if sides:
+            self.status_left.setText(
+                tr(f"Đã gửi {sides} trang giấy tới {where}", f"Sent {sides} side(s) to {where}", f"{where}(으)로 {sides}면을 보냈습니다", lang=self._lang)
+            )
+            self.close_backstage()
+        else:
+            self.status_left.setText(tr("Đã dừng in", "Printing was stopped", "인쇄를 중지했습니다", lang=self._lang))
+
+    def write_pages_pdf(self, path: Path, options: PrintOptions | None = None, *, pages: PrintPages | None = None) -> None:
+        """The pages of the print page as a PDF file; without ``options`` all of them, one to a sheet."""
+        options = options or PrintOptions()
+        job = PrintJob(pages, options) if pages is not None else self._print_job(options=options)
+        if not job:
+            raise UserFileError(tr("Không có gì để xuất.", "There is nothing to export.", "내보낼 내용이 없습니다.", lang=self._lang))
+        writer = QPdfWriter(str(path))  # unlike QPrinter it does not first look for every printer in the network
+        writer.setTitle(self._current_path.stem if self._current_path else self._spec.name)
+        writer.setCreator(self._spec.name)
+        writer.setResolution(600)
+        if job.options.gray:
+            writer.setColorModel(QPdfWriter.ColorModel.Grayscale)
+        job.send(writer)
+
+    def _export_print_pdf(self) -> None:
+        """The PDF button of the print page: with the pages and sheets chosen there."""
+        options = PrintPage.options(self.backstage.get_print_settings())
+        if not options.pages and options.per_sheet == 1 and not options.gray:
+            self.export_pdf_dialog()
+            return
+        self.export_pdf_dialog(write=lambda path: self.write_pages_pdf(path, options))
 
     def document_paper_mm(self) -> tuple[float, float] | None:
         """Width and height of the paper of the document as it lies, so that printing starts with it. None: unknown."""
@@ -627,10 +746,11 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
     def open_backstage(self, section: str | None = None) -> None:
         self._refresh_title()
         self._fill_print_settings()
-        self.backstage.set_print_preview_pixmap(self.render_print_preview_pixmap())
         if section:
             self.backstage.select_section(section)
         self._root_stack.setCurrentIndex(1)
+        if self.backstage.print_page_is_shown():
+            self._show_print_page()
 
     def close_backstage(self) -> None:
         self._root_stack.setCurrentIndex(0)
@@ -653,9 +773,6 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
         pass
 
     def on_export_pdf(self, path: Path) -> None:  # pragma: no cover
-        pass
-
-    def on_print_document(self) -> None:  # pragma: no cover
         pass
 
     def _handle_new_template(self, template_id: str) -> None:
@@ -881,15 +998,15 @@ class OfficeAppMainWindow(CoEditingMixin, QMainWindow):
             return bool(self.save_document())
         return clicked is btn_discard
 
-    def export_pdf_dialog(self) -> None:
+    def export_pdf_dialog(self, *, write: Callable[[Path], None] | None = None) -> None:
         default = str(self._current_path.with_suffix(".pdf")) if self._current_path else f"{app_default_doc_title(self._spec, self._lang)}.pdf"
         path_str, _ = QFileDialog.getSaveFileName(self, tr("Xuất PDF", "Export PDF", "PDF 내보내기", lang=self._lang), default, "PDF (*.pdf)")
-        if path_str and self._export_pdf_to(Path(path_str)):
+        if path_str and self._export_pdf_to(Path(path_str), write):
             self.close_backstage()
 
     def print_document(self) -> None:
         self._fill_print_settings()
-        self.on_print_document()
+        self._print(dialog=True)
 
     def on_window_closed(self) -> None:
         """The user has answered all questions and the window goes away: let go of files here, not in closeEvent."""

@@ -86,7 +86,7 @@ def test_shared_core_persistence_backstage_print_zoom_dnd_and_close_guard(tmp_pa
     w2.backstage.print_margins_combo.setCurrentIndex(w2.backstage.print_margins_combo.findData("narrow"))
     printer = QPrinter(QPrinter.PrinterMode.HighResolution)
     cfg = w2.apply_backstage_print_settings(printer)
-    assert cfg == {"copies": 3, "paper": "letter", "orientation": "landscape", "margins": "narrow"}
+    assert cfg | {"copies": 3, "paper": "letter", "orientation": "landscape", "margins": "narrow"} == cfg
     assert printer.copyCount() == 3
     assert printer.pageLayout().orientation() == QPageLayout.Orientation.Landscape
 

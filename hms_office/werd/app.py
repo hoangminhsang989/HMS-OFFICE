@@ -18,6 +18,7 @@ from urllib.parse import unquote
 
 from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QPoint, QRectF, Qt, QTimer, QUrl
 from PySide6.QtGui import (
+    QPageLayout,
     QColor,
     QDesktopServices,
     QDropEvent,
@@ -43,7 +44,7 @@ from PySide6.QtGui import (
     QTextTableCellFormat,
     QTextTableFormat,
 )
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -75,6 +76,7 @@ import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
 from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import PrintPages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.ribbon_helpers import mount_group_top_combos, stack_group_small_buttons_3rows
 from hms_office.common.runtime_paths import SuiteRuntimePaths
@@ -93,7 +95,7 @@ from hms_office.werd.doc_bridge import (
     qtextdocument_to_model,
 )
 from hms_office.werd.losses import LOSSES, rtf_file_losses, rtf_losses
-from hms_office.werd.printing import PageCount, Pages
+from hms_office.werd.printing import DocumentPages, PageCount, Pages
 from hms_office.werd.text_files import read_text, write_text
 from hms_office.werd.rulers import WerdHorizontalRuler, WerdVerticalRuler
 
@@ -486,6 +488,7 @@ class WerdMainWindow(OfficeAppMainWindow):
         self._writing_recovery = False
         self._rtf_losses: list[str] = []
         self._build_workspace()
+        self.backstage.print_page.set_choices(own_margins=True)
         self._install_werd_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
@@ -3861,9 +3864,6 @@ class WerdMainWindow(OfficeAppMainWindow):
             self.h_ruler.set_metrics(self.paper_frame.width(), px)
             self.v_ruler.set_metrics(32)
 
-    def render_print_preview_pixmap(self):
-        return self.paper_frame.grab()
-
     def _set_margins_twips(self, twips: int) -> None:
         for k in ("margin_top_twips", "margin_bottom_twips", "margin_left_twips", "margin_right_twips"):
             self._page_setup[k] = twips
@@ -6978,19 +6978,14 @@ class WerdMainWindow(OfficeAppMainWindow):
         printer.setOutputFileName(str(path))
         self._pages().print_to(printer)
 
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        cfg = self.apply_backstage_print_settings(printer)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
         # Direction and margins that the user chose on the print page win over those of the document
         width, height = int(self._page_setup["width_twips"]), int(self._page_setup["height_twips"])
-        turn = (str(cfg.get("orientation")) == "landscape") != (width > height)
-        margin = {"narrow": 48.0, "wide": 120.0}.get(str(cfg.get("margins")), 0.0)
-        paper = printer.pageLayout().pageSize().size(QPageSize.Unit.Point)
+        turn = (layout.orientation() == QPageLayout.Orientation.Landscape) != (width > height)
+        margin = {"narrow": 48.0, "wide": 120.0}.get(str(settings.get("margins")), 0.0)
+        paper = layout.pageSize().size(QPageSize.Unit.Point)
         same = [abs(a - b / 20) < 6 for a, b in zip(sorted((paper.width(), paper.height())), sorted((width, height)))]
-        self._pages(turn=turn, margin=margin).print_to(printer, own_paper=all(same))
+        return DocumentPages(self._pages(turn=turn, margin=margin), None if all(same) else layout)
 
     def on_zoom_changed(self, pct: int) -> None:
         base_w = 1040 if self._page_setup.get("landscape") else 794

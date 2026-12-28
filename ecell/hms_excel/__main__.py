@@ -219,6 +219,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     t_import_app = time.perf_counter()
 
+    from PySide6.QtCore import QLocale
+
+    from hms_excel.bridge import WorkbookBridge
+
+    if QLocale.system().measurementSystem() == QLocale.MeasurementSystem.MetricSystem:
+        WorkbookBridge.default_paper = "a4"
+
     persist_dir = runtime_paths.data_dir if (runtime_paths.portable or not args.smoke) else None
     window = ExcelMainWindow(user_data_dir=persist_dir, runtime_paths=runtime_paths)
     if args.file:

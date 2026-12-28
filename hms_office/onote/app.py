@@ -34,7 +34,7 @@ from PySide6.QtGui import (
     QShortcut,
     QTextDocument,
 )
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -64,6 +64,7 @@ from PySide6.QtWidgets import (
 import hms_office_core
 from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import PrintPages, TextPages, text_area
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path, write_text_file
@@ -688,6 +689,13 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._old_protected: dict[str, dict[str, Any]] = {}  # hidden parts of sections older versions "protected"
 
         self._build_workspace()
+        self.backstage.print_page.set_choices(
+            scopes=(
+                ("page", ("Trang đang mở", "This page", "현재 페이지")),
+                ("section", ("Cả mục", "This section", "현재 섹션")),
+                ("notebook", ("Cả sổ ghi chú", "The whole notebook", "전체 전자 필기장")),
+            )
+        )
         self._install_onote_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
@@ -1176,21 +1184,6 @@ class ONoteMainWindow(OfficeAppMainWindow):
             self._report_file_error(tr("CHƯA XUẤT ĐƯỢC tệp", "The file was NOT EXPORTED", "파일을 내보내지 못했습니다", lang=self._lang), Path(path), exc)
             return None
         return True if done is None else done
-
-    def render_print_preview_pixmap(self):
-        printer = QPrinter()
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        self.apply_backstage_print_settings(printer)
-        doc = self._print_layout(printer, [self._cur_page()])
-        paper, area = printer.paperRect(QPrinter.Unit.Point), printer.pageRect(QPrinter.Unit.Point)
-        zoom = doc.pageSize().width() / area.width()
-        pm = QPixmap(int(paper.width() * zoom), int(paper.height() * zoom))
-        pm.fill(QColor("#FFFFFF"))
-        p = QPainter(pm)
-        p.translate(area.left() * zoom, area.top() * zoom)
-        doc.drawContents(p, QRectF(QPointF(0, 0), doc.pageSize()))
-        p.end()
-        return pm
 
     def _refresh_nav(self) -> None:
         self._suppress = True
@@ -5356,15 +5349,21 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self.canvas.take_open_cell()
         return super().confirm_close_if_dirty(force_prompt=force_prompt)
 
-    def _print_layout(self, printer: QPrinter, pages: list[dict[str, Any]]) -> QTextDocument:
-        """The pages as running text for the paper of ``printer``: all of every note, black on white."""
-        dpi = QGuiApplication.primaryScreen().logicalDotsPerInch()
-        area = printer.pageRect(QPrinter.Unit.Point)
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
+        self.canvas.take_open_cell()
+        scope = settings.get("scope")
+        pages = [self._cur_page()]
+        if scope in ("section", "notebook") and not self.is_section_locked():
+            pages = list(self._cur_section()["pages"])
+        if scope == "notebook":
+            pages = [p for i, s in enumerate(self._nb["sections"]) if not self.is_section_locked(i) for p in s["pages"]]
+        return TextPages(layout, self._print_text(text_area(layout), pages or [self._cur_page()]))
+
+    def _print_text(self, area: QSizeF, pages: list[dict[str, Any]]) -> QTextDocument:
+        """The pages as running text for paper with the room ``area``: all of every note, black on white."""
         doc = QTextDocument()
-        doc.setDocumentMargin(0)
         doc.setDefaultFont(QFont("Segoe UI", 10))
-        doc.setPageSize(QSizeF(area.width() * dpi / 72, area.height() * dpi / 72))
-        room = QSizeF(doc.pageSize().width() - 8, doc.pageSize().height() * 0.9)
+        room = QSizeF(area.width() - 8, area.height() * 0.9)
 
         def picture(raw: bytes, w: float = 0, h: float = 0) -> str:
             im = QImage.fromData(raw)
@@ -5414,12 +5413,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         return doc
 
     def on_export_pdf(self, path: Path) -> None:
-        self.canvas.take_open_cell()
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(str(path))
-        self.apply_backstage_print_settings(printer)
-        self._print_layout(printer, [self._cur_page()]).print_(printer)
+        self.write_pages_pdf(path)
 
     # ── Round 28 OneNote Pro Parity: Version Diff, Cornell/Kanban Layouts, Link Graph Audit & SM-2 Flashcards ──
 
@@ -10706,11 +10700,3 @@ class ONoteMainWindow(OfficeAppMainWindow):
             "markdown_file_count": len(exported_files),
             "exported_files": exported_files,
         }
-
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.canvas.take_open_cell()
-            self._print_layout(printer, [self._cur_page()]).print_(printer)

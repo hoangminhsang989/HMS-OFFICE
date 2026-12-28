@@ -483,14 +483,17 @@ def test_print_pages_copies_paper_and_orientation(make, tmp_path, printed, way):
     assert round(sheets[0].rect.width) in range(594, 597) and round(sheets[0].rect.height) in range(418, 422)
 
 
-def test_landscape_pages_fill_the_portrait_paper(make, tmp_path, printed):
+@pytest.mark.parametrize("paper", ["portrait", "landscape"])
+def test_landscape_pages_fill_the_paper(make, tmp_path, printed, paper):
     doc = fitz.open()
     doc.new_page(width=842, height=595).draw_rect((0, 0, 842, 595), fill=(0, 0, 0))
     doc.save(tmp_path / "ngang.pdf")
     win = make(tmp_path / "ngang.pdf")
+    settings = {"copies": 1, "paper": "a4", "orientation": paper, "margins": "normal"}
+    win.backstage.get_print_settings = lambda: settings
     win._on_ribbon_cmd("epdf.print")
     sheet = fitz.open(printed["file"])[0]
-    assert sheet.rect.height > sheet.rect.width
+    assert (sheet.rect.height > sheet.rect.width) == (paper == "portrait")
     pix = sheet.get_pixmap(colorspace=fitz.csGRAY)
     covered = sum(1 for v in pix.samples if v < 60) / len(pix.samples)
     assert covered > 0.85  # turned, and as large as the paper without the edge the printer cannot reach

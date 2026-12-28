@@ -13,6 +13,7 @@ from typing import Any
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QLocale, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
+    QPageLayout,
     QColor,
     QDesktopServices,
     QFont,
@@ -45,6 +46,7 @@ from PySide6.QtWidgets import (
 
 import hms_office_core
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import DrawnPages, PrintJob, PrintPages, inside_margins
 from hms_office.ppoint.slide_look import (
     Paragraph,
     Run,
@@ -3945,22 +3947,24 @@ def render_slide_thumbnail_b64(deck: dict[str, Any], width: int = 320, height: i
     return base64.b64encode(bytes(ba)).decode("ascii")
 
 
-def print_slides(printer: Any, deck: dict[str, Any]) -> None:
-    """Draw every slide on its own page, as large as the margins allow and in its own proportions."""
+def slide_pages(layout: QPageLayout, deck: dict[str, Any]) -> PrintPages:
+    """Every slide on a page of its own, as large as the margins allow and in its own proportions."""
     sw = max(1.0, float(deck.get("slide_width_pt", 960.0) or 960.0))
     sh = max(1.0, float(deck.get("slide_height_pt", 540.0) or 540.0))
-    p = QPainter(printer)
-    try:
-        # The painter starts inside the margins already.
-        page = printer.pageLayout().paintRectPixels(printer.resolution())
-        scale = min(page.width() / sw, page.height() / sh)
-        target = QRectF((page.width() - sw * scale) * 0.5, (page.height() - sh * scale) * 0.5, sw * scale, sh * scale)
-        for idx, slide in enumerate(deck.get("slides") or []):
-            if idx > 0:
-                printer.newPage()
-            paint_slide(p, target, slide, sw, sh, deck.get("media") or {}, slide_number=idx + 1, looks=deck.get("looks"))
-    finally:
-        p.end()
+    slides = deck.get("slides") or []
+
+    def draw(p: QPainter, idx: int, sheet: QRectF) -> None:
+        area = inside_margins(layout, sheet)
+        scale = min(area.width() / sw, area.height() / sh)
+        target = QRectF(0, 0, sw * scale, sh * scale)
+        target.moveCenter(area.center())
+        paint_slide(p, target, slides[idx], sw, sh, deck.get("media") or {}, slide_number=idx + 1, looks=deck.get("looks"))
+
+    return DrawnPages(layout, len(slides), draw)
+
+
+def print_slides(printer: Any, deck: dict[str, Any]) -> None:
+    PrintJob(slide_pages(printer.pageLayout(), deck)).send(printer)
 
 
 class SlideCanvasWidget(QWidget):

@@ -166,7 +166,7 @@ _CATALOG: dict[str, tuple[str, str, str]] = {
     "bs.saveas_d": ("Chọn thư mục và tên tệp mới để lưu bản sao.", "Choose a folder and new filename to save a copy.", "새 폴더와 파일 이름을 선택해 복사본을 저장합니다."),
     "bs.saveas_b": ("Lưu thành...", "Save As...", "다른 이름으로 저장..."),
     "bs.print_h": ("In ấn & Xuất PDF", "Print & Export PDF", "인쇄 및 PDF 내보내기"),
-    "bs.print_b": ("In trực tiếp...", "Print...", "직접 인쇄..."),
+    "bs.print_b": ("Hộp thoại in...", "Print Dialog...", "인쇄 대화 상자..."),
     "bs.pdf_b": ("Xuất tệp PDF...", "Export PDF...", "PDF 내보내기..."),
     "bs.print_now": ("In ngay", "Print Now", "지금 인쇄"),
     "bs.print_copies": ("Số bản in:", "Copies:", "인쇄 매수:"),

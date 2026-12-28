@@ -518,3 +518,65 @@ def test_com_print_methods_and_typelib_contract(qapp, tmp_path: Path) -> None:
     # Unsupported XPS raises NotImplementedError cleanly.
     with pytest.raises(NotImplementedError):
         ws1.ExportAsFixedFormat(Type=1, Filename=tmp_path / "bad.xps")
+
+
+class _PrinterThatKeepsItsDirection(QPrinter):
+    """Printers of Windows keep the direction of the first page for the whole job."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(QPrinter.PrinterMode.HighResolution)
+        self.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+        self.setOutputFileName(str(path))
+        self._set = False
+
+    def setPageLayout(self, layout) -> bool:  # type: ignore[override]
+        if self._set:
+            return True
+        self._set = True
+        return super().setPageLayout(layout)
+
+
+def test_landscape_sheet_after_a_portrait_sheet_is_turned(qtbot, tmp_path) -> None:
+    import fitz
+
+    bridge = WorkbookBridge()
+    bridge.add_sheet("Ngang")
+    first, second = bridge.visible_sheet_names()
+    bridge.set_cell_input(first, 0, 0, "Trang dung")
+    bridge.set_cell_input(second, 0, 0, "Trang nam")
+    bridge.set_page_setup({"orientation": "portrait"}, sheet=first)
+    bridge.set_page_setup({"orientation": "landscape"}, sheet=second)
+    printer = _PrinterThatKeepsItsDirection(tmp_path / "a.pdf")
+    assert render_print_job_to_printer(printer, bridge, print_what="workbook") == 2
+    lying = []
+    with fitz.open(tmp_path / "a.pdf") as doc:
+        for page in doc:
+            pix = page.get_pixmap(dpi=100, colorspace=fitz.csGRAY)
+            ink = [divmod(i, pix.stride) for i, v in enumerate(pix.samples) if v < 128]
+            ys, xs = [y for y, _ in ink], [x for _, x in ink]
+            lying.append(max(xs) - min(xs) > max(ys) - min(ys))
+    assert lying == [True, False]
+
+
+def test_a_printer_that_refuses_the_job_is_reported(qtbot, tmp_path) -> None:
+    bridge = WorkbookBridge()
+    bridge.set_cell_input(bridge.active_sheet(), 0, 0, "x")
+    printer = _PrinterThatKeepsItsDirection(tmp_path / "khong co" / "a.pdf")
+    with pytest.raises(OSError):
+        render_print_job_to_printer(printer, bridge, print_what="active")
+
+
+def test_new_sheets_have_the_paper_of_the_country(qtbot, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(WorkbookBridge, "default_paper", "a4")
+    bridge = WorkbookBridge()
+    first = bridge.active_sheet()
+    assert bridge.get_page_setup(first)["paper_size"] == "a4"
+    assert not bridge.can_undo()
+    added = bridge.add_sheet()
+    assert bridge.get_page_setup(added)["paper_size"] == "a4"
+    bridge.undo()  # one step takes the sheet away again
+    assert bridge.visible_sheet_names() == [first] and not bridge.can_undo()
+    bridge.redo()
+    assert bridge.get_page_setup(added)["paper_size"] == "a4"
+    bridge.new_workbook()
+    assert bridge.get_page_setup()["paper_size"] == "a4"

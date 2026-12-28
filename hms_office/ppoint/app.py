@@ -12,7 +12,6 @@ import uuid
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeyEvent, QKeySequence, QPainter, QPageLayout, QPageSize, QPen, QPixmap, QShortcut
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -44,12 +43,13 @@ import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
 from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import DrawnPages, PrintPages, sheet_layout, without_margins
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.ribbon_helpers import mount_group_top_combos
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path
 from hms_office.common.theme import ui_font
-from hms_office.ppoint.canvas import SlideCanvasWidget, SlideShowWindow, paint_slide, print_slides, render_slide_thumbnail_b64, takes_text
+from hms_office.ppoint.canvas import SlideCanvasWidget, SlideShowWindow, paint_slide, render_slide_thumbnail_b64, slide_pages, takes_text
 from hms_office.ppoint.slide_look import share_looks
 
 
@@ -338,6 +338,9 @@ class PPointMainWindow(OfficeAppMainWindow):
         self._show_grid = False
 
         self._build_workspace()
+        self.backstage.print_page.set_choices(
+            scopes=(("slides", ("Trang chiếu", "Slides", "슬라이드")), ("notes", ("Trang chiếu và ghi chú", "Slides with notes", "슬라이드와 노트")))
+        )
         self._install_ppoint_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
@@ -660,24 +663,6 @@ class PPointMainWindow(OfficeAppMainWindow):
         elif key == "show":
             self.set_active_status_view("normal")
             self._start_slideshow(self._cur_idx)
-
-    def render_print_preview_pixmap(self):
-        sw = max(320, int(round(self._deck.get("slide_width_pt", 960.0) * 0.6)))
-        sh = max(180, int(round(self._deck.get("slide_height_pt", 540.0) * 0.6)))
-        pm = QPixmap(sw, sh)
-        pm.fill(QColor("#FFFFFF"))
-        p = QPainter(pm)
-        paint_slide(
-            p,
-            QRectF(0, 0, sw, sh),
-            self._cur_slide(),
-            float(self._deck.get("slide_width_pt", 960.0)),
-            float(self._deck.get("slide_height_pt", 540.0)),
-            self._deck.get("media") or {},
-            looks=self._deck.get("looks"),
-        )
-        p.end()
-        return pm
 
     def _build_workspace(self) -> None:
         # Persistent Font/Size controls mounted inside Ribbon 'Phông chữ' group
@@ -3692,64 +3677,62 @@ class PPointMainWindow(OfficeAppMainWindow):
         upright = float(self._deck.get("slide_height_pt") or 540.0) > float(self._deck.get("slide_width_pt") or 960.0)
         return (210.0, 297.0) if upright else (297.0, 210.0)
 
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
+        deck = self._deck
+        slides = deck.get("slides") or []
+        if settings.get("scope") == "notes":
+            return DrawnPages(layout, len(slides), self._paint_notes_page)
+        if int(settings.get("per_sheet", 1)) > 1:  # the sheet has an edge of its own
+            layout = without_margins(layout)
+        return slide_pages(layout, deck)
+
     def on_export_pdf(self, path: Path) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(str(path))
-        self.apply_backstage_print_settings(printer)
+        self._fill_print_settings()
         width, height = self.document_paper_mm()
-        printer.setPageOrientation(QPageLayout.Orientation.Landscape if width >= height else QPageLayout.Orientation.Portrait)
-        print_slides(printer, self._deck)
+        layout = self._sheet_layout(self.backstage.get_print_settings())
+        layout.setOrientation(QPageLayout.Orientation.Landscape if width >= height else QPageLayout.Orientation.Portrait)
+        self.write_pages_pdf(path, pages=slide_pages(layout, self._deck))
+
+    def _paint_notes_page(self, p: QPainter, idx: int, sheet: QRectF) -> None:
+        """The slide, and below it what the speaker wants to say."""
+        slides = self._deck.get("slides") or []
+        sl = slides[idx]
+        sw = max(1.0, float(self._deck.get("slide_width_pt", 960.0) or 960.0))
+        sh = max(1.0, float(self._deck.get("slide_height_pt", 540.0) or 540.0))
+        k = min(sheet.width(), sheet.height()) / 595.0  # to the point on A4
+        room = sheet.adjusted(48 * k, 40 * k, -48 * k, -40 * k)
+        slide_h = min(room.height() * 0.5, room.width() * sh / sw)
+        srect = QRectF(room.center().x() - slide_h * sw / sh / 2, room.top(), slide_h * sw / sh, slide_h)
+        paint_slide(p, srect, sl, sw, sh, self._deck.get("media") or {}, slide_number=idx + 1, looks=self._deck.get("looks"))
+        p.setPen(QPen(QColor("#94A3B8"), k))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(srect)
+        font = QFont("Segoe UI")
+        font.setPixelSize(max(1, round(11 * k)))
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor("#C43E1C"))
+        head = QRectF(room.left(), srect.bottom() + 16 * k, room.width(), 20 * k)
+        title = tr("Ghi chú của người nói", "Speaker notes", "발표자 노트", lang=self._lang)
+        p.drawText(head, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), f"Slide {idx + 1} / {len(slides)} — {title}")
+        body = QRectF(room.left(), head.bottom() + 6 * k, room.width(), room.bottom() - head.bottom() - 6 * k)
+        font.setBold(False)
+        flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap)
+        text = str(sl.get("notes") or "").strip()
+        for size in (11.0, 9.5, 8.0, 7.0, 6.0):  # long notes in smaller letters
+            font.setPixelSize(max(1, round(size * k)))
+            p.setFont(font)
+            if p.boundingRect(body, flags, text).height() <= body.height():
+                break
+        p.setPen(QColor("#1F2937"))
+        p.drawText(body, flags, text)
 
     def export_handout_pdf(self, path: str | Path) -> Path:
         """Export PowerPoint 16 Notes Pages / Handout PDF (Slide preview on top + Speaker Notes box below)."""
         out_p = Path(path)
         out_p.parent.mkdir(parents=True, exist_ok=True)
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(str(out_p))
-        printer.setPageOrientation(QPageLayout.Orientation.Portrait)
-        p = QPainter(printer)
-        # The painter starts inside the margins already.
-        pr = QRectF(printer.pageRect(QPrinter.Unit.DevicePixel))
-        pr.moveTo(0.0, 0.0)
         slides = self._deck.get("slides") or []
-        sw = float(self._deck.get("slide_width_pt", 960.0))
-        sh = float(self._deck.get("slide_height_pt", 540.0))
-        aspect = sw / max(1.0, sh)
-        margin = pr.width() * 0.07
-        avail_w = pr.width() - margin * 2.0
-        slide_h = min(pr.height() * 0.45, avail_w / max(0.5, aspect))
-        slide_w = slide_h * aspect
-        sx = pr.left() + (pr.width() - slide_w) * 0.5
-        sy = pr.top() + margin * 0.7
-        for idx, sl in enumerate(slides):
-            if idx > 0:
-                printer.newPage()
-            srect = QRectF(sx, sy, slide_w, slide_h)
-            paint_slide(p, srect, sl, sw, sh, self._deck.get("media") or {}, slide_number=idx + 1, looks=self._deck.get("looks"))
-            p.setPen(QPen(QColor("#94A3B8"), max(1.0, pr.width() * 0.002)))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRect(srect)
-            notes_top = srect.bottom() + pr.height() * 0.035
-            notes_rect = QRectF(pr.left() + margin, notes_top, avail_w, pr.bottom() - notes_top - margin * 0.7)
-            p.setPen(QPen(QColor("#CBD5E1"), max(1.0, pr.width() * 0.0018)))
-            p.setBrush(QColor("#F8FAFC"))
-            p.drawRoundedRect(notes_rect, pr.width() * 0.01, pr.width() * 0.01)
-            hdr_font = QFont("Segoe UI", 11)
-            hdr_font.setBold(True)
-            p.setFont(hdr_font)
-            p.setPen(QColor("#C43E1C"))
-            pad = pr.width() * 0.025
-            hdr_rect = QRectF(notes_rect.left() + pad, notes_rect.top() + pad * 0.6, notes_rect.width() - pad * 2, pr.height() * 0.035)
-            p.drawText(hdr_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), f"Slide {idx + 1} / {len(slides)} — Speaker Notes")
-            body_font = QFont("Segoe UI", 10)
-            p.setFont(body_font)
-            p.setPen(QColor("#1F2937"))
-            body_rect = QRectF(notes_rect.left() + pad, hdr_rect.bottom() + pad * 0.4, notes_rect.width() - pad * 2, notes_rect.bottom() - hdr_rect.bottom() - pad)
-            note_txt = str(sl.get("notes") or "").strip() or "(No speaker notes)"
-            p.drawText(body_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap), note_txt)
-        p.end()
+        self.write_pages_pdf(out_p, pages=DrawnPages(sheet_layout("a4", False), len(slides), self._paint_notes_page))
         return out_p
 
     def _export_handout_pdf_dialog(self) -> None:
@@ -6849,10 +6832,3 @@ class PPointMainWindow(OfficeAppMainWindow):
             "of_pie_split_type": "cust",
             "of_pie_custom_split_pts": cpts,
         }
-
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            print_slides(printer, self._deck)

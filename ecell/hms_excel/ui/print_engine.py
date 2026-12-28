@@ -1576,15 +1576,19 @@ def render_print_job_to_printer(
     dt = datetime.now()
     now_tuple = (dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 
-    painter = QPainter(printer)
+    painter = QPainter()
+    if not painter.begin(printer):
+        raise OSError("The printer did not accept the print job.")
     written = 0
     try:
         for entry in sequence:
             sh = str(entry["sheet"])
+            wanted = printer.pageLayout()
             if not respect_printer_layout:
                 ps = bridge.get_page_setup(sh)
                 if written > 0:
-                    printer.setPageLayout(page_layout_for_setup(ps))
+                    wanted = page_layout_for_setup(ps)
+                    printer.setPageLayout(wanted)
                     printer.setFullPage(True)
                     printer.newPage()
             elif written > 0:
@@ -1594,6 +1598,12 @@ def render_print_job_to_printer(
             vp = painter.viewport()
             target_w = float(full_rect.width() if full_rect.width() > 0 else vp.width())
             target_h = float(full_rect.height() if full_rect.height() > 0 else vp.height())
+            painter.save()
+            if wanted.orientation() != printer.pageLayout().orientation():
+                # Windows keeps the direction of the first page for the whole job: turn the drawing instead
+                painter.translate(target_w, 0.0)
+                painter.rotate(90.0)
+                target_w, target_h = target_h, target_w
             render_effective_page_to_painter(
                 painter,
                 QRectF(0.0, 0.0, target_w, target_h),
@@ -1604,6 +1614,7 @@ def render_print_job_to_printer(
                 now_tuple=now_tuple,
                 page_sequence=int(entry["sheet_page_sequence"]),
             )
+            painter.restore()
             written += 1
     finally:
         if painter.isActive():

@@ -31,7 +31,7 @@ from PySide6.QtGui import (
     QShortcut,
     QTextCursor,
 )
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtSvg import QSvgGenerator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -64,6 +64,7 @@ import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
 from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import DrawnPages, PrintJob, PrintPages, without_margins
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path
@@ -612,26 +613,25 @@ def _paint_sheet_part(p: QPainter, page_rect: QRectF, pub_doc: dict[str, Any], p
     p.restore()
 
 
+def publication_pages(layout: QPageLayout, pub_doc: dict[str, Any]) -> PrintPages:
+    """Every page at its real size in the middle of the sheet, smaller only if the sheet is too small."""
+    width = max(20.0, float(pub_doc.get("width_mm", 210.0)))
+
+    def draw(p: QPainter, idx: int, sheet: QRectF) -> None:
+        target = _fit_page(sheet, pub_doc)
+        real = width * sheet.width() / layout.fullRect(QPageLayout.Unit.Millimeter).width()
+        if target.width() > real:
+            k = real / target.width()
+            middle = target.center()
+            target.setSize(target.size() * k)
+            target.moveCenter(middle)
+        paint_publication_page(p, target, pub_doc, idx, show_guides=False)
+
+    return DrawnPages(without_margins(layout), len(pub_doc.get("pages") or []), draw)
+
+
 def print_publication(printer: QPrinter, pub_doc: dict[str, Any]) -> None:
-    """Print every page at its real size in the middle of the sheet, smaller only if the sheet is too small."""
-    sheet = _sheet_rect(printer)
-    px_per_mm = printer.resolution() / 25.4
-    target = _fit_page(sheet, pub_doc)
-    real_w = max(20.0, float(pub_doc.get("width_mm", 210.0))) * px_per_mm
-    if target.width() > real_w:
-        k = real_w / target.width()
-        w, h = target.width() * k, target.height() * k
-        target = QRectF((sheet.width() - w) * 0.5, (sheet.height() - h) * 0.5, w, h)
-    p = QPainter()
-    if not p.begin(printer):
-        raise OSError("the printer or the file cannot be written to")
-    try:
-        for idx in range(len(pub_doc.get("pages") or [])):
-            if idx > 0:
-                printer.newPage()
-            paint_publication_page(p, target, pub_doc, idx, show_guides=False)
-    finally:
-        p.end()
+    PrintJob(publication_pages(printer.pageLayout(), pub_doc)).send(printer)
 
 
 class PubliCanvasWidget(QWidget):
@@ -906,6 +906,7 @@ class PubliMainWindow(OfficeAppMainWindow):
         self._thumbs: dict[str, QIcon] = {}
 
         self._build_workspace()
+        self.backstage.print_page.set_choices(margins=False)
         self._install_publi_shortcuts()
         self.ribbon.command_triggered.connect(self._on_command)
         self.ribbon.command_toggled.connect(self._on_toggled)
@@ -1164,15 +1165,6 @@ class PubliMainWindow(OfficeAppMainWindow):
             "pages": [{"id": "pg1", "name": "Trang 1", "frames": []}],
             "media": {},
         }
-
-    def render_print_preview_pixmap(self):
-        page = _fit_page(QRectF(0, 0, 480, 660), self._pub_doc)
-        pm = QPixmap(max(1, round(page.width())), max(1, round(page.height())))
-        pm.fill(QColor("#FFFFFF"))
-        p = QPainter(pm)
-        paint_publication_page(p, QRectF(pm.rect()), self._pub_doc, self._page_idx, show_guides=False)
-        p.end()
-        return pm
 
     def _build_workspace(self) -> None:
         split = QSplitter(Qt.Orientation.Horizontal, self.content_host)
@@ -3637,6 +3629,9 @@ class PubliMainWindow(OfficeAppMainWindow):
 
     def document_paper_mm(self) -> tuple[float, float]:
         return float(self._pub_doc["width_mm"]), float(self._pub_doc["height_mm"])
+
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
+        return publication_pages(layout, self._pub_doc)
 
     def on_export_pdf(self, path: Path) -> None:
         printer = QPrinter(QPrinter.PrinterMode.HighResolution)
@@ -11029,12 +11024,3 @@ class PubliMainWindow(OfficeAppMainWindow):
             "page_count": len(pages),
             "title": str(title),
         }
-
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        if self._pub_doc["width_mm"] > self._pub_doc["height_mm"]:
-            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            print_publication(printer, self._pub_doc)

@@ -25,8 +25,9 @@ from PySide6.QtWidgets import (
 )
 
 from hms_office.branding import app_default_doc_title, app_tagline, get_app_spec, load_suite_recent_files
-from hms_office.common.i18n import SUPPORTED_LANGUAGES, get_suite_language, t, tr
+from hms_office.common.i18n import SUPPORTED_LANGUAGES, get_suite_language, t
 from hms_office.common.icons import load_app_icon, load_branding_pixmap
+from hms_office.common.print_page import PrintPage
 from hms_office.common.theme import OfficeThemePalette, build_palette, ui_font
 
 
@@ -47,7 +48,12 @@ class OfficeBackstageView(QWidget):
     save_requested = Signal()
     save_as_requested = Signal()
     export_pdf_requested = Signal()
+    #: Print with the dialog of the system, or at once on the printer of the print page
     print_requested = Signal()
+    print_now_requested = Signal()
+    export_print_pdf_requested = Signal()
+    print_page_shown = Signal()
+    print_settings_changed = Signal()
     theme_changed = Signal(str)
     autorecover_changed = Signal(int)
     language_changed = Signal(str)
@@ -156,6 +162,8 @@ class OfficeBackstageView(QWidget):
         for i, nb in enumerate(self._nav_buttons):
             nb.setChecked(i == idx)
         self.stack.setCurrentIndex(idx)
+        if self.print_page_is_shown():
+            self.print_page_shown.emit()
         if idx == 2:
             self.refresh_recent()
 
@@ -340,100 +348,17 @@ class OfficeBackstageView(QWidget):
 
     def _build_print_page(self) -> None:
         self._enhance_info_page()
-        w = QWidget()
-        vl = QVBoxLayout(w)
-        vl.setContentsMargins(24, 20, 24, 20)
-        vl.setSpacing(12)
-        self._print_heading = QLabel(t("bs.print_h"))
-        self._print_heading.setFont(ui_font(13, bold=True))
-        vl.addWidget(self._print_heading)
-
-        split = QHBoxLayout()
-        split.setSpacing(18)
-        left_panel = QWidget(w)
-        left_panel.setFixedWidth(330)
-        ll = QVBoxLayout(left_panel)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(10)
-
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
-        self._print_now_btn = QPushButton(t("bs.print_now"), left_panel)
-        self._print_now_btn.setObjectName("BsPrimaryBtn")
-        self._print_now_btn.setProperty("accent", True)
-        self._print_now_btn.setFixedSize(118, 46)
-        self._print_now_btn.clicked.connect(self.print_requested)
-        top_row.addWidget(self._print_now_btn)
-
-        cp_col = QVBoxLayout()
-        cp_col.setSpacing(2)
-        self._print_copies_lbl = QLabel(t("bs.print_copies"), left_panel)
-        self.print_copies_spin = QSpinBox(left_panel)
-        self.print_copies_spin.setRange(1, 99)
-        self.print_copies_spin.setValue(1)
-        self.print_copies_spin.setFixedHeight(28)
-        cp_col.addWidget(self._print_copies_lbl)
-        cp_col.addWidget(self.print_copies_spin)
-        top_row.addLayout(cp_col, 1)
-        ll.addLayout(top_row)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        self._print_btn = QPushButton(t("bs.print_b"), left_panel)
-        self._print_btn.clicked.connect(self.print_requested)
-        self._pdf_btn = QPushButton(t("bs.pdf_b"), left_panel)
-        self._pdf_btn.clicked.connect(self.export_pdf_requested)
-        btn_row.addWidget(self._print_btn, 1)
-        btn_row.addWidget(self._pdf_btn, 1)
-        ll.addLayout(btn_row)
-
-        cfg_card = QFrame(left_panel)
-        cfg_card.setObjectName("BsCard")
-        cform = QFormLayout(cfg_card)
-        cform.setContentsMargins(12, 12, 12, 12)
-        cform.setSpacing(8)
-        cform.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        self._print_paper_lbl = QLabel(t("bs.print_paper"), cfg_card)
-        self.print_paper_combo = QComboBox(cfg_card)
-        self.print_paper_combo.setMinimumWidth(195)
-        self.print_paper_combo.addItem("A4 (210 × 297 mm)", "a4")
-        self.print_paper_combo.addItem("Letter (8.5 × 11 in)", "letter")
-        self.print_paper_combo.addItem("A5 (148 × 210 mm)", "a5")
-        cform.addRow(self._print_paper_lbl, self.print_paper_combo)
-
-        self._print_orient_lbl = QLabel(t("bs.print_orient"), cfg_card)
-        self.print_orient_combo = QComboBox(cfg_card)
-        self.print_orient_combo.setMinimumWidth(195)
-        self.print_orient_combo.addItem(t("bs.print_portrait"), "portrait")
-        self.print_orient_combo.addItem(t("bs.print_landscape"), "landscape")
-        cform.addRow(self._print_orient_lbl, self.print_orient_combo)
-
-        self._print_margins_lbl = QLabel(t("bs.print_margins"), cfg_card)
-        self.print_margins_combo = QComboBox(cfg_card)
-        self.print_margins_combo.setMinimumWidth(195)
-        self.print_margins_combo.addItem(t("bs.print_margin_normal"), "normal")
-        self.print_margins_combo.addItem(t("bs.print_margin_narrow"), "narrow")
-        self.print_margins_combo.addItem(t("bs.print_margin_wide"), "wide")
-        cform.addRow(self._print_margins_lbl, self.print_margins_combo)
-        ll.addWidget(cfg_card)
-        ll.addStretch(1)
-        split.addWidget(left_panel)
-
-        preview_host = QFrame(w)
-        preview_host.setObjectName("BsPreviewHost")
-        pl = QVBoxLayout(preview_host)
-        pl.setContentsMargins(14, 14, 14, 12)
-        pl.setSpacing(8)
-        self.print_preview_label = QLabel(t("bs.print_preview"), preview_host)
-        self.print_preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pl.addWidget(self.print_preview_label, 1)
-        self._print_preview_cap = QLabel(t("bs.print_preview"), preview_host)
-        self._print_preview_cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pl.addWidget(self._print_preview_cap)
-        split.addWidget(preview_host, 1)
-
-        vl.addLayout(split, 1)
-        self.stack.addWidget(w)
+        page = PrintPage()
+        page.print_now.connect(self.print_now_requested)
+        page.print_dialog.connect(self.print_requested)
+        page.export_pdf.connect(self.export_print_pdf_requested)
+        page.changed.connect(self.print_settings_changed)
+        self.print_page = page
+        self.print_copies_spin = page.copies_spin
+        self.print_paper_combo = page.paper_combo
+        self.print_orient_combo = page.orient_combo
+        self.print_margins_combo = page.margins_combo
+        self.stack.addWidget(page)
 
     def _build_options_page(self) -> None:
         w = QWidget()
@@ -491,27 +416,15 @@ class OfficeBackstageView(QWidget):
         self.stack.addWidget(w)
 
     def get_print_settings(self) -> dict[str, object]:
-        """Return currently selected Backstage Print settings (copies, paper, orientation, margins)."""
-        return {
-            "copies": int(self.print_copies_spin.value()),
-            "paper": str(self.print_paper_combo.currentData() or "a4"),
-            "orientation": str(self.print_orient_combo.currentData() or "portrait"),
-            "margins": str(self.print_margins_combo.currentData() or "normal"),
-        }
+        """The choices on the print page."""
+        return self.print_page.settings()
 
     def set_document_paper(self, width_mm: float, height_mm: float, *, lang: str | None = None) -> None:
         """Start the print page with the paper of the document."""
-        combo = self.print_paper_combo
-        old = combo.findData("document")
-        if old >= 0:
-            combo.removeItem(old)
-        short, long = sorted((width_mm, height_mm))
-        known = {"a4": (210.0, 297.0), "letter": (215.9, 279.4), "a5": (148.0, 210.0)}
-        key = next((k for k, (s, g) in known.items() if abs(s - short) < 2 and abs(g - long) < 2), "document")
-        if key == "document":
-            combo.addItem(tr("Theo tài liệu", "As in the document", "문서와 동일", lang=lang) + f" ({short:.0f} × {long:.0f} mm)", key)
-        combo.setCurrentIndex(combo.findData(key))
-        self.print_orient_combo.setCurrentIndex(self.print_orient_combo.findData("landscape" if width_mm > height_mm else "portrait"))
+        self.print_page.set_document_paper(width_mm, height_mm, lang=lang)
+
+    def print_page_is_shown(self) -> bool:
+        return self.stack.currentWidget() is self.print_page
 
     def hide_sections(self, *names: str) -> None:
         """For a window without documents of its own."""
@@ -542,13 +455,6 @@ class OfficeBackstageView(QWidget):
                 self.stack.setCurrentIndex(idx)
                 return
 
-    def set_print_preview_pixmap(self, pixmap) -> None:
-        if pixmap is None or pixmap.isNull():
-            self.print_preview_label.setText(t("bs.print_preview"))
-            return
-        scaled = pixmap.scaled(520, 560, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        self.print_preview_label.setPixmap(scaled)
-
     def apply_language(self, lang: str, *, templates: tuple[BackstageTemplateDef, ...] = ()) -> None:
         self.back_btn.setText(t("bs.back", lang=lang))
         for nb, nkey in zip(self._nav_buttons, self._nav_keys):
@@ -578,32 +484,7 @@ class OfficeBackstageView(QWidget):
         self._saveas_desc.setText(t("bs.saveas_d", lang=lang))
         self._saveas_btn.setText(t("bs.saveas_b", lang=lang))
 
-        self._print_heading.setText(t("bs.print_h", lang=lang))
-        self._print_now_btn.setText(t("bs.print_now", lang=lang))
-        self._print_copies_lbl.setText(t("bs.print_copies", lang=lang))
-        self._print_btn.setText(t("bs.print_b", lang=lang))
-        self._pdf_btn.setText(t("bs.pdf_b", lang=lang))
-        self._print_paper_lbl.setText(t("bs.print_paper", lang=lang))
-        self._print_orient_lbl.setText(t("bs.print_orient", lang=lang))
-        self._print_margins_lbl.setText(t("bs.print_margins", lang=lang))
-        self._print_preview_cap.setText(t("bs.print_preview", lang=lang))
-        with QSignalBlocker(self.print_orient_combo):
-            cur_o = self.print_orient_combo.currentData() or "portrait"
-            self.print_orient_combo.clear()
-            self.print_orient_combo.addItem(t("bs.print_portrait", lang=lang), "portrait")
-            self.print_orient_combo.addItem(t("bs.print_landscape", lang=lang), "landscape")
-            oi = self.print_orient_combo.findData(cur_o)
-            if oi >= 0:
-                self.print_orient_combo.setCurrentIndex(oi)
-        with QSignalBlocker(self.print_margins_combo):
-            cur_m = self.print_margins_combo.currentData() or "normal"
-            self.print_margins_combo.clear()
-            self.print_margins_combo.addItem(t("bs.print_margin_normal", lang=lang), "normal")
-            self.print_margins_combo.addItem(t("bs.print_margin_narrow", lang=lang), "narrow")
-            self.print_margins_combo.addItem(t("bs.print_margin_wide", lang=lang), "wide")
-            mi = self.print_margins_combo.findData(cur_m)
-            if mi >= 0:
-                self.print_margins_combo.setCurrentIndex(mi)
+        self.print_page.set_language(lang)
 
         self._opt_heading.setText(t("bs.opt_h", lang=lang, name=self._spec.name))
         self._opt_lang_lbl.setText(t("bs.opt_lang", lang=lang))

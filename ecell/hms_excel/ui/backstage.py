@@ -930,10 +930,10 @@ class BackstageView(QWidget):
         pages_row.setSpacing(6)
         self.print_from_spin = QSpinBox(cfg_card)
         self.print_from_spin.setRange(0, 99999)
-        self.print_from_spin.setFixedWidth(96)
+        self.print_from_spin.setFixedWidth(104)
         self.print_to_spin = QSpinBox(cfg_card)
         self.print_to_spin.setRange(0, 99999)
-        self.print_to_spin.setFixedWidth(96)
+        self.print_to_spin.setFixedWidth(104)
         self._reg_tr(lambda l: (self.print_from_spin.setSpecialValueText(tr("Tất cả", "All", "모두", lang=l)), self.print_to_spin.setSpecialValueText(tr("Tất cả", "All", "모두", lang=l))))
         self.print_from_spin.valueChanged.connect(self._on_print_page_range_changed)
         self.print_to_spin.valueChanged.connect(self._on_print_page_range_changed)
@@ -954,6 +954,20 @@ class BackstageView(QWidget):
             )
         )
         cfg_form.addRow(self._tr_lbl("Thứ tự in:", "Collation:", "인쇄 순서:", cfg_card), self.print_collate_combo)
+
+        self.print_sides_combo = _prep_combo(QComboBox(cfg_card))
+        self._reg_tr(
+            lambda l: self._repopulate_combo_preserve_data(
+                self.print_sides_combo,
+                [
+                    (tr("Theo máy in", "As the printer is set", "프린터 설정대로", lang=l), "printer"),
+                    (tr("Một mặt", "One side", "단면", lang=l), "one"),
+                    (tr("Hai mặt, lật cạnh dài", "Both sides, long edge", "양면, 긴 쪽", lang=l), "long"),
+                    (tr("Hai mặt, lật cạnh ngắn", "Both sides, short edge", "양면, 짧은 쪽", lang=l), "short"),
+                ],
+            )
+        )
+        cfg_form.addRow(self._tr_lbl("Mặt giấy:", "Sides:", "인쇄 면:", cfg_card), self.print_sides_combo)
 
         self.print_orient_combo = _prep_combo(QComboBox(cfg_card))
         self._reg_tr(
@@ -1116,14 +1130,24 @@ class BackstageView(QWidget):
         tp = int(self.print_to_spin.value())
         copies = int(self.print_copies_spin.value())
         collate = bool(self.print_collate_combo.currentData())
-        written = self.print_preview_widget.print_to_named_printer(
-            pname or None,
-            copies=copies,
-            collate=collate,
-            from_page=fp if fp > 0 else None,
-            to_page=tp if tp > 0 else None,
+        try:
+            written = self.print_preview_widget.print_to_named_printer(
+                pname or None,
+                copies=copies,
+                collate=collate,
+                sides=str(self.print_sides_combo.currentData() or "printer"),
+                from_page=fp if fp > 0 else None,
+                to_page=tp if tp > 0 else None,
+            )
+        except OSError:
+            self.print_preview_widget.report_printer_failure()
+            return
+        where = pname or tr("máy in mặc định", "the default printer", "기본 프린터", lang=self._lang)
+        self.printer_status_label.setText(
+            tr(f"Đã gửi {written} trang tới {where}", f"Sent {written} page(s) to {where}", f"{where}(으)로 {written}페이지를 보냈습니다", lang=self._lang)
+            if written
+            else tr("Không có gì để in.", "There is nothing to print.", "인쇄할 내용이 없습니다.", lang=self._lang)
         )
-        self.printer_status_label.setText(f"Sent {written} page(s) to {pname or 'Default Printer'}")
 
     def export_print_pdf(self, path: str | Path, *, all_sheets: bool | None = None) -> int:
         return self.print_preview_widget.export_pdf(path, all_sheets=all_sheets)

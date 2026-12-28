@@ -366,6 +366,9 @@ class WorkbookBridge(QObject):
     history_reverted = Signal()
     encryption_changed = Signal(object)
 
+    # Paper of new sheets; the program sets it to A4 where that is in use
+    default_paper = "letter"
+
     def __init__(
         self,
         workbook: PyWorkbook | None = None,
@@ -374,7 +377,7 @@ class WorkbookBridge(QObject):
         recent_files_path: Path | str | None = None,
     ) -> None:
         super().__init__(parent)
-        self._wb = workbook if workbook is not None else PyWorkbook()
+        self._wb = workbook if workbook is not None else self._blank_workbook()
         names = self._wb.sheet_names()
         self._active_sheet: str = names[0] if names else "Sheet1"
         self._active_cell: tuple[int, int] = (0, 0)
@@ -606,6 +609,14 @@ class WorkbookBridge(QObject):
         self._maybe_fire_worksheet_simple_event("Worksheet_Activate", canonical)
         self._maybe_fire_workbook_sheet_event("Workbook_SheetActivate", canonical)
 
+    def _blank_workbook(self) -> PyWorkbook:
+        wb = PyWorkbook()
+        if self.default_paper != "letter":
+            for name in wb.sheet_names():
+                wb.set_page_setup(name, json.dumps({"paper_size": self.default_paper}))
+            wb.clear_undo()
+        return wb
+
     def _next_default_sheet_name(self) -> str:
         existing = {s.lower() for s in self._wb.sheet_names()}
         idx = len(existing) + 1
@@ -616,7 +627,15 @@ class WorkbookBridge(QObject):
     def add_sheet(self, name: str | None = None, *, switch: bool = True) -> str:
         self._ensure_writable()
         sheet_name = name if name is not None else self._next_default_sheet_name()
-        self._wb.add_sheet(sheet_name)
+        if self.default_paper == "letter":
+            self._wb.add_sheet(sheet_name)
+        else:
+            self._wb.begin_undo_group("Add Sheet")
+            try:
+                self._wb.add_sheet(sheet_name)
+                self._wb.set_page_setup(sheet_name, json.dumps({"paper_size": self.default_paper}))
+            finally:
+                self._wb.end_undo_group("Add Sheet")
         self._record_undoable_mutation()
         self._emit_undo_state()
         self.sheets_modified.emit()
@@ -3357,7 +3376,7 @@ class WorkbookBridge(QObject):
     def new_workbook(self) -> None:
         """Replace the active workbook with a clean blank ``Sheet1`` workbook."""
         was_rec = self._wb.is_macro_recording()
-        self._wb = PyWorkbook()
+        self._wb = self._blank_workbook()
         self._install_web_fetch_callback()
         self._external_webservice_enabled = False
         self._last_csv_encoding = None

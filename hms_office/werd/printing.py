@@ -33,6 +33,7 @@ from PySide6.QtGui import (
 )
 
 import hms_office_core
+from hms_office.common.printing import PrintJob, PrintOptions, PrintPages, without_margins
 
 from .doc_bridge import FOOTNOTE_REF, ORIGINAL_MEDIA, all_paragraphs, model_to_qtextdocument, qtextdocument_to_model
 
@@ -656,26 +657,29 @@ class Pages:
 
     def print_to(self, printer: Any, *, own_paper: bool = True) -> None:
         """Print the pages. Without ``own_paper`` they are made to fit the paper of the printer."""
-        last = printer.toPage() or len(self.pages)
-        numbers = range(max(1, printer.fromPage()) - 1, min(last, len(self.pages)))
-        printer.setFullPage(True)
-        painter = QPainter()
-        for count, index in enumerate(numbers):
-            section = self.pages[index].section
-            if own_paper:
-                printer.setPageLayout(self.page_layout(index))
-            if count:
-                printer.newPage()
-            elif not painter.begin(printer):
-                raise OSError(f"cannot write {printer.outputFileName()}")
-            painter.save()
-            paper = printer.pageLayout().fullRectPixels(printer.resolution())
-            scale = min(paper.width() / section.width, paper.height() / section.height)
-            painter.translate((paper.width() - section.width * scale) / 2, (paper.height() - section.height * scale) / 2)
-            painter.scale(scale, scale)
-            self.paint(painter, index)
-            painter.restore()
-        painter.end()
+        chosen = f"{printer.fromPage()}-{printer.toPage() or ''}" if printer.fromPage() else ""
+        PrintJob(DocumentPages(self, None if own_paper else printer.pageLayout()), PrintOptions(pages=chosen)).send(printer)
+
+
+class DocumentPages(PrintPages):
+    """For the print page: on the paper of each section, or made to fit ``layout``."""
+
+    def __init__(self, pages: Pages, layout: QPageLayout | None) -> None:
+        super().__init__(without_margins(layout) if layout is not None else pages.page_layout(0), len(pages.pages))
+        self._own = layout is None
+        self._pages = pages
+
+    def layout(self, index: int) -> QPageLayout:
+        return self._pages.page_layout(index) if self._own else self._layout
+
+    def paint(self, painter: QPainter, index: int, sheet: QRectF) -> None:
+        section = self._pages.pages[index].section
+        scale = min(sheet.width() / section.width, sheet.height() / section.height)
+        painter.save()
+        painter.translate(sheet.center().x() - section.width * scale / 2, sheet.center().y() - section.height * scale / 2)
+        painter.scale(scale, scale)
+        self._pages.paint(painter, index)
+        painter.restore()
 
 
 def _fragments(block: Any) -> list[Any]:

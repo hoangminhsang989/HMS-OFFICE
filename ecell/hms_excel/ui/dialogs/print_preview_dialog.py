@@ -66,6 +66,13 @@ class _PreviewCanvas(QLabel):
                 painter.end()
 
 
+_DUPLEX = {
+    "one": QPrinter.DuplexMode.DuplexNone,
+    "long": QPrinter.DuplexMode.DuplexLongSide,
+    "short": QPrinter.DuplexMode.DuplexShortSide,
+}
+
+
 class PrintPreviewWidget(QWidget):
     """Reusable WYSIWYG paginated print preview widget with multi-sheet/selection & printer support."""
 
@@ -117,7 +124,7 @@ class PrintPreviewWidget(QWidget):
         self.prev_btn.setMinimumWidth(64)
         self.page_spin = QSpinBox(nav_bar)
         self.page_spin.setRange(1, 1)
-        self.page_spin.setFixedWidth(50)
+        self.page_spin.setFixedWidth(84)
         self.page_status_label = QLabel("", nav_bar)
         self.next_btn = QPushButton("", nav_bar)
         self.next_btn.setMinimumWidth(64)
@@ -436,7 +443,7 @@ class PrintPreviewWidget(QWidget):
         default_name = f"{Path(self._bridge.current_file_path or 'Book1').stem}.pdf"
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Print Area as Vector PDF",
+            tr("Xuất vùng in ra PDF", "Export Print Area as PDF", "인쇄 영역을 PDF로 내보내기", lang=self._lang),
             default_name,
             "PDF Files (*.pdf)",
         )
@@ -446,7 +453,11 @@ class PrintPreviewWidget(QWidget):
             path = f"{path}.pdf"
         pages = self.export_pdf(path, all_sheets=None)
         if QApplication.platformName() != "offscreen":
-            QMessageBox.information(self, "PDF Exported", f"Exported {pages} page(s) to:\n{path}")
+            QMessageBox.information(
+                self,
+                tr("Đã xuất PDF", "PDF Exported", "PDF 내보내기 완료", lang=self._lang),
+                tr(f"Đã xuất {pages} trang ra tệp:\n{path}", f"Exported {pages} page(s) to:\n{path}", f"{pages}페이지를 내보냈습니다:\n{path}", lang=self._lang),
+            )
 
     def print_to_printer_instance(
         self,
@@ -471,6 +482,7 @@ class PrintPreviewWidget(QWidget):
         *,
         copies: int = 1,
         collate: bool = True,
+        sides: str = "printer",
         from_page: int | None = None,
         to_page: int | None = None,
     ) -> int:
@@ -491,6 +503,8 @@ class PrintPreviewWidget(QWidget):
         printer.setFullPage(True)
         printer.setCopyCount(max(1, int(copies)))
         printer.setCollateCopies(bool(collate))
+        if sides in _DUPLEX:
+            printer.setDuplex(_DUPLEX[sides])
         eff_from = from_page if from_page is not None else self._from_page
         eff_to = to_page if to_page is not None else self._to_page
         if eff_from is not None or eff_to is not None:
@@ -531,7 +545,17 @@ class PrintPreviewWidget(QWidget):
             or abs(after_layout.fullRectPoints().width() - init_layout.fullRectPoints().width()) > 2.0
             or abs(after_layout.fullRectPoints().height() - init_layout.fullRectPoints().height()) > 2.0
         )
-        self.print_to_printer_instance(printer, respect_printer_layout=user_changed_layout)
+        try:
+            self.print_to_printer_instance(printer, respect_printer_layout=user_changed_layout)
+        except OSError:
+            self.report_printer_failure()
+
+    def report_printer_failure(self) -> None:
+        QMessageBox.warning(
+            self,
+            tr("CHƯA IN ĐƯỢC", "NOT PRINTED", "인쇄하지 못했습니다", lang=self._lang),
+            tr("Máy in không nhận lệnh in.", "The printer did not accept the print job.", "프린터가 인쇄 작업을 받지 않았습니다.", lang=self._lang),
+        )
 
     def _on_bridge_updated(self, _sheet: str) -> None:
         self.refresh()

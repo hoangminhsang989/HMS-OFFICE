@@ -11,9 +11,8 @@ from typing import Any
 import unicodedata
 
 from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QKeySequence, QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextListFormat
+from PySide6.QtGui import QPageLayout, QColor, QDesktopServices, QFont, QImage, QKeySequence, QShortcut, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument, QTextListFormat
 from PySide6.QtGui import Qt as GuiQt  # has the functions for rich text, the one of QtCore does not
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -50,6 +49,7 @@ from PySide6.QtWidgets import (
 from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.icons import render_command_icon
+from hms_office.common.printing import PrintPages, TablePages, TextPages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import explain_file_error
@@ -798,9 +798,6 @@ class OutlokMainWindow(OfficeAppMainWindow):
             for mb, ik in self._mod_buttons:
                 mb.setIcon(render_command_icon(ik, self._palette, size=20))
         self._apply_outlok_styles()
-
-    def render_print_preview_pixmap(self):
-        return self.msg_body.grab()
 
     def retranslate_workspace(self, lang: str) -> None:
         self._populate_folders(lang)
@@ -2724,18 +2721,56 @@ class OutlokMainWindow(OfficeAppMainWindow):
         return True
 
     def on_export_pdf(self, path: Path) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
-        printer.setOutputFileName(str(path))
-        self.apply_backstage_print_settings(printer)
-        self.msg_body.document().print_(printer)
+        self.write_pages_pdf(path)
 
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.msg_body.document().print_(printer)
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages | None:
+        """The mail with its sender, receivers and attachments, or the list that the window shows."""
+        mode = self.mode_stack.currentIndex()
+        doc = _MailDocument()
+        doc.setDefaultFont(QFont("Segoe UI", 10))
+        if mode:
+            return TablePages(layout, *self._list_for_paper(mode))
+        msg = next((m for m in self._cur_msgs if int(m["id"]) == self._cur_msg_id), None)
+        if msg is None:
+            return None
+        if msg.get("is_html"):
+            doc.setHtml(str(msg["body"]))
+        else:
+            doc.setPlainText(str(msg["body"]))
+        self._put_mail_head(doc, msg)
+        return TextPages(layout, doc)
+
+    def _put_mail_head(self, doc: QTextDocument, msg: dict[str, Any]) -> None:
+        lines = [
+            (tr("Từ", "From", "보낸 사람", lang=self._lang), msg.get("sender")),
+            (tr("Tới", "To", "받는 사람", lang=self._lang), msg.get("recipients")),
+            ("CC", msg.get("cc")),
+            (tr("Ngày", "Date", "날짜", lang=self._lang), msg.get("sent_at")),
+            (tr("Đính kèm", "Attachments", "첨부 파일", lang=self._lang), ", ".join(_attachment_names(msg))),
+        ]
+        rows = "".join(
+            f"<tr><td style='color:#605E5C;padding-right:14px'>{name}:</td><td>{html.escape(str(value))}</td></tr>" for name, value in lines if value
+        )
+        cursor = QTextCursor(doc)
+        cursor.insertBlock(QTextBlockFormat(), QTextCharFormat())
+        cursor.movePosition(QTextCursor.MoveOperation.Start)
+        cursor.setBlockFormat(QTextBlockFormat())
+        cursor.insertHtml(f"<h2>{html.escape(str(msg.get('subject') or ''))}</h2><table cellspacing='0' cellpadding='2'>{rows}</table><hr>")
+
+    def _list_for_paper(self, mode: int) -> tuple[str, list[str], list[tuple[Any, ...]]]:
+        lang = self._lang
+        title = tr("Tiêu đề", "Title", "제목", lang=lang)
+        if mode == 1:
+            rows = [(e["summary"], e["dtstart"], e["dtend"], e.get("location")) for e in self.store.list_events()]
+            cols = [title, tr("Bắt đầu", "Start", "시작", lang=lang), tr("Kết thúc", "End", "종료", lang=lang), tr("Địa điểm", "Location", "위치", lang=lang)]
+            return tr("Lịch", "Calendar", "일정", lang=lang), cols, rows
+        if mode == 2:
+            rows = [(c["full_name"], c.get("email"), c.get("phone"), c.get("org")) for c in self.store.list_contacts()]
+            cols = [tr("Họ tên", "Name", "이름", lang=lang), "Email", tr("Điện thoại", "Phone", "전화", lang=lang), tr("Đơn vị", "Company", "회사", lang=lang)]
+            return tr("Danh bạ", "Contacts", "연락처", lang=lang), cols, rows
+        rows = [("☑" if k["completed"] else "☐", k["title"], k.get("due_date"), k.get("priority")) for k in self.store.list_tasks()]
+        cols = ["", title, tr("Hạn", "Due", "마감일", lang=lang), tr("Ưu tiên", "Priority", "우선순위", lang=lang)]
+        return tr("Việc cần làm", "Tasks", "작업", lang=lang), cols, rows
 
     # ── Round 18 Outlook 16: Conversation View, Scheduled Send & Quick Steps ──
 

@@ -7,6 +7,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QPageLayout,
     QColor,
     QIcon,
     QImage,
@@ -20,7 +21,7 @@ from PySide6.QtGui import (
     QTransform,
     QWheelEvent,
 )
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -49,6 +50,7 @@ from PySide6.QtWidgets import (
 from hms_office.branding import record_suite_recent_file
 from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import PrintJob, PrintOptions, PrintPages, without_margins
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import explain_file_error
@@ -274,33 +276,51 @@ def parse_page_list(spec: str, page_count: int) -> list[int]:
     return pages
 
 
+class PdfPages(PrintPages):
+    """The pages of a PDF file, turned when they lie the other way than the paper.
+
+    With ``upright`` the paper is turned instead, for each page.
+    """
+
+    def __init__(self, engine: PdfDocumentEngine, layout: QPageLayout, *, real_size: bool = False, upright: bool = False) -> None:
+        super().__init__(without_margins(layout), engine.page_count)
+        self._engine = engine
+        self._real_size = real_size
+        self._upright = upright
+
+    def layout(self, index: int) -> QPageLayout:
+        page = self._engine.doc[index].rect
+        if not self._upright or page.width == page.height:
+            return self._layout
+        turned = QPageLayout(self._layout)
+        turned.setOrientation(QPageLayout.Orientation.Landscape if page.width > page.height else QPageLayout.Orientation.Portrait)
+        return turned
+
+    def paint(self, painter: QPainter, index: int, sheet: QRectF) -> None:
+        page = self._engine.doc[index].rect
+        dots = sheet.width() / self.layout(index).fullRect(QPageLayout.Unit.Point).width()  # to the point
+        area = sheet
+        if not self._real_size and isinstance(painter.device(), QPrinter):
+            # As large as the paper that the printer can reach
+            edge = painter.device().pageLayout().minimumMargins()
+            area = sheet.adjusted(edge.left() * dots, edge.top() * dots, -edge.right() * dots, -edge.bottom() * dots)
+        # 288 dots to the inch are enough for paper; a large drawing would not fit in memory with more
+        most = 4.0 if not isinstance(painter.device(), QImage) else max(0.1, min(4.0, dots * 1.5 * max(1.0, sheet.width() / max(1.0, page.width * dots))))
+        picture = self._engine.render_page_qimage(index, min(most, (60e6 / max(1.0, page.width * page.height)) ** 0.5))
+        width, height = page.width, page.height
+        if width != height and (width > height) != (area.width() > area.height()):
+            picture = picture.transformed(QTransform().rotate(90))
+            width, height = height, width
+        scale = dots if self._real_size else min(area.width() / max(1.0, width), area.height() / max(1.0, height))
+        target = QRectF(0, 0, width * scale, height * scale)
+        target.moveCenter(area.center())
+        painter.drawImage(target, picture)
+
+
 def print_pdf(printer: QPrinter, engine: PdfDocumentEngine) -> None:
     """Print each page as large as the paper allows, turned when the page lies the other way."""
-    first = printer.fromPage() or 1
-    last = min(printer.toPage() or engine.page_count, engine.page_count)
-    pages = list(range(first - 1, last))
-    if printer.pageOrder() == QPrinter.PageOrder.LastPageFirst:
-        pages.reverse()
-    if not printer.supportsMultipleCopies():  # otherwise the printer makes them itself
-        copies = printer.copyCount()
-        pages = pages * copies if printer.collateCopies() else [p for p in pages for _ in range(copies)]
-    if not pages:
-        return
-    painter = QPainter()
-    if not painter.begin(printer):
-        raise PdfCommandError(tr("Máy in không nhận lệnh in.", "The printer did not accept the print job.", "프린터가 인쇄 작업을 받지 않았습니다."))
-    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-    for i, page in enumerate(pages):
-        if i:
-            printer.newPage()
-        picture = engine.render_page_qimage(page, 4.0)
-        area = QRectF(painter.viewport())
-        if (picture.width() > picture.height()) != (area.width() > area.height()):
-            picture = picture.transformed(QTransform().rotate(90))
-        scale = min(area.width() / max(1, picture.width()), area.height() / max(1, picture.height()))
-        w, h = picture.width() * scale, picture.height() * scale
-        painter.drawImage(QRectF((area.width() - w) / 2, (area.height() - h) / 2, w, h), picture)
-    painter.end()
+    pages = f"{printer.fromPage()}-{printer.toPage() or ''}" if printer.fromPage() else ""
+    PrintJob(PdfPages(engine, printer.pageLayout()), PrintOptions(pages=pages)).send(printer)
 
 
 class EPdfMainWindow(OfficeAppMainWindow):
@@ -324,6 +344,7 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
         self.ribbon.command_triggered.connect(self._on_ribbon_cmd)
         self._build_workspace()
+        self.backstage.print_page.set_choices(margins=False, scaling=True)
         self._bind_shortcuts()
         self.new_document()
 
@@ -694,18 +715,16 @@ class EPdfMainWindow(OfficeAppMainWindow):
             return
         self.engine.save_copy(path)
 
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        # The pages have margins of their own: use all the paper the printer can reach
-        layout = printer.pageLayout()
-        printer.setPageMargins(layout.minimumMargins(), layout.units())
-        printer.setDocName(self._current_path.name if self._current_path else "HMS-EPDF")
-        dlg = QPrintDialog(printer, self)
-        dlg.setOption(QPrintDialog.PrintDialogOption.PrintPageRange, True)
-        dlg.setMinMax(1, max(1, self.engine.page_count))
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self._run(print_pdf, printer, self.engine)
+    def document_paper_mm(self) -> tuple[float, float] | None:
+        if not self.engine.page_count:
+            return None
+        page = self.engine.doc[0].rect
+        return page.width * 25.4 / 72, page.height * 25.4 / 72
+
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
+        first = self.engine.doc[0].rect
+        as_in_file = (layout.orientation() == QPageLayout.Orientation.Landscape) == (first.width > first.height)
+        return PdfPages(self.engine, layout, real_size=settings.get("scaling") == "real", upright=as_in_file)
 
     def on_zoom_changed(self, pct: int) -> None:
         self.set_zoom(max(35, min(350, int(pct))) / 100.0)

@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPageLayout, QPainter, QPdfWriter, QPen, QShortcut, QTextDocument
-from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPageLayout, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QCheckBox,
@@ -42,6 +41,7 @@ from PySide6.QtWidgets import (
 
 from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.printing import PrintPages, TablePages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import UserFileError
@@ -2316,9 +2316,6 @@ class AxessMainWindow(OfficeAppMainWindow):
         th_bg = "#4A2326" if dark else "#F3E8E8"
         th_fg = "#FECACA" if dark else "#7B2629"
         wide = len(cols) > 8
-        now_s = _dt.datetime.now().strftime("%d/%m/%Y %H:%M")
-        rec_lbl = tr("Tổng số bản ghi", "Total records", "총 레코드", lang=self._lang)
-        gen_lbl = tr("Ngày lập", "Generated", "생성 일시", lang=self._lang)
         ths = "".join(f"<th>{_html.escape(str(c))}</th>" for c in cols)
         trs = []
         for idx, row in enumerate(rows):
@@ -2332,7 +2329,7 @@ class AxessMainWindow(OfficeAppMainWindow):
             f"<html><body style='background:{bg};color:{fg};font-family:Segoe UI,Arial,sans-serif;margin:18px'>"
             f"<div style='background:#A4373A;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
             f"<div style='font-size:15pt;font-weight:700'>{_html.escape(title)}</div>"
-            f"<div style='font-size:9pt;opacity:0.9;margin-top:2px'>{gen_lbl}: {now_s} &nbsp;|&nbsp; {rec_lbl}: {len(rows)}</div>"
+            f"<div style='font-size:9pt;opacity:0.9;margin-top:2px'>{self._report_note(len(rows))}</div>"
             f"</div>"
             f"<table width='100%' cellspacing='0' cellpadding='{2 if wide else 6}' style='font-size:{7 if wide else 10}pt;border-collapse:collapse;margin-top:14px;border:1px solid {bdr}'>"
             f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #A4373A'>{ths}</tr></thead>"
@@ -2342,17 +2339,23 @@ class AxessMainWindow(OfficeAppMainWindow):
             f"</body></html>"
         )
 
-    def _print_report(self, printer: QPrinter | QPdfWriter) -> None:
-        """Put on paper what the window shows, always in light colours."""
+    def print_pages(self, layout: QPageLayout, settings: dict[str, Any]) -> PrintPages:
+        """What the window shows, always in light colours."""
         title, cols, rows = self._report_data(self.work_stack.currentIndex())
-        if len(cols) > 8:
-            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
-        doc = QTextDocument()
-        doc.setHtml(self._report_html(title, cols, rows))
-        doc.print_(printer)
+        return TablePages(layout, title, cols, rows, note=self._report_note(len(rows)), shown=_shown)
 
-    def render_print_preview_pixmap(self):
-        return self.work_stack.grab()
+    def _report_note(self, count: int) -> str:
+        generated = tr("Ngày lập", "Generated", "생성 일시", lang=self._lang)
+        records = tr("Tổng số bản ghi", "Total records", "총 레코드", lang=self._lang)
+        return f"{generated}: {_dt.datetime.now():%d/%m/%Y %H:%M}  |  {records}: {count}"
+
+    def document_paper_mm(self) -> tuple[float, float]:
+        """A4, lying for many columns."""
+        try:
+            wide = len(self._report_data(self.work_stack.currentIndex())[1]) > 8
+        except Exception:
+            wide = False
+        return (297.0, 210.0) if wide else (210.0, 297.0)
 
     def _on_command(self, cmd_id: str) -> None:
         if cmd_id == "ax.save":
@@ -2779,19 +2782,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         return super().confirm_close_if_dirty(force_prompt=force_prompt)
 
     def on_export_pdf(self, path: Path) -> None:
-        writer = QPdfWriter(str(path))  # unlike QPrinter it does not first look for every printer in the network
-        self.apply_backstage_print_settings(writer)
-        self._print_report(writer)
-
-    def on_print_document(self) -> None:
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        self.apply_backstage_print_settings(printer)
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            try:
-                self._print_report(printer)
-            except Exception as exc:
-                QMessageBox.warning(self, "HMS-EDATA", str(exc))
+        self._fill_print_settings()
+        self.write_pages_pdf(path)
 
     # ── Round 18 Access 16 Wizards (Query Plan, Find Duplicates, Find Unmatched) ──
 

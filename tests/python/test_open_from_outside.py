@@ -61,7 +61,7 @@ def test_every_app_fills_in_the_shared_file_commands(name):
         c for c in vars(module).values()
         if isinstance(c, type) and issubclass(c, OfficeAppMainWindow) and c.__module__ == module.__name__
     )  # fmt: skip
-    hooks = ["on_new_template", "on_load_file", "on_export_pdf", "on_print_document"]
+    hooks = ["on_new_template", "on_load_file", "on_export_pdf", "print_pages"]
     if name != "outlok":  # saving a message has a window of its own
         hooks.append("on_save_file")
     missing = [h for h in hooks if getattr(window, h) is getattr(OfficeAppMainWindow, h)]

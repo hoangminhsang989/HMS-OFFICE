@@ -9,10 +9,10 @@ import sqlite3
 import subprocess
 import sys
 
+import fitz
 import openpyxl
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QLineEdit, QMessageBox, QTableWidget
 
 from hms_office.axess import app as edata_app
@@ -526,22 +526,23 @@ def test_rows_keep_the_order_of_the_query(win):
     assert [r[0] for r in grid(win.sql_result)] == ["2000", "9000", "10,000"]
 
 
-def test_paper_shows_what_is_on_screen(win, user, monkeypatch, tmp_path):
-    printed = []
-    monkeypatch.setattr(QTextDocument, "print_", lambda doc, printer: printed.append(doc.toPlainText()))
+def test_paper_shows_what_is_on_screen(win, user, tmp_path):
+    def paper() -> str:
+        win.on_export_pdf(tmp_path / "a.pdf")
+        with fitz.open(tmp_path / "a.pdf") as doc:
+            return " ".join("".join(page.get_text() for page in doc).split())
+
     win.db.save_report("AAA", "SELECT * FROM KhachHang", "DANH SÁCH KHÁCH")
     win._refresh_objects()
     win._open_saved_report(win.obj_reports.findItems("BaoCaoDonHang", Qt.MatchFlag.MatchExactly)[0])
-    win.on_export_pdf(tmp_path / "a.pdf")
-    assert "BÁO CÁO ĐƠN HÀNG" in printed[-1] and "BÁO CÁO ĐƠN HÀNG" in win.report_view.toPlainText()
+    assert "BÁO CÁO ĐƠN HÀNG" in paper() and "BÁO CÁO ĐƠN HÀNG" in win.report_view.toPlainText()
     win._on_command("ax.datasheet")
     pick(win, "KhachHang")
-    win.on_export_pdf(tmp_path / "a.pdf")
-    assert "KhachHang" in printed[-1] and "Công ty HMS" in printed[-1] and win.work_stack.currentIndex() == 0
+    text = paper()
+    assert "KhachHang" in text and "Công ty HMS" in text and win.work_stack.currentIndex() == 0
     win._on_command("ax.sql")
     win.run_sql_with_params("select 'chỉ dòng này' as X")
-    win.on_export_pdf(tmp_path / "a.pdf")
-    assert "chỉ dòng này" in printed[-1]
+    assert "chỉ dòng này" in paper()
     win.db.save_report("AAA", "SELECT * FROM KhongCo", "HỎNG")
     win._on_command("ax.report")
     assert "KhongCo" in user.told[0]

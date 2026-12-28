@@ -275,7 +275,7 @@ def test_window_shows_the_design(qtbot, tmp_path):
     qtbot.addWidget(win)
     win.on_load_file(path)
     assert win.canvas._looks
-    assert _near(win.render_print_preview_pixmap().toImage(), 50, 50, "#FF0000")
+    assert _near(win.render_print_preview_pixmap().toImage(), 80, 80, "#FF0000")
     assert _near(win._render_slide_thumb_icon(win._cur_slide(), 160, 90).pixmap(160, 90).toImage(), 15, 15, "#FF0000", 20)
 
 
