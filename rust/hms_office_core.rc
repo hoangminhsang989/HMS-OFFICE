@@ -1,6 +1,6 @@
 1 VERSIONINFO
- FILEVERSION 0,1,8,0
- PRODUCTVERSION 0,1,8,0
+ FILEVERSION 0,1,9,0
+ PRODUCTVERSION 0,1,9,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -13,12 +13,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "HMS Engineering\0"
             VALUE "FileDescription", "HMS-ESUITE Native Rust OOXML & Document Engine\0"
-            VALUE "FileVersion", "0.1.8.0\0"
+            VALUE "FileVersion", "0.1.9.0\0"
             VALUE "InternalName", "hms_office_core\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 HMS Engineering\0"
             VALUE "OriginalFilename", "hms_office_core.pyd\0"
             VALUE "ProductName", "HMS-ESUITE\0"
-            VALUE "ProductVersion", "0.1.8.0\0"
+            VALUE "ProductVersion", "0.1.9.0\0"
         END
     END
     BLOCK "VarFileInfo"

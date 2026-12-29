@@ -2,3 +2,4 @@
 
 pub mod excel_formula_xll_calc;
 pub mod office_chart_engine;
+pub mod xml_tree;

@@ -16385,6 +16385,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.8");
+        assert_eq!(version(), "0.1.9");
     }
 }

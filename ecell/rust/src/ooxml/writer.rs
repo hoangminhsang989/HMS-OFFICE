@@ -29,11 +29,11 @@ use crate::grid::{
 };
 use crate::{MAX_COLS, MAX_ROWS};
 
+use super::chart_look::chart_xml;
 use super::chartex_xml::{
     chartex_xml_for_save, is_saved_as_chartex, required_namespace, CT_CHARTEX, CT_CHART_COLORS,
     CT_CHART_STYLE, REL_CHART_COLORS, REL_CHART_STYLE,
 };
-use super::charts_xml::write_chart_xml;
 use super::drawings_xml::{write_drawing_rels_xml, write_drawing_xml};
 use super::pivot_xml::{
     write_pivot_cache_def_xml, write_pivot_cache_records_xml, write_pivot_table_xml,
@@ -407,26 +407,33 @@ pub(super) fn file_error_text(err: ExcelError) -> &'static str {
     }
 }
 
-/// Style and colour parts beside `chartEx{n}.xml`: link type, content type, path and XML.
-fn chartex_looks<'a>(
+/// Style and colour parts beside the part of a chart: link type, content type, path and XML.
+fn chart_looks<'a>(
     chart: &'a ChartSpec,
     chart_path: &str,
 ) -> Vec<(&'static str, &'static str, String, &'a str)> {
-    let Some(src) = chart
-        .chartex
-        .as_ref()
-        .filter(|_| is_saved_as_chartex(chart))
-    else {
-        return Vec::new();
+    let (style, colors) = if is_saved_as_chartex(chart) {
+        let src = chart.chartex.as_ref();
+        (
+            src.and_then(|s| s.style.as_deref()),
+            src.and_then(|s| s.colors.as_deref()),
+        )
+    } else {
+        let src = chart.source.as_ref();
+        (
+            src.and_then(|s| s.style.as_deref()),
+            src.and_then(|s| s.colors.as_deref()),
+        )
     };
     [
-        (REL_CHART_STYLE, CT_CHART_STYLE, "styleEx", &src.style),
-        (REL_CHART_COLORS, CT_CHART_COLORS, "colorsEx", &src.colors),
+        (REL_CHART_STYLE, CT_CHART_STYLE, "style", style),
+        (REL_CHART_COLORS, CT_CHART_COLORS, "colors", colors),
     ]
     .into_iter()
     .filter_map(|(rel, ct, name, xml)| {
-        let path = chart_path.replacen("charts/chartEx", &format!("charts/{name}"), 1);
-        Some((rel, ct, path, xml.as_deref()?))
+        // `chartEx3.xml` has `styleEx3.xml` beside it, `chart3.xml` has `style3.xml`.
+        let path = chart_path.replacen("charts/chart", &format!("charts/{name}"), 1);
+        Some((rel, ct, path, xml?))
     })
     .collect()
 }
@@ -840,12 +847,13 @@ fn write_xlsx_bytes_with_options(
 
         for (chart, c_path) in &plan.chart_files {
             start_unique_file(&mut zw, c_path, opts, &mut written_lower)?;
-            if !is_saved_as_chartex(chart) {
-                write_chart_xml(&mut zw, wb, chart)?;
-                continue;
-            }
-            zw.write_all(chartex_xml_for_save(wb, chart).as_bytes())?;
-            let looks = chartex_looks(chart, c_path);
+            let xml = if is_saved_as_chartex(chart) {
+                chartex_xml_for_save(wb, chart)
+            } else {
+                chart_xml(wb, chart)?
+            };
+            zw.write_all(xml.as_bytes())?;
+            let looks = chart_looks(chart, c_path);
             for (_, _, path, xml) in &looks {
                 start_unique_file(&mut zw, path, opts, &mut written_lower)?;
                 zw.write_all(xml.as_bytes())?;
@@ -1765,7 +1773,7 @@ fn build_package_plan_with_options<'a>(
                 }
             };
             replaced_lower.insert(c_path.to_ascii_lowercase());
-            for (_, _, path, _) in chartex_looks(chart, &c_path) {
+            for (_, _, path, _) in chart_looks(chart, &c_path) {
                 replaced_lower.insert(path.to_ascii_lowercase());
             }
             chart_files.push((chart, c_path.clone()));
@@ -2089,7 +2097,7 @@ fn build_package_plan_with_options<'a>(
     }
     for (chart, cp) in &chart_files {
         existing_output_lower.insert(cp.to_ascii_lowercase());
-        for (_, _, path, _) in chartex_looks(chart, cp) {
+        for (_, _, path, _) in chart_looks(chart, cp) {
             existing_output_lower.insert(path.to_ascii_lowercase());
         }
     }
@@ -8955,7 +8963,7 @@ fn write_content_types_xml<W: Write>(
     for (chart, cp) in &plan.chart_files {
         if is_saved_as_chartex(chart) {
             push_override(cp, CT_CHARTEX);
-            for (_, content_type, path, _) in chartex_looks(chart, cp) {
+            for (_, content_type, path, _) in chart_looks(chart, cp) {
                 push_override(&path, content_type);
             }
         } else {

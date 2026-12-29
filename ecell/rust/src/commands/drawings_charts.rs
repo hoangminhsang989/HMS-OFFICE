@@ -1000,6 +1000,10 @@ impl Command for UpdateChartCommand {
             UpdateChartMode::Replace(rep) => {
                 let mut cloned = rep.clone();
                 cloned.id = self.chart_id;
+                if cloned.source.is_none() {
+                    // A chart put together anew keeps the looks of the one it replaces.
+                    cloned.source.clone_from(&prev.source);
+                }
                 if cloned.sheet.trim().is_empty() {
                     cloned.sheet = prev.sheet.clone();
                 } else {

@@ -8,11 +8,11 @@ use crate::grid::chart::{
     normalize_bar_shape, normalize_bubble_size_represents, normalize_display_units,
 };
 use crate::grid::{
-    build_pivot_chart_series, evaluate_chart_snapshot, ChartAxisGroup, ChartAxisSpec,
-    ChartAxisType, ChartDataLabels, ChartDisplayBlanksAs, ChartErrorBarDirection,
-    ChartErrorBarType, ChartErrorBars, ChartLegendPos, ChartManualLayout, ChartRowCol, ChartSeries,
-    ChartSnapshot, ChartSpec, ChartTickLabelPos, ChartTickMark, ChartTrendline, ChartTrendlineType,
-    ChartType, GridError, PivotChartSource, Workbook,
+    build_pivot_chart_series, evaluate_chart_spec, ChartAxisGroup, ChartAxisSpec, ChartAxisType,
+    ChartDataLabels, ChartDisplayBlanksAs, ChartErrorBarDirection, ChartErrorBarType,
+    ChartErrorBars, ChartLegendPos, ChartManualLayout, ChartRowCol, ChartSeries, ChartSnapshot,
+    ChartSpec, ChartTickLabelPos, ChartTickMark, ChartTrendline, ChartTrendlineType, ChartType,
+    GridError, PivotChartSource, Workbook,
 };
 
 use super::drawings_xml::{NS_A, NS_C, NS_REL};
@@ -2344,7 +2344,7 @@ pub(crate) fn write_chart_xml<W: Write>(
     wb: &Workbook,
     chart: &ChartSpec,
 ) -> Result<(), GridError> {
-    let snapshot: Option<ChartSnapshot> = evaluate_chart_snapshot(wb, chart.id).ok();
+    let snapshot: Option<ChartSnapshot> = evaluate_chart_spec(wb, chart).ok();
 
     let mut w = Writer::new(dest);
     w.write_event(Event::Decl(BytesDecl::new(

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -1307,6 +1308,16 @@ pub struct ChartExSource {
     pub colors: Option<String>,
 }
 
+/// XML of a chart as it was in the file, with the looks [`ChartSpec`] does not know.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChartSource {
+    pub xml: String,
+    pub style: Option<String>,
+    pub colors: Option<String>,
+    /// The chart as it was read from the XML: what differs from it was edited since.
+    pub base: Box<ChartSpec>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChartSpec {
     pub id: u32,
@@ -1381,6 +1392,8 @@ pub struct ChartSpec {
     pub secondary_y_axis: Option<ChartAxisSpec>,
     #[serde(default)]
     pub chartex: Option<ChartExSource>,
+    #[serde(skip)]
+    pub source: Option<Arc<ChartSource>>,
 }
 
 impl ChartSpec {
@@ -1441,6 +1454,7 @@ impl ChartSpec {
             secondary_x_axis: None,
             secondary_y_axis: None,
             chartex: None,
+            source: None,
         }
     }
 
@@ -3223,6 +3237,11 @@ pub fn evaluate_chart_spec(wb: &Workbook, chart: &ChartSpec) -> Result<ChartSnap
         let n_vals = val_pts.len();
         let mut categories = Vec::with_capacity(n_vals);
         let mut x_values = Vec::with_capacity(n_vals);
+        // One word among the X values, and Excel counts 1, 2, 3 for all of them.
+        let x_by_count = eff_type.is_xy_numeric()
+            && cat_pts
+                .iter()
+                .any(|p| matches!(p, ExtractedPoint::Text(t) if !t.is_empty()));
         for i in 0..n_vals {
             let cat_str = match cat_pts.get(i) {
                 Some(ExtractedPoint::Number(_, disp)) => disp.clone(),
@@ -3232,7 +3251,7 @@ pub fn evaluate_chart_spec(wb: &Workbook, chart: &ChartSpec) -> Result<ChartSnap
             };
             categories.push(cat_str);
 
-            let x_val = if eff_type.is_xy_numeric() {
+            let x_val = if eff_type.is_xy_numeric() && !x_by_count {
                 match cat_pts.get(i) {
                     Some(ExtractedPoint::Number(n, _)) if n.is_finite() => Some(*n),
                     Some(ExtractedPoint::Empty) => None,

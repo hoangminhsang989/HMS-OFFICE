@@ -323,6 +323,7 @@ fn comparable(chart: &ChartSpec) -> ChartSpec {
     c.id = 0;
     c.sheet.clear();
     c.chartex = None;
+    c.source = None;
     if c.title_formula.is_some() {
         c.title = None;
     }

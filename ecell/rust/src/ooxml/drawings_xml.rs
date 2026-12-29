@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::sync::Arc;
 
 use quick_xml::events::{BytesDecl, BytesStart, BytesText, Event};
 use quick_xml::Writer;
@@ -1105,7 +1106,7 @@ pub(crate) fn parse_drawing_xml(
                                                 .flatten()
                                             });
                                         if let Some(mut chart_spec) = parsed {
-                                            keep_chartex_source(
+                                            keep_chart_source(
                                                 cache,
                                                 &chart_path,
                                                 &mut chart_spec,
@@ -1218,7 +1219,7 @@ pub(crate) fn parse_drawing_xml(
 }
 
 /// Keeps the XML of a chart of Excel 2016, so that saving gives back the same chart.
-fn keep_chartex_source(
+fn keep_chart_source(
     cache: &OoxmlArchiveCache,
     chart_path: &str,
     chart: &mut ChartSpec,
@@ -1228,23 +1229,21 @@ fn keep_chartex_source(
         let bytes = cache.get_part(path)?;
         decode_xml_to_utf8(bytes)
     };
-    let Some(xml) = part(chart_path).filter(|x| x.contains(NS_CX)) else {
+    let Some(xml) = part(chart_path) else {
         return;
     };
+    let is_new = xml.contains(NS_CX);
     // Pictures and outside data hang on links that are not kept: such a chart is written anew.
-    if xml.contains("r:embed=") || xml.contains("r:id=") {
+    if is_new && (xml.contains("r:embed=") || xml.contains("r:id=")) {
         return;
     }
-    let mut source = ChartExSource {
-        xml,
-        ..Default::default()
-    };
+    let (mut style, mut colors) = (None, None);
     let rels_path = rels_path_for_part(chart_path);
     if let Some(bytes) = cache.get_part(&rels_path) {
         for rel in parse_relationships(chart_path, bytes).unwrap_or_default() {
             let slot = match rel.rel_type.as_str() {
-                REL_CHART_STYLE => &mut source.style,
-                REL_CHART_COLORS => &mut source.colors,
+                REL_CHART_STYLE => &mut style,
+                REL_CHART_COLORS => &mut colors,
                 _ => continue,
             };
             let path = normalize_zip_path(&rel.target);
@@ -1252,7 +1251,11 @@ fn keep_chartex_source(
             managed_chart_lower.insert(path.to_ascii_lowercase());
         }
     }
-    chart.chartex = Some(source);
+    if is_new {
+        chart.chartex = Some(ChartExSource { xml, style, colors });
+    } else {
+        chart.source = super::chart_look::source_of(&xml, chart, style, colors).map(Arc::new);
+    }
 }
 
 /// Writes `xl/drawings/drawing{n}.xml` and returns the `.rels` entries needed for embedded media/charts.
