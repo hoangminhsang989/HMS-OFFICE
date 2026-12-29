@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication
 from hms_excel.app import ExcelMainWindow
 from hms_excel.spec_loader import SpecLoader
 from hms_excel.ui.dialogs import FindReplaceDialog
+from hms_excel.ui.theme import EXCEL_GREEN
 
 
 def test_every_ribbon_and_qat_command_has_live_handler(qapp) -> None:
@@ -323,5 +324,5 @@ def test_phase9c_review_fixes_units_dialogs_menus_and_structural_parity(qapp) ->
         for x in range(rh_w + 140, rh_w + 170)
         for y in range(max(0, round(yb) - 1), min(img.height(), round(yb) + 2))
     ]
-    assert (16, 124, 65) in green_hits
+    assert QColor(EXCEL_GREEN).getRgb()[:3] in green_hits
     win.close()

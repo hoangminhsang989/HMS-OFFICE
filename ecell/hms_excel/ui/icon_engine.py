@@ -110,7 +110,7 @@ def _resolve_tokens(
             "{{BLUE}}": "#BAE6FD",
             "{{GOLD}}": "#FDE68A",
             "{{DANGER}}": "#FECACA",
-            "{{SURFACE}}": "#0B5E31",
+            "{{SURFACE}}": "#065F44",
             "{{TINT}}": "#188A4B",
             "{{BLUE_TINT}}": "#1D4ED8",
             "{{GOLD_TINT}}": "#B45309",
@@ -120,7 +120,7 @@ def _resolve_tokens(
         tokens = {
             "{{FG}}": "#24292F",
             "{{MUTED}}": "#64748B",
-            "{{ACCENT}}": "#107C41",
+            "{{ACCENT}}": "#087F5B",
             "{{BLUE}}": "#185ABD",
             "{{GOLD}}": "#D97706",
             "{{DANGER}}": "#C42B1C",
@@ -150,6 +150,16 @@ def _substitute_tokens(svg_text: str, tokens: dict[str, str] | None) -> str:
         if placeholder in out:
             out = out.replace(placeholder, val)
     return out
+
+
+def _screen_scales() -> tuple[float, ...]:
+    """1 and 2, and the scale of every screen; a picture drawn for another scale is blurred."""
+    from PySide6.QtGui import QGuiApplication
+
+    found = {1.0, 2.0}
+    if QGuiApplication.instance() is not None:
+        found.update(round(s.devicePixelRatio(), 4) for s in QGuiApplication.screens())
+    return tuple(sorted(found))
 
 
 def _render_renderer_pixmap(renderer: object, width: int, height: int, *, dpr: float) -> QPixmap:
@@ -228,7 +238,7 @@ def render_command_icon(
     icon = QIcon()
     # The Ribbon shows one picture at several sizes; drawing each size keeps the lines sharp.
     for px in (16, 18, 20, 32) if size == 20 else (size,):
-        for dpr in (1.0, 2.0):
+        for dpr in _screen_scales():
             icon.addPixmap(_render_renderer_pixmap(renderer, px, px, dpr=dpr))
 
     while len(_ICON_CACHE) >= _MAX_ICON_CACHE:

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from functools import lru_cache
+import math
 from pathlib import Path
 import re
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from hms_office.branding import get_app_spec
@@ -51,28 +52,42 @@ def _resolve_tokens(pal: OfficeThemePalette) -> dict[str, str]:
         return {
             "{{FG}}": "#F1F5F9",
             "{{MUTED}}": "#94A3B8",
-            "{{ACCENT}}": pal.accent_hover,
+            "{{ACCENT}}": QColor(pal.accent_hover).lighter(125).name(),
             "{{BLUE}}": "#60A5FA",
             "{{GOLD}}": "#FBBF24",
             "{{DANGER}}": "#F87171",
             "{{SURFACE}}": "#2B2D31",
             "{{TINT}}": pal.accent_tint,
+            "{{BLUE_TINT}}": "#1E3A5F",
+            "{{GOLD_TINT}}": "#4A3A12",
+            "{{DANGER_TINT}}": "#4C2226",
         }
     return {
-        "{{FG}}": "#323130",
-        "{{MUTED}}": "#605E5C",
+        "{{FG}}": "#24292F",
+        "{{MUTED}}": "#64748B",
         "{{ACCENT}}": pal.accent,
         "{{BLUE}}": "#185ABD",
-        "{{GOLD}}": "#CA8A04",
-        "{{DANGER}}": "#C4314B",
+        "{{GOLD}}": "#D97706",
+        "{{DANGER}}": "#C42B1C",
         "{{SURFACE}}": "#FFFFFF",
         "{{TINT}}": pal.accent_tint,
+        "{{BLUE_TINT}}": "#DBEAFE",
+        "{{GOLD_TINT}}": "#FEF3C7",
+        "{{DANGER_TINT}}": "#FEE2E2",
     }
 
 
-def render_svg_pixmap(svg_text: str, width: int, height: int | None = None, dpr: int = 1) -> QPixmap:
+def screen_scales() -> tuple[float, ...]:
+    """1 and 2, and the scale of every screen; a picture drawn for another scale is blurred."""
+    found = {1.0, 2.0}
+    if QGuiApplication.instance() is not None:
+        found.update(round(s.devicePixelRatio(), 4) for s in QGuiApplication.screens())
+    return tuple(sorted(found))
+
+
+def render_svg_pixmap(svg_text: str, width: int, height: int | None = None, dpr: float = 1) -> QPixmap:
     h = height or width
-    pm = QPixmap(width * dpr, h * dpr)
+    pm = QPixmap(math.ceil(width * dpr), math.ceil(h * dpr))
     pm.setDevicePixelRatio(float(dpr))
     pm.fill(Qt.GlobalColor.transparent)
     renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
@@ -90,6 +105,8 @@ def render_command_icon(
     size: int = 20,
     on_header: bool = False,
 ) -> QIcon:
+    if icon_key.startswith("app:"):
+        return load_app_icon(icon_key[4:])
     pal = palette or build_palette("esuite", "colorful")
     key = icon_key.strip().lower()
     cache_key = (key, pal.app_key, pal.name, on_header, size)
@@ -113,13 +130,14 @@ def render_command_icon(
         tokens["{{GOLD}}"] = "#FDE68A"
         tokens["{{DANGER}}"] = "#FFFFFF"
         tokens["{{SURFACE}}"] = pal.accent_dark
-        tokens["{{TINT}}"] = pal.accent_dark
+        for tint in ("{{TINT}}", "{{BLUE_TINT}}", "{{GOLD_TINT}}", "{{DANGER_TINT}}"):
+            tokens[tint] = pal.accent_dark
 
     for k, v in tokens.items():
         svg_text = svg_text.replace(k, v)
 
     icon = QIcon()
-    for dpr in (1, 2):
+    for dpr in screen_scales():
         icon.addPixmap(render_svg_pixmap(svg_text, size, size, dpr=dpr))
 
     _ICON_CACHE[cache_key] = icon

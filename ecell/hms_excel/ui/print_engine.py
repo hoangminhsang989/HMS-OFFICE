@@ -180,6 +180,20 @@ def _split_hf_run_lines(
     return lines
 
 
+#: Stands for the picture of a section in the text of its runs (see ``&G``)
+_HF_PICTURE_MARK = "\ufffc"
+
+
+def _hf_picture(bridge: WorkbookBridge, sheet: str, slot: str, bw: bool) -> tuple[QImage, float, float] | None:
+    pic = bridge.get_header_footer_picture(slot, sheet=sheet)
+    if pic is None:
+        return None
+    img = QImage.fromData(pic["bytes"])
+    if img.isNull():
+        return None
+    return (image_to_grayscale_bw(img) if bw else img), float(pic["width_pt"]), float(pic["height_pt"])
+
+
 def _draw_hf_runs(
     painter: QPainter,
     rect: QRectF,
@@ -191,7 +205,9 @@ def _draw_hf_runs(
     *,
     v_align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignVCenter,
     normal_font: tuple[str, float] = (UI_FONT_FAMILY, 11.0),
+    picture: tuple[QImage, float, float] | None = None,
 ) -> None:
+    """Draw one section of a header or footer; ``picture`` (image, width, height in pt) stands where ``&G`` is."""
     if not plain_text and not runs:
         return
     if not runs and "\n" not in plain_text and "\r" not in plain_text:
@@ -203,16 +219,18 @@ def _draw_hf_runs(
 
     dev = painter.device()
     logical_lines = _split_hf_run_lines(runs, plain_text)
-    prepared_lines: list[tuple[float, float, list[tuple[str, QFont, QColor, float]]]] = []
+    prepared_lines: list[tuple[float, float, list[tuple[str, QFont | None, QColor, float, float, float]]]] = []
     for line_runs in logical_lines:
-        chunks: list[tuple[str, QFont, QColor, float]] = []
+        chunks: list[tuple[str, QFont | None, QColor, float, float, float]] = []
         total_w = 0.0
         line_h = max(8.0, 10.5 * scale_factor)
         for r in line_runs:
             txt = str(r.get("text", ""))
             if not txt:
                 continue
-            default_pt = float(r.get("font_size_pt") or normal_font[1])
+            full_pt = float(r.get("font_size_pt") or normal_font[1])
+            raised = 1 if r.get("superscript") else (-1 if r.get("subscript") else 0)
+            default_pt = full_pt * (0.65 if raised else 1.0)
             f = _print_qfont(
                 painter,
                 str(r.get("font_name") or normal_font[0]),
@@ -224,10 +242,18 @@ def _draw_hf_runs(
             )
             col = QColor("#000000") if r.get("color_rgb") is None else _rgb_color(r["color_rgb"], bw=bw)
             fm = QFontMetricsF(f, dev) if dev is not None else QFontMetricsF(f)
-            w = fm.horizontalAdvance(txt)
-            line_h = max(line_h, default_pt * scale_factor * 1.3)
-            total_w += w
-            chunks.append((txt, f, col, w))
+            text_h = full_pt * scale_factor * 1.3
+            for n, piece in enumerate(txt.split(_HF_PICTURE_MARK)):
+                if n and picture is not None:
+                    pic_w, pic_h = picture[1] * scale_factor, picture[2] * scale_factor
+                    chunks.append(("", None, col, pic_w, pic_h, 0.0))
+                    total_w += pic_w
+                    line_h = max(line_h, pic_h)
+                if piece:
+                    w = fm.horizontalAdvance(piece)
+                    line_h = max(line_h, text_h)
+                    total_w += w
+                    chunks.append((piece, f, col, w, text_h, raised * full_pt * scale_factor * 0.3))
         prepared_lines.append((total_w, line_h, chunks))
 
     if not any(ch for _w, _h, ch in prepared_lines):
@@ -237,7 +263,7 @@ def _draw_hf_runs(
     if v_align == Qt.AlignmentFlag.AlignTop:
         y = rect.top()
     elif v_align == Qt.AlignmentFlag.AlignBottom:
-        y = max(rect.top(), rect.bottom() - total_block_h)
+        y = rect.bottom() - total_block_h
     else:
         y = rect.top() + (rect.height() - total_block_h) * 0.5
 
@@ -249,10 +275,15 @@ def _draw_hf_runs(
                 x = max(rect.left(), rect.right() - total_w)
             else:
                 x = rect.center().x() - total_w / 2.0
-            for txt, f, col, w in chunks:
+            for txt, f, col, w, h, rise in chunks:
+                if f is None:
+                    assert picture is not None
+                    painter.drawImage(QRectF(x, y + line_h - h, w, h), picture[0])
+                    x += w
+                    continue
                 painter.setFont(f)
                 painter.setPen(col)
-                seg = QRectF(x, y, max(w + 2.0, 4.0), line_h)
+                seg = QRectF(x, y + line_h - h - rise, max(w + 2.0, 4.0), h)
                 painter.drawText(seg, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), txt)
                 x += w
         y += line_h
@@ -546,12 +577,29 @@ def render_print_page_to_painter(
     h_sec = hf_data.get("header", {})
     f_sec = hf_data.get("footer", {})
     normal_font = bridge.normal_font(sheet)
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("left_runs", []), h_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("center_runs", []), h_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
-    _draw_hf_runs(painter, hdr_rect, h_sec.get("right_runs", []), h_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignTop, normal_font=normal_font)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("left_runs", []), f_sec.get("left", ""), Qt.AlignmentFlag.AlignLeft, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("center_runs", []), f_sec.get("center", ""), Qt.AlignmentFlag.AlignHCenter, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
-    _draw_hf_runs(painter, ftr_rect, f_sec.get("right_runs", []), f_sec.get("right", ""), Qt.AlignmentFlag.AlignRight, hf_scale, bw, v_align=Qt.AlignmentFlag.AlignBottom, normal_font=normal_font)
+    for band, rect, sections, v_align in (
+        ("H", hdr_rect, h_sec, Qt.AlignmentFlag.AlignTop),
+        ("F", ftr_rect, f_sec, Qt.AlignmentFlag.AlignBottom),
+    ):
+        for side, align in (
+            ("left", Qt.AlignmentFlag.AlignLeft),
+            ("center", Qt.AlignmentFlag.AlignHCenter),
+            ("right", Qt.AlignmentFlag.AlignRight),
+        ):
+            runs = sections.get(f"{side}_runs", [])
+            marked = any(_HF_PICTURE_MARK in str(r.get("text", "")) for r in runs)
+            _draw_hf_runs(
+                painter,
+                rect,
+                runs,
+                sections.get(side, ""),
+                align,
+                hf_scale,
+                bw,
+                v_align=v_align,
+                normal_font=normal_font,
+                picture=_hf_picture(bridge, sheet, side[0].upper() + band, bw) if marked and not draft else None,
+            )
 
     body_clip = QRectF(
         m_left,
@@ -1029,11 +1077,13 @@ def render_print_page_to_painter(
                     snap = _bw_chart_snapshot(snap)
                 dev = painter.device()
                 dev_dpi_y = float(dev.logicalDpiY() or _PT_PER_IN) if dev is not None else _PX_PER_IN
-                chart_w = max(24.0, float(dw))
-                chart_h = max(24.0, float(dh))
+                # The paper makes columns wider than the screen does; the chart gets that room, its text no stretching.
+                unit = _PX_TO_PT * scale
+                chart_w = max(24.0, pw / unit)
+                chart_h = max(24.0, ph / unit)
                 painter.save()
                 painter.translate(px, py)
-                painter.scale(pw / chart_w, ph / chart_h)
+                painter.scale(unit, unit)
                 paint_chart(
                     painter,
                     QRectF(0.0, 0.0, chart_w, chart_h),
@@ -1274,7 +1324,55 @@ def resolve_printable_sheets(
     if scope == "workbook":
         vis = bridge.visible_sheet_names()
         return vis or [bridge.active_sheet()]
+    if scope == "active":
+        return bridge.selected_sheets()
     return [bridge.active_sheet()]
+
+
+def _whole_sheet_area(bridge: WorkbookBridge, sheet: str) -> list[tuple[int, int, int, int]] | None:
+    """What is printed of ``sheet`` when its print area is passed over; None where it has none."""
+    if not bridge.get_print_area(sheet):
+        return None
+    _start, (r1, c1) = bridge.used_range(sheet) or ((0, 0), (0, 0))
+    for drw in bridge.list_drawings(sheet):
+        corner = (drw.get("anchor") or {}).get("to") or {}
+        r1, c1 = max(r1, int(corner.get("row", 0))), max(c1, int(corner.get("col", 0)))
+    return [(0, 0, r1, c1)]
+
+
+def _chart_page(bridge: WorkbookBridge, chart_id: int) -> dict[str, Any]:
+    """The job entry of a chart printed alone: it fills a sheet laid on its side, as in Excel."""
+    sheet = next((str(c["sheet"]) for c in bridge.list_charts() if int(c["id"]) == chart_id), bridge.active_sheet())
+    setup = dict(bridge.get_page_setup(sheet))
+    w, h = float(setup.get("paper_width_in", 8.5)), float(setup.get("paper_height_in", 11.0))
+    setup |= {"orientation": "landscape", "paper_width_in": max(w, h), "paper_height_in": min(w, h)}
+    return {
+        "sheet": sheet,
+        "page_info": {"kind": "chart", "chart_id": chart_id, "page_number": 1},
+        "pagination": {"total_pages": 1, "has_content": True},
+        "sheet_page_sequence": 1,
+        "setup": setup,
+        "global_page": 1,
+        "global_total": 1,
+    }
+
+
+def _entry_setup(bridge: WorkbookBridge, entry: dict[str, Any]) -> dict[str, Any]:
+    """Page setup that ``entry`` is printed with."""
+    return entry.get("setup") or bridge.get_page_setup(str(entry["sheet"]))
+
+
+def _number_pages(bridge: WorkbookBridge, entries: list[dict[str, Any]]) -> None:
+    """Let ``&P`` run on from sheet to sheet and ``&N`` count the whole job, as Excel does."""
+    sheet, number = None, 0
+    for ent in entries:
+        number += 1
+        if ent["sheet"] != sheet:
+            sheet = ent["sheet"]
+            first = bridge.get_page_setup(sheet).get("first_page_number")
+            number = number if first is None else int(first)
+        ent["page_info"] = {**ent["page_info"], "page_number": number}
+        ent["pagination"] = {**ent["pagination"], "total_pages": len(entries)}
 
 
 def get_effective_print_pages(
@@ -1340,9 +1438,21 @@ def build_print_job_pages(
     sheets: list[str] | None = None,
     from_page: int | None = None,
     to_page: int | None = None,
+    ignore_print_area: bool = False,
+    chart_id: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Build flattened multi-sheet/selection print job entries filtered by optional 1-based page bounds."""
+    """Build flattened multi-sheet/selection print job entries filtered by optional 1-based page bounds.
+
+    ``print_what``: ``active`` (the selected sheets), ``workbook``, ``selection``, ``table`` (the table with
+    the active cell) or ``chart`` (``chart_id`` alone on a sheet).
+    """
     scope = str(print_what or "active").strip().lower()
+    if scope == "chart" and chart_id is not None:
+        return [_chart_page(bridge, int(chart_id))]
+    if scope == "table":
+        table = bridge.get_table_at(*bridge.active_cell())
+        if table is not None:
+            scope, selection_ranges, sheets = "selection", [tuple(table["range"])], None
     target_sheets = resolve_printable_sheets(bridge, print_what=scope, sheets=sheets)
     sel_areas = (
         (list(selection_ranges) if selection_ranges is not None else list(bridge.selection_ranges()))
@@ -1356,7 +1466,11 @@ def build_print_job_pages(
         pag, pages = get_effective_print_pages(
             bridge,
             sh,
-            print_areas=sel_areas if sh == target_sheets[0] else None,
+            print_areas=(
+                sel_areas
+                if sel_areas is not None and sh == target_sheets[0]
+                else (_whole_sheet_area(bridge, sh) if ignore_print_area else None)
+            ),
             empty_fallback=not multi,
         )
         for p_idx, page_info in enumerate(pages):
@@ -1382,6 +1496,8 @@ def build_print_job_pages(
                 }
             )
 
+    if multi:
+        _number_pages(bridge, entries)
     for g_idx, ent in enumerate(entries, start=1):
         ent["global_page"] = g_idx
         ent["global_total"] = len(entries)
@@ -1446,6 +1562,31 @@ def render_comments_end_page_to_painter(
     painter.restore()
 
 
+def _render_chart_page_to_painter(
+    painter: QPainter, target_rect: QRectF, bridge: WorkbookBridge, sheet: str, chart_id: int
+) -> None:
+    """Draw one chart as large as the margins of a sheet laid on its side allow."""
+    ps = bridge.get_page_setup(sheet)
+    unit = target_rect.width() / (max(float(ps.get("paper_width_in", 8.5)), float(ps.get("paper_height_in", 11.0))) * _PX_PER_IN)
+    margins = {side: float(ps.get("margins", {}).get(side, 0.7)) * _PX_PER_IN for side in ("left", "top", "right", "bottom")}
+    width = max(24.0, target_rect.width() / unit - margins["left"] - margins["right"])
+    height = max(24.0, target_rect.height() / unit - margins["top"] - margins["bottom"])
+    snap = bridge.evaluate_chart_snapshot(chart_id)
+    dev = painter.device()
+    dpi = float(dev.logicalDpiY() or _PT_PER_IN) if dev is not None else _PX_PER_IN
+    painter.save()
+    painter.translate(target_rect.topLeft())
+    painter.scale(unit, unit)
+    painter.translate(margins["left"], margins["top"])
+    paint_chart(
+        painter,
+        QRectF(0.0, 0.0, width, height),
+        _bw_chart_snapshot(snap) if ps.get("black_and_white") else snap,
+        font_scale=_PX_PER_IN / dpi,
+    )
+    painter.restore()
+
+
 def render_effective_page_to_painter(
     painter: QPainter,
     target_rect_pt: QRectF,
@@ -1458,6 +1599,9 @@ def render_effective_page_to_painter(
     page_sequence: int | None = None,
 ) -> None:
     """Render either a normal grid page or an ``at_end`` comments page inside ``target_rect_pt``."""
+    if page_info.get("kind") == "chart":
+        _render_chart_page_to_painter(painter, target_rect_pt, bridge, sheet, int(page_info["chart_id"]))
+        return
     if page_info.get("kind") == "comments_end":
         render_comments_end_page_to_painter(
             painter,
@@ -1491,7 +1635,7 @@ def render_print_page_image(
 ) -> QImage:
     """Render a 1-based print page onto a ``QImage`` for Print Preview & Backstage."""
     eff_sheet = str(page_entry["sheet"]) if page_entry is not None else sheet
-    ps = bridge.get_page_setup(eff_sheet)
+    ps = _entry_setup(bridge, page_entry) if page_entry is not None else bridge.get_page_setup(eff_sheet)
     w_in = max(1.0, float(ps.get("paper_width_in", 8.5)))
     h_in = max(1.0, float(ps.get("paper_height_in", 11.0)))
     scale_dpr = max(1.0, float(dpr))
@@ -1543,6 +1687,8 @@ def export_workbook_pdf(
     selection_ranges: list[tuple[int, int, int, int]] | None = None,
     from_page: int | None = None,
     to_page: int | None = None,
+    ignore_print_area: bool = False,
+    chart_id: int | None = None,
 ) -> int:
     """Export worksheet(s) or selection as a multi-page vector PDF via ``QPdfWriter``.
 
@@ -1555,6 +1701,8 @@ def export_workbook_pdf(
         sheets=sheets,
         from_page=from_page,
         to_page=to_page,
+        ignore_print_area=ignore_print_area,
+        chart_id=chart_id,
     )
     if not job_pages:
         return 0
@@ -1562,8 +1710,7 @@ def export_workbook_pdf(
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    first_sheet = str(job_pages[0]["sheet"])
-    first_ps = bridge.get_page_setup(first_sheet)
+    first_ps = _entry_setup(bridge, job_pages[0])
     writer = QPdfWriter(str(out_path))
     writer.setResolution(int(resolution_dpi))
     writer.setTitle(Path(bridge.current_file_path).name if bridge.current_file_path else "Book1.xlsx")
@@ -1577,7 +1724,7 @@ def export_workbook_pdf(
     try:
         for entry in job_pages:
             sh = str(entry["sheet"])
-            ps = bridge.get_page_setup(sh)
+            ps = _entry_setup(bridge, entry)
             if total_written > 0:
                 writer.setPageLayout(page_layout_for_setup(ps))
                 writer.newPage()
@@ -1610,8 +1757,14 @@ def render_print_job_to_printer(
     from_page: int | None = None,
     to_page: int | None = None,
     respect_printer_layout: bool = False,
+    ignore_print_area: bool = False,
+    chart_id: int | None = None,
+    progress: Callable[[int, int], bool] | None = None,
 ) -> int:
-    """Render a print job onto a ``QPrinter`` with ``fullPage=True``, ``PageRange``, and ``Copies`` support."""
+    """Render a print job onto a ``QPrinter`` with ``fullPage=True``, ``PageRange``, and ``Copies`` support.
+
+    ``progress(page, pages)`` is asked before every page; the job is called off when it answers False.
+    """
     from PySide6.QtPrintSupport import QPrinter
 
     eff_from = from_page
@@ -1631,13 +1784,15 @@ def render_print_job_to_printer(
         sheets=sheets,
         from_page=eff_from,
         to_page=eff_to,
+        ignore_print_area=ignore_print_area,
+        chart_id=chart_id,
     )
     if not job_pages:
         return 0
 
     printer.setFullPage(True)
     if not respect_printer_layout:
-        printer.setPageLayout(page_layout_for_setup(bridge.get_page_setup(str(job_pages[0]["sheet"]))))
+        printer.setPageLayout(page_layout_for_setup(_entry_setup(bridge, job_pages[0])))
         printer.setFullPage(True)
 
     is_pdf_backend = printer.outputFormat() == QPrinter.OutputFormat.PdfFormat
@@ -1660,10 +1815,13 @@ def render_print_job_to_printer(
     written = 0
     try:
         for entry in sequence:
+            if progress is not None and not progress(written + 1, len(sequence)):
+                printer.abort()
+                break
             sh = str(entry["sheet"])
             wanted = printer.pageLayout()
             if not respect_printer_layout:
-                ps = bridge.get_page_setup(sh)
+                ps = _entry_setup(bridge, entry)
                 if written > 0:
                     wanted = page_layout_for_setup(ps)
                     printer.setPageLayout(wanted)

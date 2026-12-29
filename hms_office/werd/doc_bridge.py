@@ -1523,11 +1523,10 @@ def _insert_blocks(cur: QTextCursor, blocks: list[dict[str, Any]], file_lists: d
         hanging_twips = int(blk.get("hanging_twips") or 0)
         if hanging_twips > 0:
             bf.setProperty(0x100000 + 6, hanging_twips)
-            bf.setLeftMargin(max(indent_twips, hanging_twips) / 20.0)
             bf.setTextIndent(-hanging_twips / 20.0)
-            extra_ind = max(0, indent_twips - hanging_twips)
-            if extra_ind > 0:
-                bf.setIndent(max(1, int(round(extra_ind / 720.0))))
+            indent_twips = max(indent_twips, hanging_twips)
+            bf.setIndent(max(1, int(round(indent_twips / 720.0))))
+            bf.setProperty(INDENT_TWIPS, indent_twips)
         else:
             if indent_twips > 0:
                 bf.setIndent(max(1, int(round(indent_twips / 720.0))))
@@ -2137,4 +2136,4 @@ def _insert_blocks(cur: QTextCursor, blocks: list[dict[str, Any]], file_lists: d
             if ins_txt:
                 cur.insertText(ins_txt, cf)
             else:
-                cur.setBlockCharFormat(cf)
+                cur.mergeBlockCharFormat(cf)  # In the first paragraph of a cell it also holds the merging and colour of the cell

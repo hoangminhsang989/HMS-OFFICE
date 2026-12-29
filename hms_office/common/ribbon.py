@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from hms_office.common.chrome import TitleBarDragController, WindowCaptionButtons
 from hms_office.common.i18n import SUPPORTED_LANGUAGES, get_suite_language, normalize_language, t, tr
 from hms_office.common.icons import load_app_icon, render_command_icon
-from hms_office.common.theme import OfficeThemePalette, build_palette, ui_font
+from hms_office.common.theme import OfficeThemePalette, arrow_qss, build_palette, menu_button_qss, ui_font
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,8 +121,8 @@ class OfficeRibbon(QWidget):
 
         self.app_icon_lbl = QLabel(self.header_bar)
         app_ico = load_app_icon(app_key)
-        self.app_icon_lbl.setPixmap(app_ico.pixmap(QSize(18, 18)))
-        self.app_icon_lbl.setFixedSize(20, 20)
+        self.app_icon_lbl.setPixmap(app_ico.pixmap(QSize(20, 20), max(1.0, self.devicePixelRatioF())))
+        self.app_icon_lbl.setFixedSize(22, 22)
         hl.addWidget(self.app_icon_lbl)
 
         self._qat_insert_index = hl.count()
@@ -179,6 +179,7 @@ class OfficeRibbon(QWidget):
         self.tell_me_edit.setFont(ui_font(8))
         self.tell_me_edit.setFixedSize(168, 25)
         self.tell_me_edit.setClearButtonEnabled(True)
+        self.tell_me_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # the document gets the cursor when the window opens
         self._tell_me_completer = QCompleter(self._tell_me_model, self.tell_me_edit)
         self._tell_me_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._tell_me_completer.setFilterMode(Qt.MatchFlag.MatchContains)
@@ -436,24 +437,17 @@ class OfficeRibbon(QWidget):
             cmd_row.setContentsMargins(0, 0, 0, 0)
             cmd_row.setSpacing(2)
 
-            small_col: QVBoxLayout | None = None
-            small_count = 0
+            small: list[QToolButton] = []
             for cmd in grp.commands:
                 btn = self._create_command_button(gbox, cmd)
                 self._buttons[cmd.cmd_id] = btn
                 if cmd.large:
-                    small_col = None
-                    small_count = 0
+                    self._stack_small(cmd_row, small)
+                    small = []
                     cmd_row.addWidget(btn)
                 else:
-                    if small_col is None or small_count >= 2:
-                        small_col = QVBoxLayout()
-                        small_col.setContentsMargins(0, 0, 0, 0)
-                        small_col.setSpacing(1)
-                        cmd_row.addLayout(small_col)
-                        small_count = 0
-                    small_col.addWidget(btn)
-                    small_count += 1
+                    small.append(btn)
+            self._stack_small(cmd_row, small)
             gl.addLayout(cmd_row, 1)
 
             lbl = QLabel(grp.title, gbox)
@@ -468,6 +462,35 @@ class OfficeRibbon(QWidget):
         layout.addStretch(1)
         return panel
 
+    @staticmethod
+    def _stack_small(row: QHBoxLayout, buttons: list[QToolButton]) -> None:
+        """Small buttons as in Office: pictures alone in two rows, those with a name in columns of three."""
+        if not buttons:
+            return
+        if not any(b.text() for b in buttons):
+            rows = QVBoxLayout()
+            rows.setSpacing(2)
+            half = (len(buttons) + 1) // 2
+            for part in (buttons[:half], buttons[half:]):
+                line = QHBoxLayout()
+                line.setSpacing(2)
+                for b in part:
+                    b.setFixedHeight(32)
+                    line.addWidget(b)
+                line.addStretch(1)
+                rows.addLayout(line)
+            row.addLayout(rows)
+            return
+        tall = 2 if len(buttons) in (2, 4) else 3
+        for start in range(0, len(buttons), tall):
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            for b in buttons[start : start + tall]:
+                b.setFixedHeight(25 if tall == 3 else 34)
+                col.addWidget(b)
+            col.addStretch(1)
+            row.addLayout(col)
+
     def _create_command_button(self, parent: QWidget, cmd: RibbonCommandDef) -> QToolButton:
         btn = QToolButton(parent)
         btn.setAutoRaise(True)
@@ -481,18 +504,19 @@ class OfficeRibbon(QWidget):
             btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             btn.setIconSize(QSize(LARGE_ICON, LARGE_ICON))
             btn.setFixedHeight(76)
-            btn.setText(cmd.label)
+            btn.setText(cmd.label.replace("&", "&&"))
         else:
-            btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            btn.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextBesideIcon if cmd.label else Qt.ToolButtonStyle.ToolButtonIconOnly
+            )
             btn.setIconSize(QSize(SMALL_ICON, SMALL_ICON))
             btn.setFixedHeight(34)
-            btn.setText(cmd.label)
-        self._set_text_size(btn, wide=False)
-
+            btn.setText(cmd.label.replace("&", "&&"))
         if cmd.menu_builder is not None:
             btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
             menu = cmd.menu_builder()
             btn.setMenu(menu)
+        self._set_text_size(btn, wide=False)
         if cmd.checkable:
             btn.toggled.connect(lambda checked, cid=cmd.cmd_id: self.command_toggled.emit(cid, checked))
         else:
@@ -503,11 +527,12 @@ class OfficeRibbon(QWidget):
     def _set_text_size(btn: QToolButton, *, wide: bool) -> None:
         """Text of 9 pt and more air when the window has room, the text of 8 pt otherwise."""
         btn.setFont(ui_font(9 if wide else 8))
-        width = max(btn.fontMetrics().horizontalAdvance(line) for line in btn.text().split("\n"))
+        arrow = 10 if btn.menu() is not None else 0
+        width = arrow + max(btn.fontMetrics().horizontalAdvance(line) for line in btn.text().split("\n"))
         if btn.property("is_large"):
             btn.setMinimumWidth(max(52, width + 20) if wide else max(46, width + 14))
         else:
-            btn.setMinimumWidth((width + 42 if wide else width + 34) if btn.text() else (32 if wide else 28))
+            btn.setMinimumWidth((width + 42 if wide else width + 34) if btn.text() else (32 if wide else 28) + arrow)
 
     def _use_text_size(self, wide: bool) -> int:
         """Change all pages; returns the width the widest page needs."""
@@ -582,6 +607,7 @@ class OfficeRibbon(QWidget):
         self.header_bar.setStyleSheet(
             f"QWidget#OfficeRibbonHeader {{ background: {pal.ribbon_header_bg}; color: {pal.ribbon_header_fg}; }}"
             f"QLabel {{ color: {pal.ribbon_header_fg}; background: transparent; }}"
+            + menu_button_qss(pal, tone="dark" if pal.name == "white" else "light")
         )
         self.caption_buttons.apply_colors(pal.ribbon_header_fg, pal.ribbon_header_hover)
         self.tab_bar.setStyleSheet(
@@ -600,13 +626,14 @@ class OfficeRibbon(QWidget):
         self.lang_combo.setStyleSheet(
             f"QComboBox {{ background: {pal.ribbon_header_hover}; color: {pal.ribbon_header_fg}; border: 1px solid transparent; border-radius: 3px; padding: 1px 6px; }}"
             f"QComboBox QAbstractItemView {{ background: {pal.page_bg}; color: {pal.text_primary}; selection-background-color: {pal.accent_tint}; }}"
+            + arrow_qss(pal, tone="dark" if pal.name == "white" else "light")
         )
         if hasattr(self, "tell_me_edit"):
             tm_bg = pal.control_bg if pal.name == "white" else pal.ribbon_header_hover
             tm_bdr = pal.control_border if pal.name == "white" else "transparent"
             self.tell_me_edit.setStyleSheet(
                 f"QLineEdit#OfficeTellMe {{ background: {tm_bg}; color: {pal.ribbon_header_fg}; border: 1px solid {tm_bdr}; border-radius: 3px; padding: 1px 6px; }}"
-                f"QLineEdit#OfficeTellMe:focus {{ background: {pal.page_bg}; color: {pal.text_primary}; border: 1px solid {pal.accent}; }}"
+                f"QLineEdit#OfficeTellMe:focus {{ background: {pal.page_bg}; color: {pal.text_primary}; placeholder-text-color: {pal.text_subtle}; border: 1px solid {pal.accent}; }}"
             )
         self.body_stack.setStyleSheet(
             f"QStackedWidget#OfficeRibbonBody {{ background: {pal.ribbon_body_bg}; border-bottom: 1px solid {pal.control_border}; }}"
@@ -618,6 +645,8 @@ class OfficeRibbon(QWidget):
             f"QToolButton {{ border: 1px solid transparent; border-radius: 3px; color: {pal.text_primary}; background: transparent; padding: 2px 4px; }}"
             f"QToolButton:hover {{ background: {pal.accent_tint}; border-color: {pal.accent}; }}"
             f"QToolButton:checked {{ background: {pal.accent_tint}; border-color: {pal.accent}; font-weight: 600; }}"
+            + menu_button_qss(pal)
+            + arrow_qss(pal)
         )
         for qb, qcmd in self._qat_buttons:
             qb.setIcon(render_command_icon(qcmd.icon_key, pal, size=QAT_ICON, on_header=True))

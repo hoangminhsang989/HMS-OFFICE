@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFocusEvent, QFont, QImage
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -13,13 +14,17 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
+    QFontDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QSpinBox,
@@ -31,6 +36,7 @@ from PySide6.QtWidgets import (
 from hms_excel_core import MAX_COLS, MAX_ROWS, parse_header_footer_sections_py
 
 from hms_excel.bridge import WorkbookBridge, coord_to_a1
+from hms_excel.i18n import normalize_language, tr
 from hms_excel.ui.theme import EXCEL_GREEN, UI_FONT_FAMILY, UI_FONT_PT
 
 
@@ -51,10 +57,47 @@ def compose_hf_three_sections(left: str, center: str, right: str) -> str:
     return "".join(parts)
 
 
+_DEFAULT_MARGINS = {"top": 0.75, "bottom": 0.75, "left": 0.70, "right": 0.70, "header": 0.30, "footer": 0.30}
+
+
+def _font_args(normal: tuple[str, float]) -> tuple[str, int]:
+    return normal[0], max(1, round(normal[1]))
+
+
+def _picture_kind(data: bytes) -> str:
+    return "jpg" if data[:2] == b"\xff\xd8" else ("gif" if data[:3] == b"GIF" else ("bmp" if data[:2] == b"BM" else "png"))
+
+
+class SectionEdit(QPlainTextEdit):
+    """One of the three parts of a header or footer; it may have several lines."""
+
+    entered = Signal()
+
+    def __init__(self, slot: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.slot = slot
+        self.setTabChangesFocus(True)
+        self.setFixedHeight(58)
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, text: str) -> None:
+        self.setPlainText(text.replace("\r\n", "\n"))
+
+    def insert(self, text: str) -> None:
+        self.insertPlainText(text)
+
+    def focusInEvent(self, event: QFocusEvent) -> None:
+        super().focusInEvent(event)
+        self.entered.emit()
+
+
 class PageSetupDialog(QDialog):
     """Four-tab Page Setup dialog aligned with Excel ``PageSetup``."""
 
     print_preview_requested = Signal()
+    print_requested = Signal()
 
     def __init__(
         self,
@@ -63,13 +106,19 @@ class PageSetupDialog(QDialog):
         sheet: str | None = None,
         parent: QWidget | None = None,
         show_preview_btn: bool = True,
+        lang: str | None = None,
     ) -> None:
         super().__init__(parent)
+        self._lang = normalize_language(lang) if lang is not None else "en"
+        # Lengths are kept in inches; people who measure in centimetres read and write centimetres.
+        self._per_inch = 1.0 if self._lang == "en" else 2.54
+        self._loaded_margins: dict[str, tuple[float, float]] = {}
+        self._pictures: dict[str, dict[str, Any] | None] = {}
         self._bridge = bridge
         self._sheet = sheet or bridge.active_sheet()
-        self.setWindowTitle(f"Page Setup - {self._sheet}")
+        self.setWindowTitle(self._t("Thiết lập trang", "Page Setup", "페이지 설정") + f" - {self._sheet}")
         self.setFont(QFont(UI_FONT_FAMILY, UI_FONT_PT))
-        self.resize(560, 500)
+        self.resize(680, 560)
 
         root = QVBoxLayout(self)
         root.setSpacing(8)
@@ -82,9 +131,13 @@ class PageSetupDialog(QDialog):
         self._build_sheet_tab()
 
         btn_row = QHBoxLayout()
-        self.preview_btn = QPushButton("Print Preview...", self)
+        self.preview_btn = QPushButton(self._t("Xem trước khi in", "Print Preview...", "인쇄 미리 보기..."), self)
         self.preview_btn.setVisible(bool(show_preview_btn))
         self.preview_btn.clicked.connect(self._on_preview_clicked)
+        self.print_btn = QPushButton(self._t("In...", "Print...", "인쇄..."), self)
+        self.print_btn.setVisible(bool(show_preview_btn))
+        self.print_btn.clicked.connect(self._on_print_clicked)
+        btn_row.addWidget(self.print_btn)
         btn_row.addWidget(self.preview_btn)
         btn_row.addStretch(1)
 
@@ -94,7 +147,11 @@ class PageSetupDialog(QDialog):
         )
         ok_btn = buttons.button(QDialogButtonBox.StandardButton.Ok)
         if ok_btn is not None:
+            ok_btn.setText(self._t("Đồng ý", "OK", "확인"))
             ok_btn.setStyleSheet(f"background-color: {EXCEL_GREEN}; color: white; font-weight: 600;")
+        cancel_btn = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        if cancel_btn is not None:
+            cancel_btn.setText(self._t("Hủy", "Cancel", "취소"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         btn_row.addWidget(buttons)
@@ -102,58 +159,66 @@ class PageSetupDialog(QDialog):
 
         self._load_from_bridge()
 
+    def _t(self, vi: str, en: str, ko: str) -> str:
+        return tr(vi, en, ko, lang=self._lang)
+
     def _build_page_tab(self) -> None:
         tab = QWidget(self.tabs)
         lay = QFormLayout(tab)
         lay.setSpacing(10)
 
         self.orientation_combo = QComboBox(tab)
-        self.orientation_combo.addItem("Portrait", "portrait")
-        self.orientation_combo.addItem("Landscape", "landscape")
-        lay.addRow("Orientation:", self.orientation_combo)
+        self.orientation_combo.addItem(self._t("Dọc", "Portrait", "세로"), "portrait")
+        self.orientation_combo.addItem(self._t("Ngang", "Landscape", "가로"), "landscape")
+        lay.addRow(self._t("Hướng giấy:", "Orientation:", "용지 방향:"), self.orientation_combo)
 
         self.paper_size_combo = QComboBox(tab)
         for pinfo in self._bridge.list_paper_sizes():
             self.paper_size_combo.addItem(
-                f"{pinfo['display_name']} ({pinfo['width_in']:.2f}\" × {pinfo['height_in']:.2f}\")",
+                f"{pinfo['display_name']} ("
+                + (
+                    f"{pinfo['width_in']:.2f}\" × {pinfo['height_in']:.2f}\")"
+                    if self._per_inch == 1.0
+                    else f"{pinfo['width_in'] * 25.4:.0f} × {pinfo['height_in'] * 25.4:.0f} mm)"
+                ),
                 pinfo["name"],
             )
-        lay.addRow("Paper Size:", self.paper_size_combo)
+        lay.addRow(self._t("Khổ giấy:", "Paper Size:", "용지 크기:"), self.paper_size_combo)
 
-        scale_box = QGroupBox("Scaling", tab)
+        scale_box = QGroupBox(self._t("Tỷ lệ", "Scaling", "배율"), tab)
         sb_lay = QGridLayout(scale_box)
-        self.adjust_scale_radio = QRadioButton("Adjust to:", scale_box)
+        self.adjust_scale_radio = QRadioButton(self._t("Đặt tỷ lệ:", "Adjust to:", "확대/축소 배율:"), scale_box)
         self.scale_spin = QSpinBox(scale_box)
         self.scale_spin.setRange(10, 400)
-        self.scale_spin.setSuffix("% normal size")
-        self.fit_to_radio = QRadioButton("Fit to:", scale_box)
+        self.scale_spin.setSuffix("%")
+        self.fit_to_radio = QRadioButton(self._t("Thu vừa:", "Fit to:", "자동 맞춤:"), scale_box)
         self.fit_width_spin = QSpinBox(scale_box)
         self.fit_width_spin.setRange(0, 999)
-        self.fit_width_spin.setSpecialValueText("Auto")
+        self.fit_width_spin.setSpecialValueText(self._t("Tự động", "Auto", "자동"))
         self.fit_height_spin = QSpinBox(scale_box)
         self.fit_height_spin.setRange(0, 999)
-        self.fit_height_spin.setSpecialValueText("Auto")
+        self.fit_height_spin.setSpecialValueText(self._t("Tự động", "Auto", "자동"))
 
         sb_lay.addWidget(self.adjust_scale_radio, 0, 0)
         sb_lay.addWidget(self.scale_spin, 0, 1, 1, 3)
         sb_lay.addWidget(self.fit_to_radio, 1, 0)
         sb_lay.addWidget(self.fit_width_spin, 1, 1)
-        sb_lay.addWidget(QLabel("page(s) wide by", scale_box), 1, 2)
+        sb_lay.addWidget(QLabel(self._t("trang ngang ×", "page(s) wide by", "페이지 너비 ×"), scale_box), 1, 2)
         sb_lay.addWidget(self.fit_height_spin, 1, 3)
-        sb_lay.addWidget(QLabel("tall", scale_box), 1, 4)
+        sb_lay.addWidget(QLabel(self._t("trang dọc", "tall", "페이지 높이"), scale_box), 1, 4)
         lay.addRow(scale_box)
 
         self.first_page_edit = QLineEdit(tab)
-        self.first_page_edit.setPlaceholderText("Auto")
-        lay.addRow("First Page Number:", self.first_page_edit)
+        self.first_page_edit.setPlaceholderText(self._t("Tự động", "Auto", "자동"))
+        lay.addRow(self._t("Số trang đầu:", "First Page Number:", "시작 페이지 번호:"), self.first_page_edit)
 
         self.dpi_combo = QComboBox(tab)
-        self.dpi_combo.addItem("Default (Printer / 150 dpi PDF)", None)
+        self.dpi_combo.addItem(self._t("Theo máy in", "Default (as the printer is set)", "프린터 기본값"), None)
         for dpi_val in (300, 600, 1200):
             self.dpi_combo.addItem(f"{dpi_val} dpi", dpi_val)
-        lay.addRow("Print Quality:", self.dpi_combo)
+        lay.addRow(self._t("Chất lượng in:", "Print Quality:", "인쇄 품질:"), self.dpi_combo)
 
-        self.tabs.addTab(tab, "Page")
+        self.tabs.addTab(tab, self._t("Trang", "Page", "페이지"))
 
     def _build_margins_tab(self) -> None:
         tab = QWidget(self.tabs)
@@ -162,11 +227,11 @@ class PageSetupDialog(QDialog):
 
         def _spin(default: float) -> QDoubleSpinBox:
             sp = QDoubleSpinBox(tab)
-            sp.setRange(0.0, 20.0)
-            sp.setSingleStep(0.05)
+            sp.setRange(0.0, 20.0 * self._per_inch)
+            sp.setSingleStep(0.05 if self._per_inch == 1.0 else 0.1)
             sp.setDecimals(2)
-            sp.setSuffix(" in")
-            sp.setValue(default)
+            sp.setSuffix(" in" if self._per_inch == 1.0 else " cm")
+            sp.setValue(default * self._per_inch)
             return sp
 
         self.margin_top_spin = _spin(0.75)
@@ -176,33 +241,52 @@ class PageSetupDialog(QDialog):
         self.margin_header_spin = _spin(0.30)
         self.margin_footer_spin = _spin(0.30)
 
-        form.addRow("Top:", self.margin_top_spin)
-        form.addRow("Bottom:", self.margin_bottom_spin)
-        form.addRow("Left:", self.margin_left_spin)
-        form.addRow("Right:", self.margin_right_spin)
-        form.addRow("Header:", self.margin_header_spin)
-        form.addRow("Footer:", self.margin_footer_spin)
+        form.addRow(self._t("Trên:", "Top:", "위쪽:"), self.margin_top_spin)
+        form.addRow(self._t("Dưới:", "Bottom:", "아래쪽:"), self.margin_bottom_spin)
+        form.addRow(self._t("Trái:", "Left:", "왼쪽:"), self.margin_left_spin)
+        form.addRow(self._t("Phải:", "Right:", "오른쪽:"), self.margin_right_spin)
+        form.addRow(self._t("Đầu trang:", "Header:", "머리글:"), self.margin_header_spin)
+        form.addRow(self._t("Chân trang:", "Footer:", "바닥글:"), self.margin_footer_spin)
         lay.addLayout(form)
 
-        center_box = QGroupBox("Center on Page", tab)
+        center_box = QGroupBox(self._t("Canh giữa trang", "Center on Page", "페이지 가운데 맞춤"), tab)
         cb_lay = QHBoxLayout(center_box)
-        self.center_h_chk = QCheckBox("Horizontally", center_box)
-        self.center_v_chk = QCheckBox("Vertically", center_box)
+        self.center_h_chk = QCheckBox(self._t("Theo chiều ngang", "Horizontally", "가로"), center_box)
+        self.center_v_chk = QCheckBox(self._t("Theo chiều dọc", "Vertically", "세로"), center_box)
         cb_lay.addWidget(self.center_h_chk)
         cb_lay.addWidget(self.center_v_chk)
         cb_lay.addStretch(1)
         lay.addWidget(center_box)
         lay.addStretch(1)
-        self.tabs.addTab(tab, "Margins")
+        self.tabs.addTab(tab, self._t("Lề", "Margins", "여백"))
 
-    _HF_PRESETS: tuple[tuple[str, str], ...] = (
-        ("(Custom / Keep Current)", "__keep__"),
-        ("(none)", ""),
-        ("Page 1", "&CPage &P"),
-        ("Page 1 of ?", "&CPage &P of &N"),
-        ("Sheet Name", "&C&A"),
-        ("File Name", "&C&F"),
-        ("Confidential | Date | Page", "&LConfidential&C&D&RPage &P"),
+    def _margin_spins(self) -> dict[str, QDoubleSpinBox]:
+        return {
+            "top": self.margin_top_spin,
+            "bottom": self.margin_bottom_spin,
+            "left": self.margin_left_spin,
+            "right": self.margin_right_spin,
+            "header": self.margin_header_spin,
+            "footer": self.margin_footer_spin,
+        }
+
+    def _margin_inches(self, side: str, value: float) -> float:
+        """The length in inches; one that was not touched keeps the digits the box does not show."""
+        shown, inches = self._loaded_margins.get(side, (None, 0.0))
+        return inches if value == shown else float(value) / self._per_inch
+
+    _HF_PRESETS: tuple[tuple[tuple[str, str, str], str], ...] = (
+        (("(giữ như hiện tại)", "(keep current)", "(현재 설정 유지)"), "__keep__"),
+        (("(không có)", "(none)", "(없음)"), ""),
+        (("Trang 1", "Page 1", "1 페이지"), "&C{page} &P"),
+        (("Trang 1 / ?", "Page 1 of ?", "1/? 페이지"), "&C{page} &P / &N"),
+        (("Tên trang tính", "Sheet name", "시트 이름"), "&C&A"),
+        (("Tên trang tính; Trang 1", "Sheet name; Page 1", "시트 이름; 1 페이지"), "&C&A&R{page} &P"),
+        (("Tên tệp", "File name", "파일 이름"), "&C&F"),
+        (("Tên tệp; Trang 1", "File name; Page 1", "파일 이름; 1 페이지"), "&C&F&R{page} &P"),
+        (("Đường dẫn và tên tệp", "Path and file name", "경로 및 파일 이름"), "&C&Z&F"),
+        (("Mật; ngày; Trang 1", "Confidential; date; Page 1", "기밀; 날짜; 1 페이지"), "&L{secret}&C&D&R{page} &P"),
+        (("Ngày; giờ", "Date; time", "날짜; 시간"), "&L&D&R&T"),
     )
 
     def _build_header_footer_tab(self) -> None:
@@ -211,17 +295,19 @@ class PageSetupDialog(QDialog):
         lay.setSpacing(6)
 
         presets_row = QHBoxLayout()
-        presets_row.addWidget(QLabel("Header Preset:", tab))
+        presets_row.addWidget(QLabel(self._t("Đầu trang mẫu:", "Header:", "머리글:"), tab))
         self.header_preset_combo = QComboBox(tab)
-        for lbl, tok in self._HF_PRESETS:
+        words = {"page": self._t("Trang", "Page", "페이지"), "secret": self._t("Mật", "Confidential", "기밀")}
+        presets = [(self._t(*names), tok.format(**words)) for names, tok in self._HF_PRESETS]
+        for lbl, tok in presets:
             self.header_preset_combo.addItem(lbl, tok)
         self.header_preset_combo.currentIndexChanged.connect(
             lambda _i: self._apply_hf_preset(is_footer=False)
         )
         presets_row.addWidget(self.header_preset_combo, 1)
-        presets_row.addWidget(QLabel("Footer Preset:", tab))
+        presets_row.addWidget(QLabel(self._t("Chân trang mẫu:", "Footer:", "바닥글:"), tab))
         self.footer_preset_combo = QComboBox(tab)
-        for lbl, tok in self._HF_PRESETS:
+        for lbl, tok in presets:
             self.footer_preset_combo.addItem(lbl, tok)
         self.footer_preset_combo.currentIndexChanged.connect(
             lambda _i: self._apply_hf_preset(is_footer=True)
@@ -230,55 +316,60 @@ class PageSetupDialog(QDialog):
         lay.addLayout(presets_row)
 
         tok_row = QHBoxLayout()
-        tok_row.addWidget(QLabel("Insert Token:", tab))
-        self._last_hf_edit: QLineEdit | None = None
-        for lbl, tok in (
-            ("Page (&P)", "&P"),
-            ("Pages (&N)", "&N"),
-            ("Date (&D)", "&D"),
-            ("Time (&T)", "&T"),
-            ("Sheet (&A)", "&A"),
-            ("File (&F)", "&F"),
-            ("Path (&Z)", "&Z"),
+        self._last_hf_edit: SectionEdit | None = None
+        for names, tok in (
+            (("Số trang", "Page", "페이지"), "&P"),
+            (("Tổng số trang", "Pages", "전체 페이지"), "&N"),
+            (("Ngày", "Date", "날짜"), "&D"),
+            (("Giờ", "Time", "시간"), "&T"),
+            (("Trang tính", "Sheet", "시트"), "&A"),
+            (("Tên tệp", "File", "파일"), "&F"),
+            (("Đường dẫn", "Path", "경로"), "&Z"),
         ):
-            btn = QPushButton(lbl, tab)
+            btn = QPushButton(self._t(*names), tab)
+            btn.setToolTip(tok)
+            btn.setStyleSheet("QPushButton { padding: 3px 7px; }")
             btn.clicked.connect(lambda _=False, t=tok: self._insert_hf_token(t))
             tok_row.addWidget(btn)
         tok_row.addStretch(1)
         lay.addLayout(tok_row)
+        look_row = QHBoxLayout()
+        self.hf_font_btn = QPushButton(self._t("Định dạng chữ...", "Format Text...", "텍스트 서식..."), tab)
+        self.hf_font_btn.clicked.connect(self._on_hf_font)
+        self.hf_picture_btn = QPushButton(self._t("Chèn hình...", "Insert Picture...", "그림 삽입..."), tab)
+        self.hf_picture_btn.clicked.connect(self._on_hf_picture)
+        self.hf_picture_size_btn = QPushButton(self._t("Cỡ hình...", "Picture Size...", "그림 크기..."), tab)
+        self.hf_picture_size_btn.clicked.connect(self._on_hf_picture_size)
+        for btn in (self.hf_font_btn, self.hf_picture_btn, self.hf_picture_size_btn):
+            look_row.addWidget(btn)
+        look_row.addStretch(1)
+        lay.addLayout(look_row)
 
-        def _make_edit(box_parent: QWidget) -> QLineEdit:
-            ed = QLineEdit(box_parent)
-            ed.selectionChanged.connect(lambda e=ed: setattr(self, "_last_hf_edit", e))
-            ed.textEdited.connect(lambda _t, e=ed: setattr(self, "_last_hf_edit", e))
+        def _make_edit(box_parent: QWidget, slot: str) -> SectionEdit:
+            ed = SectionEdit(slot, box_parent)
+            ed.entered.connect(lambda e=ed: self._on_hf_section_entered(e))
             return ed
 
-        def _build_scope_page(
-            prefix: str, title_prefix: str
-        ) -> tuple[QWidget, tuple[QLineEdit, QLineEdit, QLineEdit, QLineEdit, QLineEdit, QLineEdit]]:
+        def _build_scope_page() -> tuple[QWidget, tuple[SectionEdit, ...]]:
             pg = QWidget(self.hf_scope_tabs)
             pg_lay = QVBoxLayout(pg)
             pg_lay.setContentsMargins(6, 6, 6, 6)
             pg_lay.setSpacing(6)
-            hdr_box = QGroupBox(f"{title_prefix} Header", pg)
-            hl = QFormLayout(hdr_box)
-            hl_e, hc_e, hr_e = _make_edit(hdr_box), _make_edit(hdr_box), _make_edit(hdr_box)
-            hl.addRow("Left (&L):", hl_e)
-            hl.addRow("Center (&C):", hc_e)
-            hl.addRow("Right (&R):", hr_e)
-            pg_lay.addWidget(hdr_box)
-
-            ftr_box = QGroupBox(f"{title_prefix} Footer", pg)
-            fl = QFormLayout(ftr_box)
-            fl_e, fc_e, fr_e = _make_edit(ftr_box), _make_edit(ftr_box), _make_edit(ftr_box)
-            fl.addRow("Left (&L):", fl_e)
-            fl.addRow("Center (&C):", fc_e)
-            fl.addRow("Right (&R):", fr_e)
-            pg_lay.addWidget(ftr_box)
-            return pg, (hl_e, hc_e, hr_e, fl_e, fc_e, fr_e)
+            made: list[SectionEdit] = []
+            for band, names in (("H", ("Đầu trang", "Header", "머리글")), ("F", ("Chân trang", "Footer", "바닥글"))):
+                box = QGroupBox(self._t(*names), pg)
+                grid = QGridLayout(box)
+                for col, (side, side_names) in enumerate(
+                    (("L", ("Bên trái", "Left", "왼쪽")), ("C", ("Ở giữa", "Center", "가운데")), ("R", ("Bên phải", "Right", "오른쪽")))
+                ):
+                    grid.addWidget(QLabel(self._t(*side_names), box), 0, col)
+                    made.append(_make_edit(box, side + band))
+                    grid.addWidget(made[-1], 1, col)
+                pg_lay.addWidget(box)
+            return pg, tuple(made)
 
         self.hf_scope_tabs = QTabWidget(tab)
-        odd_pg, odd_edits = _build_scope_page("odd", "Odd / Default")
+        odd_pg, odd_edits = _build_scope_page()
         (
             self.odd_header_left_edit,
             self.odd_header_center_edit,
@@ -287,7 +378,7 @@ class PageSetupDialog(QDialog):
             self.odd_footer_center_edit,
             self.odd_footer_right_edit,
         ) = odd_edits
-        even_pg, even_edits = _build_scope_page("even", "Even Pages")
+        even_pg, even_edits = _build_scope_page()
         (
             self.even_header_left_edit,
             self.even_header_center_edit,
@@ -296,7 +387,7 @@ class PageSetupDialog(QDialog):
             self.even_footer_center_edit,
             self.even_footer_right_edit,
         ) = even_edits
-        first_pg, first_edits = _build_scope_page("first", "First Page")
+        first_pg, first_edits = _build_scope_page()
         (
             self.first_header_left_edit,
             self.first_header_center_edit,
@@ -305,14 +396,14 @@ class PageSetupDialog(QDialog):
             self.first_footer_center_edit,
             self.first_footer_right_edit,
         ) = first_edits
-        self.hf_scope_tabs.addTab(odd_pg, "Odd / Default Pages")
-        self.hf_scope_tabs.addTab(even_pg, "Even Pages")
-        self.hf_scope_tabs.addTab(first_pg, "First Page")
+        self.hf_scope_tabs.addTab(odd_pg, self._t("Mọi trang (trang lẻ)", "All Pages (Odd)", "모든(홀수) 페이지"))
+        self.hf_scope_tabs.addTab(even_pg, self._t("Trang chẵn", "Even Pages", "짝수 페이지"))
+        self.hf_scope_tabs.addTab(first_pg, self._t("Trang đầu", "First Page", "첫 페이지"))
         lay.addWidget(self.hf_scope_tabs, 1)
 
         opts_row = QHBoxLayout()
-        self.different_odd_even_chk = QCheckBox("Different odd and even pages", tab)
-        self.different_first_chk = QCheckBox("Different first page", tab)
+        self.different_odd_even_chk = QCheckBox(self._t("Trang chẵn và lẻ khác nhau", "Different odd and even pages", "짝수와 홀수 페이지를 다르게 지정"), tab)
+        self.different_first_chk = QCheckBox(self._t("Trang đầu khác", "Different first page", "첫 페이지를 다르게 지정"), tab)
         self.different_odd_even_chk.toggled.connect(self._sync_hf_scope_tabs)
         self.different_first_chk.toggled.connect(self._sync_hf_scope_tabs)
         opts_row.addWidget(self.different_odd_even_chk)
@@ -321,16 +412,16 @@ class PageSetupDialog(QDialog):
         lay.addLayout(opts_row)
 
         opts_row2 = QHBoxLayout()
-        self.scale_with_doc_chk = QCheckBox("Scale with document", tab)
+        self.scale_with_doc_chk = QCheckBox(self._t("Co giãn theo tài liệu", "Scale with document", "문서에 맞게 배율 조정"), tab)
         self.scale_with_doc_chk.setChecked(True)
-        self.align_with_margins_chk = QCheckBox("Align with page margins", tab)
+        self.align_with_margins_chk = QCheckBox(self._t("Canh theo lề trang", "Align with page margins", "페이지 여백에 맞추기"), tab)
         self.align_with_margins_chk.setChecked(True)
         opts_row2.addWidget(self.scale_with_doc_chk)
         opts_row2.addWidget(self.align_with_margins_chk)
         opts_row2.addStretch(1)
         lay.addLayout(opts_row2)
 
-        self.tabs.addTab(tab, "Header/Footer")
+        self.tabs.addTab(tab, self._t("Đầu/chân trang", "Header/Footer", "머리글/바닥글"))
 
     def _sync_hf_scope_tabs(self) -> None:
         self.hf_scope_tabs.setTabEnabled(1, bool(self.different_odd_even_chk.isChecked()))
@@ -370,51 +461,150 @@ class PageSetupDialog(QDialog):
         target.insert(token)
         target.setFocus()
 
+    def _on_hf_section_entered(self, edit: SectionEdit) -> None:
+        self._last_hf_edit = edit
+        self.hf_picture_size_btn.setEnabled(self._picture(edit.slot) is not None)
+
+    def _picture(self, slot: str) -> dict[str, Any] | None:
+        if slot not in self._pictures:
+            self._pictures[slot] = self._bridge.get_header_footer_picture(slot, sheet=self._sheet)
+        return self._pictures[slot]
+
+    def _on_hf_font(self) -> None:
+        ok, font = QFontDialog.getFont(QFont(*_font_args(self._bridge.normal_font(self._sheet))), self)
+        if ok:
+            self.format_hf_text(font)
+
+    def format_hf_text(self, font: QFont) -> None:
+        """Put the codes of ``font`` before the marked text (or at the cursor) of the section in use."""
+        target = self._last_hf_edit or self.odd_header_center_edit
+        style = " ".join(w for w, on in (("Bold", font.bold()), ("Italic", font.italic())) if on) or "Regular"
+        code = f'&"{font.family()},{style}"&{max(1, round(font.pointSizeF()))}'
+        code += "&U" if font.underline() else ""
+        code += "&S" if font.strikeOut() else ""
+        marked = target.textCursor().selectedText().replace("\u2029", "\n")
+        # A digit right after the size would be read as part of it.
+        target.insert(code + (" " if marked[:1].isdigit() else "") + marked)
+        target.setFocus()
+
+    def _on_hf_picture(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            self._t("Chọn hình", "Insert Picture", "그림 삽입"),
+            "",
+            self._t("Tệp hình", "Pictures", "그림") + " (*.png *.jpg *.jpeg *.bmp *.gif)",
+        )
+        if path and not self.insert_hf_picture(path):
+            QMessageBox.warning(
+                self,
+                self._t("Chèn hình", "Insert Picture", "그림 삽입"),
+                self._t("Không đọc được tệp hình này.", "This picture cannot be read.", "이 그림을 읽을 수 없습니다."),
+            )
+
+    def insert_hf_picture(self, path: str) -> bool:
+        """Give the section in use the picture in ``path``; False if it is not a picture."""
+        target = self._last_hf_edit or self.odd_header_center_edit
+        data = Path(path).read_bytes()
+        img = QImage.fromData(data)
+        if img.isNull():
+            return False
+        dots = img.dotsPerMeterX() * 0.0254
+        dpi = dots if 30.0 <= dots <= 1200.0 else 96.0
+        self._pictures[target.slot] = {
+            "bytes": data,
+            "title": Path(path).stem,
+            "extension": Path(path).suffix.lstrip(".").lower() or "png",
+            "width_pt": img.width() * 72.0 / dpi,
+            "height_pt": img.height() * 72.0 / dpi,
+            "changed": True,
+        }
+        if "&G" not in target.text():
+            target.insert("&G")
+        self.hf_picture_size_btn.setEnabled(True)
+        target.setFocus()
+        return True
+
+    def _on_hf_picture_size(self) -> None:
+        target = self._last_hf_edit or self.odd_header_center_edit
+        pic = self._picture(target.slot)
+        if pic is None:
+            return
+        height, ok = QInputDialog.getDouble(
+            self,
+            self._t("Cỡ hình", "Picture Size", "그림 크기"),
+            self._t("Chiều cao (cm); chiều rộng đổi theo:", "Height (in); the width follows:", "높이(cm), 너비는 자동:"),
+            float(pic["height_pt"]) / 72.0 * self._per_inch,
+            0.1,
+            50.0,
+            2,
+        )
+        if ok:
+            self.resize_hf_picture(target.slot, height / self._per_inch * 72.0)
+
+    def resize_hf_picture(self, slot: str, height_pt: float) -> None:
+        pic = self._picture(slot)
+        if pic is not None:
+            factor = height_pt / float(pic["height_pt"])
+            self._pictures[slot] = {**pic, "width_pt": float(pic["width_pt"]) * factor, "height_pt": height_pt, "changed": True}
+
+    def _save_pictures(self) -> None:
+        for slot, pic in self._pictures.items():
+            if pic is not None and pic.get("changed"):
+                self._bridge.set_header_footer_picture(
+                    slot,
+                    pic["bytes"],
+                    width_pt=pic["width_pt"],
+                    height_pt=pic["height_pt"],
+                    extension=pic.get("extension") or _picture_kind(pic["bytes"]),
+                    title=pic.get("title"),
+                    sheet=self._sheet,
+                )
+
     def _build_sheet_tab(self) -> None:
         tab = QWidget(self.tabs)
         lay = QFormLayout(tab)
         lay.setSpacing(8)
 
         self.print_area_edit = QLineEdit(tab)
-        self.print_area_edit.setPlaceholderText("e.g. A1:F40 (blank = entire used area)")
-        lay.addRow("Print Area:", self.print_area_edit)
+        self.print_area_edit.setPlaceholderText(self._t("ví dụ A1:F40 (để trống = toàn bộ dữ liệu)", "e.g. A1:F40 (blank = entire used area)", "예: A1:F40 (비워 두면 전체)"))
+        lay.addRow(self._t("Vùng in:", "Print Area:", "인쇄 영역:"), self.print_area_edit)
 
         self.print_rows_edit = QLineEdit(tab)
         self.print_rows_edit.setPlaceholderText("e.g. $1:$2")
-        lay.addRow("Rows to repeat at top:", self.print_rows_edit)
+        lay.addRow(self._t("Hàng lặp lại ở đầu trang:", "Rows to repeat at top:", "반복할 행:"), self.print_rows_edit)
 
         self.print_cols_edit = QLineEdit(tab)
         self.print_cols_edit.setPlaceholderText("e.g. $A:$B")
-        lay.addRow("Columns to repeat at left:", self.print_cols_edit)
+        lay.addRow(self._t("Cột lặp lại ở bên trái:", "Columns to repeat at left:", "반복할 열:"), self.print_cols_edit)
 
-        self.print_gridlines_chk = QCheckBox("Gridlines", tab)
-        self.print_headings_chk = QCheckBox("Row and column headings", tab)
-        self.bw_chk = QCheckBox("Black and white", tab)
-        self.draft_chk = QCheckBox("Draft quality", tab)
-        lay.addRow("Print:", self.print_gridlines_chk)
+        self.print_gridlines_chk = QCheckBox(self._t("Đường lưới", "Gridlines", "눈금선"), tab)
+        self.print_headings_chk = QCheckBox(self._t("Tiêu đề hàng và cột", "Row and column headings", "행/열 머리글"), tab)
+        self.bw_chk = QCheckBox(self._t("Đen trắng", "Black and white", "흑백으로"), tab)
+        self.draft_chk = QCheckBox(self._t("In nháp", "Draft quality", "간단하게 인쇄"), tab)
+        lay.addRow(self._t("In kèm:", "Print:", "인쇄:"), self.print_gridlines_chk)
         lay.addRow("", self.print_headings_chk)
         lay.addRow("", self.bw_chk)
         lay.addRow("", self.draft_chk)
 
         self.order_combo = QComboBox(tab)
-        self.order_combo.addItem("Down, then over", "down_then_over")
-        self.order_combo.addItem("Over, then down", "over_then_down")
-        lay.addRow("Page Order:", self.order_combo)
+        self.order_combo.addItem(self._t("Xuống trước, rồi sang phải", "Down, then over", "행 우선"), "down_then_over")
+        self.order_combo.addItem(self._t("Sang phải trước, rồi xuống", "Over, then down", "열 우선"), "over_then_down")
+        lay.addRow(self._t("Thứ tự trang:", "Page Order:", "페이지 순서:"), self.order_combo)
 
         self.comments_combo = QComboBox(tab)
-        self.comments_combo.addItem("(None)", "none")
-        self.comments_combo.addItem("At end of sheet", "at_end")
-        self.comments_combo.addItem("As displayed on sheet", "in_place")
-        lay.addRow("Comments & Notes:", self.comments_combo)
+        self.comments_combo.addItem(self._t("(Không in)", "(None)", "(없음)"), "none")
+        self.comments_combo.addItem(self._t("Ở cuối trang tính", "At end of sheet", "시트 끝"), "at_end")
+        self.comments_combo.addItem(self._t("Như đang hiện trên trang tính", "As displayed on sheet", "시트에 표시된 대로"), "in_place")
+        lay.addRow(self._t("Chú thích và ghi chú:", "Comments && Notes:", "메모 및 노트:"), self.comments_combo)
 
         self.errors_combo = QComboBox(tab)
-        self.errors_combo.addItem("displayed", "displayed")
-        self.errors_combo.addItem("<blank>", "blank")
+        self.errors_combo.addItem(self._t("như đang hiện", "displayed", "표시된 대로"), "displayed")
+        self.errors_combo.addItem(self._t("<để trống>", "<blank>", "<공백>"), "blank")
         self.errors_combo.addItem("--", "dash")
         self.errors_combo.addItem("#N/A", "na")
-        lay.addRow("Cell errors as:", self.errors_combo)
+        lay.addRow(self._t("In ô lỗi thành:", "Cell errors as:", "셀 오류 표시:"), self.errors_combo)
 
-        self.tabs.addTab(tab, "Sheet")
+        self.tabs.addTab(tab, self._t("Trang tính", "Sheet", "시트"))
 
     def _load_from_bridge(self) -> None:
         ps = self._bridge.get_page_setup(self._sheet)
@@ -439,12 +629,10 @@ class PageSetupDialog(QDialog):
         self.dpi_combo.setCurrentIndex(dpi_idx if dpi_idx >= 0 else 0)
 
         m = ps.get("margins", {})
-        self.margin_top_spin.setValue(float(m.get("top", 0.75)))
-        self.margin_bottom_spin.setValue(float(m.get("bottom", 0.75)))
-        self.margin_left_spin.setValue(float(m.get("left", 0.70)))
-        self.margin_right_spin.setValue(float(m.get("right", 0.70)))
-        self.margin_header_spin.setValue(float(m.get("header", 0.30)))
-        self.margin_footer_spin.setValue(float(m.get("footer", 0.30)))
+        for side, spin in self._margin_spins().items():
+            inches = float(m.get(side, _DEFAULT_MARGINS[side]))
+            spin.setValue(inches * self._per_inch)
+            self._loaded_margins[side] = (spin.value(), inches)
 
         o = ps.get("options", {})
         self.center_h_chk.setChecked(bool(o.get("horizontal_centered", False)))
@@ -584,12 +772,7 @@ class PageSetupDialog(QDialog):
                 "print_comments": self.comments_combo.currentData(),
                 "print_errors": self.errors_combo.currentData(),
                 "margins": {
-                    "top": float(self.margin_top_spin.value()),
-                    "bottom": float(self.margin_bottom_spin.value()),
-                    "left": float(self.margin_left_spin.value()),
-                    "right": float(self.margin_right_spin.value()),
-                    "header": float(self.margin_header_spin.value()),
-                    "footer": float(self.margin_footer_spin.value()),
+                    side: self._margin_inches(side, spin.value()) for side, spin in self._margin_spins().items()
                 },
                 "options": {
                     "gridlines": bool(self.print_gridlines_chk.isChecked()),
@@ -639,6 +822,7 @@ class PageSetupDialog(QDialog):
             col_band = self._parse_col_band(self.print_cols_edit.text())
             pa_txt = self.print_area_edit.text().strip()
             with self._bridge.undo_group("Page Setup"):
+                self._save_pictures()
                 self._bridge.set_page_setup(patch, sheet=self._sheet)
                 self._bridge.set_print_area(pa_txt if pa_txt else None, sheet=self._sheet)
                 self._bridge.set_print_titles(
@@ -646,13 +830,18 @@ class PageSetupDialog(QDialog):
                 )
         except (ValueError, OverflowError) as exc:
             if QApplication.platformName() != "offscreen":
-                QMessageBox.warning(self, "Page Setup Error", str(exc))
+                QMessageBox.warning(self, self._t("Thiết lập trang", "Page Setup", "페이지 설정"), str(exc))
             return False
         return True
 
     def _on_preview_clicked(self) -> None:
         if self.apply_to_bridge():
             self.print_preview_requested.emit()
+
+    def _on_print_clicked(self) -> None:
+        if self.apply_to_bridge():
+            super().accept()
+            self.print_requested.emit()
 
     def accept(self) -> None:
         if self.apply_to_bridge():

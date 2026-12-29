@@ -116,7 +116,7 @@ def lay_out(f: Frame, text: str, obstacles: Iterable[Frame] = (), *, only_fittin
     # A few hundredths of a line too low is not worth a warning, and still visible
     clip = rect.adjusted(-2.0, 0.0, 2.0, metrics.descent() / 2)
 
-    skip, big_letter = 0, None
+    skip, big_letter, beside, below = 0, None, 0.0, 0.0
     big_lines = int(f.get("drop_cap_lines", 0) or 0)
     if big_lines >= 2 and align == "left" and len(text) >= 2 and not text[0].isspace():
         big = QFont(font)
@@ -124,8 +124,9 @@ def lay_out(f: Frame, text: str, obstacles: Iterable[Frame] = (), *, only_fittin
         big.setBold(True)
         bm = QFontMetricsF(big)
         big_letter = (text[0], big, QPointF(rect.left(), rect.top() + bm.ascent()))
-        rect.setLeft(min(rect.right() - 8.0, rect.left() + max(big.pixelSize() * 0.62, bm.horizontalAdvance(text[0]) + 2.5) + 1.5))
-        skip, columns = 1, 1
+        # Only the lines beside the letter make room for it
+        beside, below = max(big.pixelSize() * 0.62, bm.horizontalAdvance(text[0]) + 2.5) + 1.5, rect.top() + bm.ascent()
+        skip = 1
 
     gutter = max(4.0, min(80.0, float(f.get("text_gutter_mm", 4.0) or 4.0) * UNITS))
     col_w = max(12.0, (rect.width() - gutter * (columns - 1)) / columns)
@@ -143,7 +144,8 @@ def lay_out(f: Frame, text: str, obstacles: Iterable[Frame] = (), *, only_fittin
             while (line := layout.createLine()).isValid():
                 while True:
                     left = rect.left() + column * (col_w + gutter)
-                    at, x0, x1 = _free_span(y, line_h, left, left + col_w, around)
+                    room = min(beside, col_w - 8.0) if column == 0 and y + line_h * 0.25 < below else 0.0
+                    at, x0, x1 = _free_span(y, line_h, left + room, left + col_w, around)
                     if at + line_h <= bottom or column + 1 >= columns:
                         break
                     column, y = column + 1, rect.top()

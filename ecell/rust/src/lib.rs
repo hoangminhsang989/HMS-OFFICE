@@ -15786,6 +15786,8 @@ fn hf_runs_to_py_list(py: Python<'_>, runs: &[HeaderFooterRun]) -> PyResult<Vec<
         d.set_item("underline", r.underline)?;
         d.set_item("double_underline", r.double_underline)?;
         d.set_item("strikethrough", r.strikethrough)?;
+        d.set_item("superscript", r.superscript)?;
+        d.set_item("subscript", r.subscript)?;
         d.set_item("color_rgb", r.color_rgb)?;
         out.push(d.unbind());
     }
@@ -16152,6 +16154,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.5");
+        assert_eq!(version(), "0.1.6");
     }
 }

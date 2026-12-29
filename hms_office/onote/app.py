@@ -68,7 +68,8 @@ from hms_office.common.printing import PrintPages, TextPages, text_area
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path, write_text_file
-from hms_office.onote import notebook_state as state
+from hms_office.onote import extras, notebook_state as state
+from hms_office.onote.extras import ONoteExtras
 
 
 class _NoteContainerBox(QFrame):
@@ -233,7 +234,7 @@ class _InkOverlayCanvas(QFrame):
         box_bdr = "#A78BFA" if use_light_tint else ("#7E22CE" if d_mode else "#D8B4FE")
         title_fg = "#1F1F1F" if use_light_tint else ("#F1F5F9" if d_mode else "#1F1F1F")
         body_bg = "#FFFFFF" if use_light_tint else ("#1E2024" if d_mode else "#FFFFFF")
-        tag_fg = "#5B21B6" if use_light_tint else ("#D8B4FE" if d_mode else "#7719AA")
+        tag_fg = "#5B21B6" if use_light_tint else ("#D8B4FE" if d_mode else "#6741D9")
         btn_bg = "#FFFFFF" if use_light_tint else ("#3B2D4A" if d_mode else "#FFFFFF")
         btn_fg = "#5B21B6" if use_light_tint else ("#E9D5FF" if d_mode else "#5B21B6")
         btn_hov = "#EDE9FE" if use_light_tint else ("#4C3575" if d_mode else "#EDE9FE")
@@ -432,7 +433,7 @@ class _InkOverlayCanvas(QFrame):
             link_btn = QPushButton(f"{'↪' if is_internal else '🔗'} {link_url}", box)
             link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             link_btn.setStyleSheet(
-                f"QPushButton {{ text-align: left; border: none; color: {'#C084FC' if is_internal and d_mode else ('#7719AA' if is_internal else ('#93C5FD' if d_mode else '#0F6CBD'))}; "
+                f"QPushButton {{ text-align: left; border: none; color: {'#C084FC' if is_internal and d_mode else ('#6741D9' if is_internal else ('#93C5FD' if d_mode else '#0F6CBD'))}; "
                 f"text-decoration: underline; background: transparent; padding: 2px 4px; font-size: 8.5pt; }}"
             )
             if is_internal:
@@ -639,7 +640,7 @@ class _InkOverlayCanvas(QFrame):
         self.page_mutated.emit()
 
 
-class ONoteMainWindow(OfficeAppMainWindow):
+class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
     """HMS-ENOTE multi-section notebook workspace with search, tags, ink & LAN co-edit."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None) -> None:
@@ -717,26 +718,33 @@ class ONoteMainWindow(OfficeAppMainWindow):
                         (
                             RibbonCommandDef("note.add_sec", tr("Thêm Mục", "New Section", "새 섹션", lang=lang), "new_section", large=True),
                             RibbonCommandDef("note.add_page", tr("Trang mới", "New Page", "새 페이지", lang=lang), "new_page", large=True),
-                            RibbonCommandDef("note.add_subpage", tr("Trang con", "Subpage", "하위 페이지", lang=lang), "new_page"),
-                            RibbonCommandDef("note.del_page", tr("Xóa Trang", "Delete Page", "페이지 삭제", lang=lang), "ink_eraser"),
+                            RibbonCommandDef("note.add_subpage", tr("Trang con", "Subpage", "하위 페이지", lang=lang), "new_subpage"),
+                            RibbonCommandDef("note.duplicate_page", tr("Nhân đôi", "Duplicate", "복제", lang=lang), "duplicate_page", tooltip=tr("Nhân đôi trang", "Duplicate Page", "페이지 복제", lang=lang)),
+                            RibbonCommandDef("note.del_page", tr("Xóa Trang", "Delete Page", "페이지 삭제", lang=lang), "delete_page"),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Khối ghi chú & Thẻ", "Notes & Tags", "메모 및 태그", lang=lang),
+                        tr("Khối ghi chú", "Notes", "메모", lang=lang),
                         (
-                            RibbonCommandDef("note.add_block", tr("Ghi chú", "New Note", "새 메모", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("note.add_todo", tr("Việc cần làm", "To Do", "할 일", lang=lang), "tasks", large=True),
-                            RibbonCommandDef("note.add_important", tr("Quan trọng", "Important", "중요", lang=lang), "tag_star", large=True),
-                            RibbonCommandDef("note.find_tags", tr("Tìm thẻ", "Find Tags", "태그 찾기", lang=lang), "find_tags", large=True, checkable=True),
+                            RibbonCommandDef("note.add_block", tr("Ghi chú mới", "New Note", "새 메모", lang=lang), "note_block", large=True),
                             RibbonCommandDef("note.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
                         ),
                     ),
                     RibbonGroupDef(
+                        tr("Thẻ", "Tags", "태그", lang=lang),
+                        (
+                            RibbonCommandDef("note.add_todo", tr("Việc cần làm", "To Do", "할 일", lang=lang), "todo", large=True),
+                            RibbonCommandDef("note.add_important", tr("Quan trọng", "Important", "중요", lang=lang), "tag_star", large=True),
+                            RibbonCommandDef("note.find_tags", tr("Tìm thẻ", "Find Tags", "태그 찾기", lang=lang), "find_tags", large=True, checkable=True),
+                        ),
+                    ),
+                    extras.review_group(lang),
+                    RibbonGroupDef(
                         tr("Xuất & Chia sẻ", "Export & Share", "내보내기 및 공유", lang=lang),
                         (
-                            RibbonCommandDef("note.export_md", tr("Xuất MD", "Export MD", "MD 내보내기", lang=lang), "export_pdf"),
-                            RibbonCommandDef("note.export_html", tr("Xuất HTML", "Export HTML", "HTML 내보내기", lang=lang), "export_pdf"),
-                            RibbonCommandDef("note.export_docx", tr("Xuất Word", "Export Word", "Word 내보내기", lang=lang), "export_pdf"),
+                            RibbonCommandDef("note.export_docx", tr("Xuất Word", "Export Word", "Word 내보내기", lang=lang), "file_word"),
+                            RibbonCommandDef("note.export_html", tr("Xuất HTML", "Export HTML", "HTML 내보내기", lang=lang), "file_html"),
+                            RibbonCommandDef("note.export_md", tr("Xuất MD", "Export MD", "MD 내보내기", lang=lang), "file_markdown"),
                             RibbonCommandDef("note.lan_share", tr("Chia sẻ LAN", "LAN Share", "LAN 공유", lang=lang), "lan_share", large=True),
                         ),
                     ),
@@ -747,15 +755,38 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 tr("Chèn", "Insert", "삽입", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Nội dung & Thời gian", "Content & Stamp", "내용 및 시간", lang=lang),
+                        tr("Nội dung", "Content", "내용", lang=lang),
                         (
-                            RibbonCommandDef("note.add_block", tr("Khung chữ", "Text Note", "텍스트 메모", lang=lang), "text_frame", large=True),
+                            RibbonCommandDef("note.add_block", tr("Ghi chú mới", "New Note", "새 메모", lang=lang), "note_block", large=True),
                             RibbonCommandDef("note.add_table", tr("Bảng ghi chú", "Table Note", "표 메모", lang=lang), "insert_table", large=True),
+                            RibbonCommandDef("note.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Liên kết & Tệp", "Links & Files", "링크 및 파일", lang=lang),
+                        (
                             RibbonCommandDef("note.add_link", tr("Liên kết", "Link", "링크", lang=lang), "hyperlink", large=True),
-                            RibbonCommandDef("note.page_template", tr("Mẫu trang", "Templates", "페이지 서식", lang=lang), "new_page", large=True),
+                            RibbonCommandDef("note.attach_file", tr("Đính kèm tệp", "Attach File", "파일 첨부", lang=lang), "attach_file", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thời gian", "Time Stamp", "시간", lang=lang),
+                        (
                             RibbonCommandDef("note.add_date", tr("Ngày giờ", "Date/Time", "날짜/시간", lang=lang), "calendar", large=True),
-                            RibbonCommandDef("note.add_image", tr("Hình ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
-                            RibbonCommandDef("note.import_md", tr("Nhập MD", "Import MD", "MD 가져오기", lang=lang), "open", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Trang", "Page", "페이지", lang=lang),
+                        (
+                            RibbonCommandDef("note.page_template", tr("Mẫu trang", "Templates", "페이지 서식", lang=lang), "page_template", large=True),
+                            RibbonCommandDef("note.import_md", tr("Nhập MD", "Import MD", "MD 가져오기", lang=lang), "file_markdown", large=True),
+                        ),
+                    ),
+                    extras.pages_group(lang),
+                    RibbonGroupDef(
+                        tr("Phiên bản", "Versions", "버전", lang=lang),
+                        (
+                            RibbonCommandDef("note.page_versions", tr("Phiên bản trang", "Page Versions", "페이지 버전", lang=lang), "page_versions", large=True),
                         ),
                     ),
                 ),
@@ -765,23 +796,28 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 tr("Vẽ tay", "Draw", "그리기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Bút & Tẩy (Ink)", "Pens & Eraser", "펜 및 지우개", lang=lang),
+                        tr("Công cụ", "Tools", "도구", lang=lang),
                         (
                             RibbonCommandDef("note.ink_toggle", tr("Bút mực", "Ink Pen", "잉크 펜", lang=lang), "ink_pen", large=True, checkable=True),
                             RibbonCommandDef("note.eraser_toggle", tr("Tẩy nét", "Eraser", "지우개", lang=lang), "ink_eraser", large=True, checkable=True),
-                            RibbonCommandDef("note.undo_ink", tr("Hoàn tác nét", "Undo Stroke", "획 실행 취소", lang=lang), "undo", large=True),
-                            RibbonCommandDef("note.redo_ink", tr("Làm lại nét", "Redo Stroke", "획 다시 실행", lang=lang), "redo", large=True),
-                            RibbonCommandDef("note.clear_ink", tr("Xóa hết", "Clear Ink", "모두 지우기", lang=lang), "cut", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Màu & Dạ quang", "Colors & Highlighter", "색상 및 형광펜", lang=lang),
+                        tr("Màu & Cỡ nét", "Colors & Size", "색상 및 굵기", lang=lang),
                         (
-                            RibbonCommandDef("note.pen_purple", tr("Tím", "Purple", "보라", lang=lang), "ink_pen"),
-                            RibbonCommandDef("note.pen_blue", tr("Xanh", "Blue", "파랑", lang=lang), "ink_pen"),
-                            RibbonCommandDef("note.pen_red", tr("Đỏ", "Red", "빨강", lang=lang), "ink_pen"),
+                            RibbonCommandDef("note.pen_purple", tr("Tím", "Purple", "보라", lang=lang), "pen_purple"),
+                            RibbonCommandDef("note.pen_blue", tr("Xanh", "Blue", "파랑", lang=lang), "pen_blue"),
+                            RibbonCommandDef("note.pen_red", tr("Đỏ", "Red", "빨강", lang=lang), "pen_red"),
                             RibbonCommandDef("note.pen_highlight", tr("Dạ quang", "Highlighter", "형광펜", lang=lang), "highlight"),
-                            RibbonCommandDef("note.pen_size", tr("Cỡ nét", "Pen Size", "펜 굵기", lang=lang), "ink_pen"),
+                            RibbonCommandDef("note.pen_size", tr("Cỡ nét", "Pen Size", "펜 굵기", lang=lang), "pen_size"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Chỉnh nét", "Edit Ink", "잉크 편집", lang=lang),
+                        (
+                            RibbonCommandDef("note.undo_ink", tr("Hoàn tác nét", "Undo Stroke", "획 실행 취소", lang=lang), "undo", large=True),
+                            RibbonCommandDef("note.redo_ink", tr("Làm lại nét", "Redo Stroke", "획 다시 실행", lang=lang), "redo", large=True),
+                            RibbonCommandDef("note.clear_ink", tr("Xóa hết", "Clear Ink", "모두 지우기", lang=lang), "clear_ink", large=True),
                         ),
                     ),
                 ),
@@ -791,15 +827,34 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 tr("Hiển thị", "View", "보기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Giấy & Đường kẻ", "Paper & Rule Lines", "용지 및 눈금선", lang=lang),
+                        tr("Giấy", "Paper", "용지", lang=lang),
                         (
-                            RibbonCommandDef("note.rule_lines", tr("Dòng kẻ", "Rule Lines", "눈금선", lang=lang), "guides", large=True),
-                            RibbonCommandDef("note.rule_grid", tr("Lưới ô", "Grid Lines", "모눈종이", lang=lang), "insert_table", large=True),
-                            RibbonCommandDef("note.rule_plain", tr("Trang trơn", "Plain Paper", "백지", lang=lang), "new_page", large=True),
-                            RibbonCommandDef("note.paper_tint", tr("Màu giấy", "Paper Color", "용지 색", lang=lang), "highlight", large=True),
-                            RibbonCommandDef("note.full_page", tr("Toàn trang (F11)", "Full Page (F11)", "전체 페이지 (F11)", lang=lang), "text_frame", large=True, checkable=True),
+                            RibbonCommandDef("note.rule_plain", tr("Trang trơn", "Plain Paper", "백지", lang=lang), "paper_white"),
+                            RibbonCommandDef("note.rule_lines", tr("Dòng kẻ", "Rule Lines", "눈금선", lang=lang), "rule_lines"),
+                            RibbonCommandDef("note.rule_grid", tr("Lưới ô", "Grid Lines", "모눈종이", lang=lang), "grid_lines"),
+                            RibbonCommandDef("note.paper_tint", tr("Màu giấy", "Paper Color", "용지 색", lang=lang), "paper_cream", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Trang", "Page", "페이지", lang=lang),
+                        (
+                            RibbonCommandDef("note.full_page", tr("Toàn trang (F11)", "Full Page (F11)", "전체 페이지 (F11)", lang=lang), "full_screen", large=True, checkable=True),
                             RibbonCommandDef("note.page_stats", tr("Thống kê trang", "Page Stats", "페이지 통계", lang=lang), "word_count", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Bảo vệ", "Protect", "보호", lang=lang),
+                        (
+                            RibbonCommandDef("note.pin_page", tr("Ghim trang", "Pin Page", "페이지 고정", lang=lang), "pin", tooltip=tr("Đưa trang lên đầu mục; bấm lại để bỏ", "Keeps the page at the top; press again to unpin", "페이지를 맨 위에 고정; 다시 누르면 해제", lang=lang)),
+                            RibbonCommandDef("note.lock_page", tr("Khóa trang", "Lock Page", "페이지 잠금", lang=lang), "lock", tooltip=tr("Trang chỉ đọc; bấm lại để mở", "Makes the page read-only; press again to unlock", "페이지 읽기 전용; 다시 누르면 해제", lang=lang)),
+                        ),
+                    ),
+                    extras.notebook_group(lang),
+                    RibbonGroupDef(
+                        tr("Sổ tay", "Notebook", "전자 필기장", lang=lang),
+                        (
                             RibbonCommandDef("note.export_notebook", tr("Xuất Sổ tay", "Export Notebook", "필기장 내보내기", lang=lang), "export_pdf", large=True),
+                            RibbonCommandDef("note.recycle_bin", tr("Thùng rác", "Recycle Bin", "휴지통", lang=lang), "empty_trash", large=True),
                         ),
                     ),
                 ),
@@ -875,20 +930,20 @@ class ONoteMainWindow(OfficeAppMainWindow):
         # Colored horizontal OneNote Section Tab Strip
         self.sec_tabs_bar = QFrame(right)
         self.sec_tabs_bar.setFixedHeight(32)
-        self.sec_tabs_bar.setStyleSheet("QFrame { background: #F3F2F1; border-bottom: 2px solid #7719AA; }")
+        self.sec_tabs_bar.setStyleSheet("QFrame { background: #F3F2F1; border-bottom: 2px solid #6741D9; }")
         self._sec_tabs_lay = QHBoxLayout(self.sec_tabs_bar)
         self._sec_tabs_lay.setContentsMargins(6, 4, 6, 0)
         self._sec_tabs_lay.setSpacing(4)
         self._add_sec_tab_btn = QPushButton("+", self.sec_tabs_bar)
         self._add_sec_tab_btn.setFixedSize(26, 24)
-        self._add_sec_tab_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: 700; color: #7719AA; border: 1px dashed #C084FC; border-radius: 4px; background: #FFFFFF; }")
+        self._add_sec_tab_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: 700; color: #6741D9; border: 1px dashed #C084FC; border-radius: 4px; background: #FFFFFF; }")
         self._add_sec_tab_btn.clicked.connect(lambda: self._on_command("note.add_sec"))
         self._sec_tabs_lay.addWidget(self._add_sec_tab_btn)
         self._sec_tabs_lay.addStretch(1)
         rl.addWidget(self.sec_tabs_bar)
 
         self.page_title_in = QLineEdit(right)
-        self.page_title_in.setStyleSheet("font-size: 14pt; font-weight: 700; border: none; border-bottom: 2px solid #7719AA; background: transparent;")
+        self.page_title_in.setStyleSheet("font-size: 14pt; font-weight: 700; border: none; border-bottom: 2px solid #6741D9; background: transparent;")
         self.page_title_in.textChanged.connect(self._on_page_title_changed)
         rl.addWidget(self.page_title_in)
 
@@ -950,12 +1005,12 @@ class ONoteMainWindow(OfficeAppMainWindow):
         if not hasattr(self, "sec_tabs_bar"):
             return
         btn_bg = pal.control_bg if pal.is_dark else "#FFFFFF"
-        btn_fg = "#D8B4FE" if pal.is_dark else "#7719AA"
+        btn_fg = "#D8B4FE" if pal.is_dark else "#6741D9"
         self._add_sec_tab_btn.setStyleSheet(
             f"QPushButton {{ padding: 0px; font-weight: 700; color: {btn_fg}; border: 1px dashed #C084FC; border-radius: 4px; background: {btn_bg}; }}"
         )
         self.page_title_in.setStyleSheet(
-            f"font-size: 14pt; font-weight: 700; color: {pal.text_primary}; border: none; border-bottom: 2px solid #7719AA; background: transparent;"
+            f"font-size: 14pt; font-weight: 700; color: {pal.text_primary}; border: none; border-bottom: 2px solid #6741D9; background: transparent;"
         )
         if hasattr(self, "page_created_lbl"):
             self.page_created_lbl.setStyleSheet(f"color: {pal.text_subtle}; font-size: 8.5pt; padding-left: 2px;")
@@ -1452,6 +1507,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
         now = self._typed_state(before) if typing else state.snapshot(self._nb, before)
         if now is before:
             return
+        now = self._stamp_page(before, now)
         going_on = typing is not None and typing == self._typing and time.monotonic() - self._typed_at < 5.0
         if going_on and self._nb_undo_stack and self._nb_undo_stack[-1][1] is before:
             self._nb_undo_stack[-1][1] = now  # typing goes on in the same field
@@ -1462,6 +1518,22 @@ class ONoteMainWindow(OfficeAppMainWindow):
         self._typing, self._typed_at = typing, time.monotonic()
         self._hist_base = now
         self._hist_pos = (self._sec_idx, self._page_idx)
+
+    def _stamp_page(self, before: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
+        """Write down when the open page changed, for the list of recent edits."""
+        try:
+            page = now["sections"][self._sec_idx]["pages"][self._page_idx]
+            old = before["sections"][self._sec_idx]["pages"]
+        except (KeyError, IndexError):
+            return now
+        minute = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M")
+        if self.is_section_locked() or any(page is p for p in old) or str(page.get("modified_at") or "").startswith(minute):
+            return now
+        given = page.get("modified_at")
+        if given and self._page_idx < len(old) and given != old[self._page_idx].get("modified_at"):
+            return now  # the change itself set the time
+        self._cur_page()["modified_at"] = minute
+        return self._typed_state(now)
 
     def _typed_state(self, before: dict[str, Any]) -> dict[str, Any]:
         """Like a snapshot, but looks only at the page being typed in: this runs for every key."""
@@ -1824,7 +1896,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
 
     # What needs the pages of the section on the screen
     _PAGE_COMMANDS = ("note.add_", "note.del_", "note.page_template", "note.rule_", "note.paper_", "note.import_", "note.clear_",
-                      "note.undo_", "note.redo_", "note.export_md", "note.export_html", "note.export_docx")  # fmt: skip
+                      "note.undo_", "note.redo_", "note.export_md", "note.export_html", "note.export_docx",
+                      "note.duplicate_", "note.attach_", "note.page_versions", "note.pin_page", "note.lock_page")  # fmt: skip
 
     def _on_command(self, cmd_id: str) -> None:
         if self.is_section_locked() and cmd_id != "note.add_sec" and cmd_id.startswith(self._PAGE_COMMANDS):
@@ -1841,7 +1914,46 @@ class ONoteMainWindow(OfficeAppMainWindow):
             tr("Mục đang khóa. Nhấp chuột phải vào tab Mục để mở khóa.", "The section is locked. Right-click its tab to unlock it.", "섹션이 잠겨 있습니다. 탭을 마우스 오른쪽 버튼으로 클릭하여 잠금을 해제하세요.", lang=self._lang)
         )
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "note.duplicate_page": self.duplicate_page,
+            "note.attach_file": self._attach_file_dialog,
+            "note.page_versions": self._page_versions_dialog,
+            "note.pin_page": self.toggle_pin_page,
+            "note.lock_page": self.toggle_lock_page,
+            "note.recycle_bin": self._recycle_bin_dialog,
+        }
+
+    def duplicate_page(self) -> None:
+        """A copy of the open page, right under it."""
+        if self._read_only:
+            return
+        pages = self._cur_section().get("pages") or []
+        cloned = copy.deepcopy(self._cur_page())
+        cloned["id"] = uuid.uuid4().hex[:6]
+        cloned["pinned"] = False
+        cloned["title"] = f"{cloned.get('title', 'Trang')} (2)"
+        for b in cloned.get("blocks") or []:
+            b["id"] = uuid.uuid4().hex[:6]
+        self._push_nb_undo()
+        pages.insert(self._page_idx + 1, cloned)
+        self._page_idx += 1
+        self._refresh_nav()
+        self._on_mutated()
+
+    def _attach_file_dialog(self) -> None:
+        if self._read_only:
+            return
+        fp, _ = QFileDialog.getOpenFileName(self, tr("Chọn tệp đính kèm", "Attach File", "첨부 파일 선택", lang=self._lang))
+        if fp:
+            self.attach_file_to_page(Path(fp))
+
     def _run_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "note.save":
             self.save_document()
         elif cmd_id == "note.export_pdf":
@@ -1961,6 +2073,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 tr("Kế hoạch dự án", "Project Plan", "프로젝트 계획", lang=self._lang),
                 tr("Ghi chú học tập", "Study Notes", "학습 노트", lang=self._lang),
             ]
+            own = self.list_custom_page_templates()
+            opts += [f"{i}. {t['name']}" for i, t in enumerate(own, 1)]
             choice, ok = QInputDialog.getItem(
                 self,
                 tr("Áp dụng Mẫu trang — HMS-ENOTE", "Apply Page Template — HMS-ENOTE", "페이지 서식 파일 적용 — HMS-ENOTE", lang=self._lang),
@@ -1970,8 +2084,11 @@ class ONoteMainWindow(OfficeAppMainWindow):
                 False,
             )
             if ok and choice in opts:
-                key = ("meeting", "project", "study")[opts.index(choice)]
-                self.apply_page_template(key)
+                at = opts.index(choice)
+                if at < 3:
+                    self.apply_page_template(("meeting", "project", "study")[at])
+                else:
+                    self.apply_custom_page_template(own[at - 3]["id"])
         elif cmd_id == "note.pen_purple":
             self.canvas.pen_color = "#7719AA"
             self.canvas.pen_width = 2.6
@@ -3356,16 +3473,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             self._refresh_nav()
             self._on_mutated()
         elif chosen is act_dup:
-            cloned = copy.deepcopy(self._cur_page())
-            cloned["id"] = uuid.uuid4().hex[:6]
-            cloned["pinned"] = False
-            cloned["title"] = f"{cloned.get('title', 'Trang')} (2)"
-            for b in cloned.get("blocks") or []:
-                b["id"] = uuid.uuid4().hex[:6]
-            pages.insert(self._page_idx + 1, cloned)
-            self._page_idx += 1
-            self._refresh_nav()
-            self._on_mutated()
+            self.duplicate_page()
         elif chosen is act_pin:
             self.toggle_pin_page()
         elif chosen is act_lock:
@@ -4076,43 +4184,35 @@ class ONoteMainWindow(OfficeAppMainWindow):
             return {"replacements": 0, "pages_touched": 0}
         flags = 0 if case_sensitive else re.IGNORECASE
         pat = re.compile(re.escape(needle), flags)
-        total_repl = 0
-        pages_touched = 0
-        # Dry check first so undo snapshot is only pushed when at least one match exists
-        for sec in self._nb.get("sections") or []:
-            for pg in sec.get("pages") or []:
-                hay = [str(pg.get("title") or "")] + [
-                    f"{b.get('title', '')}\n{b.get('body', '')}" for b in (pg.get("blocks") or [])
-                ]
-                if any(pat.search(h) for h in hay):
-                    total_repl += 1
-                    break
-            if total_repl:
-                break
-        if total_repl == 0:
-            return {"replacements": 0, "pages_touched": 0}
+
+        def put(text: Any) -> tuple[str, int]:
+            return pat.subn(lambda _m: replacement, str(text or ""))
+
+        pages = [p for i, sec in enumerate(self._nb.get("sections") or []) if not self.is_section_locked(i) for p in sec.get("pages") or [] if not p.get("locked")]
+        cells = lambda b: [c for row in b.get("table_rows") or [] for c in row]  # noqa: E731
+        if not any(pat.search(str(t or "")) for p in pages for t in [p.get("title"), *(x for b in p.get("blocks") or [] for x in (b.get("title"), b.get("body"), *cells(b)))]):
+            return {"replacements": 0, "pages_touched": 0}  # and no step of undo
         self._push_nb_undo()
         total_repl = 0
-        for sec in self._nb.get("sections") or []:
-            for pg in sec.get("pages") or []:
-                pg_hit = False
-                new_t, n_t = pat.subn(replacement, str(pg.get("title") or ""))
-                if n_t:
-                    pg["title"] = new_t
-                    total_repl += n_t
-                    pg_hit = True
-                for blk in pg.get("blocks") or []:
-                    for k in ("title", "body"):
-                        new_v, n_v = pat.subn(replacement, str(blk.get(k) or ""))
-                        if n_v:
-                            blk[k] = new_v
-                            total_repl += n_v
-                            pg_hit = True
-                if pg_hit:
-                    pages_touched += 1
+        pages_touched = 0
+        for pg in pages:
+            hits = 0
+            for part in (pg, *(pg.get("blocks") or [])):
+                for k in ("title", "body"):
+                    if part.get(k):
+                        part[k], n = put(part[k])
+                        hits += n
+                for row in part.get("table_rows") or []:
+                    for c, cell in enumerate(row):
+                        row[c], n = put(cell)
+                        hits += n
+            total_repl += hits
+            pages_touched += hits > 0
         self._refresh_nav()
         self._on_mutated()
-        self.status_left.setText(f"Replaced {total_repl} match(es) across {pages_touched} page(s)")
+        self.status_left.setText(
+            tr(f"Đã thay {total_repl} chỗ trên {pages_touched} trang", f"Replaced {total_repl} match(es) across {pages_touched} page(s)", f"{pages_touched}개 페이지에서 {total_repl}개를 바꿨습니다", lang=self._lang)
+        )
         return {"replacements": total_repl, "pages_touched": pages_touched}
 
     def insert_meeting_notes_page(
@@ -4450,7 +4550,6 @@ class ONoteMainWindow(OfficeAppMainWindow):
         templates = self._nb.setdefault("templates", [])
         templates.append(tpl)
         self._on_mutated()
-        self.status_left.setText(f"Saved page template '{nm}'")
         return tpl
 
     def list_custom_page_templates(self) -> list[dict[str, Any]]:
@@ -6870,21 +6969,37 @@ class ONoteMainWindow(OfficeAppMainWindow):
         book_id = f"urn:uuid:{uuid.uuid4()}"
         chapters: list[tuple[str, str, str]] = []  # (id, href, title)
         chap_bodies: dict[str, str] = {}
+        pictures: list[tuple[str, str, bytes]] = []  # (name, kind, content)
+
+        def add_picture(raw: bytes, kind: str, alt: str, parts: list[str]) -> None:
+            file = f"img_{len(pictures) + 1:03d}.{kind.split('+')[0]}"
+            pictures.append((file, kind, raw))
+            parts.append(f'<p><img src="{file}" alt="{_html.escape(alt)}"/></p>')
 
         for si, sec in enumerate(self._nb.get("sections") or [], 1):
             stitle = str(sec.get("title") or f"Section {si}")
             cid = f"chap_{si:02d}"
             href = f"{cid}.xhtml"
             parts = [f"<h1>{_html.escape(stitle)}</h1>"]
-            for pg in sec.get("pages") or []:
-                ptitle = str(pg.get("title") or "Untitled")
-                parts.append(f"<h2>{_html.escape(ptitle)}</h2>")
-                for blk in pg.get("blocks") or []:
-                    txt = str(blk.get("text") or "").strip()
-                    if txt:
-                        for para in txt.splitlines():
-                            if para.strip():
-                                parts.append(f"<p>{_html.escape(para)}</p>")
+            for pg in [] if self.is_section_locked(si - 1) else sec.get("pages") or []:
+                parts.append(f"<h2>{_html.escape(str(pg.get('title') or 'Untitled'))}</h2>")
+                for blk in sorted(pg.get("blocks") or [], key=lambda b: (float(b.get("y") or 0), float(b.get("x") or 0))):
+                    if blk.get("title"):
+                        parts.append(f"<h3>{_html.escape(str(blk['title']))}</h3>")
+                    parts += [f"<p>{_html.escape(para)}</p>" for para in str(blk.get("body") or blk.get("text") or "").splitlines() if para.strip()]
+                    if rows := blk.get("table_rows"):
+                        parts.append("<table>" + "".join("<tr>" + "".join(f"<td>{_html.escape(str(c))}</td>" for c in row) + "</tr>" for row in rows) + "</table>")
+                    name = str(blk.get("image_name") or "")
+                    data = blk.get("image_b64") or (self._nb.get("media") or {}).get(name)
+                    kind = {"jpg": "jpeg", "jpeg": "jpeg", "png": "png", "gif": "gif", "webp": "webp", "svg": "svg+xml"}.get(name.rsplit(".", 1)[-1].lower())
+                    if data and kind:
+                        add_picture(base64.b64decode(data), kind, name, parts)
+                    url = str(blk.get("link_url") or "").strip()
+                    if url and not url.startswith("hms-note://"):
+                        parts.append(f'<p><a href="{_html.escape(url)}">{_html.escape(url)}</a></p>')
+                drawing = self._drawing_png(pg)[0]
+                if drawing:
+                    add_picture(drawing, "png", "", parts)
             xhtml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE html>\n'
@@ -6906,6 +7021,7 @@ class ONoteMainWindow(OfficeAppMainWindow):
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
             '<item id="css" href="style.css" media-type="text/css"/>',
         ]
+        manifest_items += [f'<item id="{file.partition(".")[0]}" href="{file}" media-type="image/{kind}"/>' for file, kind, _raw in pictures]
         spine_items: list[str] = []
         nav_lis: list[str] = []
         for cid, href, stitle in chapters:
@@ -6920,7 +7036,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
             f'    <dc:identifier id="pub-id">{book_id}</dc:identifier>\n'
             f'    <dc:title>{_html.escape(book_title)}</dc:title>\n'
             f'    <dc:creator>{_html.escape(str(author or "HMS-ENOTE"))}</dc:creator>\n'
-            '    <dc:language>en</dc:language>\n'
+            f'    <dc:language>{self._lang}</dc:language>\n'
+            f'    <meta property="dcterms:modified">{_dt.datetime.now(_dt.UTC):%Y-%m-%dT%H:%M:%SZ}</meta>\n'
             '  </metadata>\n'
             f'  <manifest>{"".join(manifest_items)}</manifest>\n'
             f'  <spine>{"".join(spine_items)}</spine>\n'
@@ -6931,9 +7048,9 @@ class ONoteMainWindow(OfficeAppMainWindow):
             '<!DOCTYPE html>\n'
             '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">\n'
             f'<head><meta charset="utf-8"/><title>{_html.escape(book_title)}</title></head>\n'
-            f'<body><nav epub:type="toc"><h1>Contents</h1><ol>{"".join(nav_lis)}</ol></nav></body></html>\n'
+            f'<body><nav epub:type="toc"><h1>{tr("Mục lục", "Contents", "목차", lang=self._lang)}</h1><ol>{"".join(nav_lis)}</ol></nav></body></html>\n'
         )
-        css = "body { font-family: Georgia, serif; line-height: 1.55; margin: 1.2em; color: #1F2937; }\nh1 { color: #0F172A; }\n"
+        css = "body { font-family: Georgia, serif; line-height: 1.55; margin: 1.2em; color: #1F2937; }\nh1 { color: #0F172A; }\nimg { max-width: 100%; }\ntable { border-collapse: collapse; }\ntd { border: 1px solid #94A3B8; padding: 4px 8px; }\n"
 
         with _zf.ZipFile(out_p, "w") as zf:
             # EPUB 3 requires 'mimetype' as the very first entry, stored uncompressed with no extra fields.
@@ -6944,6 +7061,8 @@ class ONoteMainWindow(OfficeAppMainWindow):
             zf.writestr("OEBPS/style.css", css.encode("utf-8"), compress_type=_zf.ZIP_DEFLATED)
             for href, xhtml in chap_bodies.items():
                 zf.writestr(f"OEBPS/{href}", xhtml.encode("utf-8"), compress_type=_zf.ZIP_DEFLATED)
+            for file, _kind, raw in pictures:
+                zf.writestr(f"OEBPS/{file}", raw, compress_type=_zf.ZIP_STORED)
         return {
             "path": str(out_p),
             "chapter_count": len(chapters),

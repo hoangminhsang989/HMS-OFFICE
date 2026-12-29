@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge
-from hms_excel.i18n import get_language, normalize_language, t
+from hms_excel.i18n import get_language, normalize_language, t, tr
 from hms_excel.ui.theme import (
     EXCEL_GREEN,
     EXCEL_GREEN_TINT,
@@ -275,6 +275,7 @@ class SheetTabBar(QWidget):
         self._rename_edit.cancel_rename.connect(self._on_inline_rename_cancel)
 
         self._bridge.sheet_changed.connect(self._on_sheet_changed)
+        self._bridge.sheet_group_changed.connect(self._sync_group)
         self._bridge.sheets_modified.connect(self._rebuild_tabs)
 
         self._theme_palette: ThemePalette = get_palette()
@@ -315,6 +316,7 @@ class SheetTabBar(QWidget):
                 "  padding: 2px 14px;"
                 "}"
                 f"QToolButton:hover {{ background-color: {pal.accent_tint}; }}"
+                f'QToolButton[grouped="true"] {{ background-color: {pal.accent_tint}; border-bottom: 3px solid {pal.accent}; }}'
                 "QToolButton:checked {"
                 f"  background-color: {pal.grid_bg}; color: {pal.header_active_text};"
                 f"  font-weight: 600; border-bottom: 3px solid {pal.accent};"
@@ -333,6 +335,7 @@ class SheetTabBar(QWidget):
             f"  border: none; border-right: 1px solid {pal.grid_line};"
             "  padding: 2px 14px;"
             "}"
+            f'QToolButton[grouped="true"] {{ border-bottom: 3px solid {pal.accent}; font-weight: 600; }}'
             "QToolButton:checked {"
             f"  background-color: {pal.grid_bg}; color: {active_fg};"
             f"  font-weight: 600; border-bottom: 3px solid {hex_c};"
@@ -357,7 +360,7 @@ class SheetTabBar(QWidget):
             btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             self._tab_group.addButton(btn, idx)
             btn.setChecked(name.lower() == active)
-            btn.clicked.connect(lambda _checked=False, n=name: self.select_sheet(n))
+            btn.clicked.connect(lambda _checked=False, n=name: self._on_tab_clicked(n))
             btn.rename_requested.connect(self._begin_inline_rename)
             btn.tab_drag_moved.connect(self._on_tab_drag_moved)
             btn.tab_drag_finished.connect(self._on_tab_drag_finished)
@@ -370,6 +373,39 @@ class SheetTabBar(QWidget):
         self._strip_layout.invalidate()
         self._strip_layout.activate()
         self._strip.setMinimumWidth(max(1, self._strip_layout.sizeHint().width()))
+        self._sync_group()
+
+    def _on_tab_clicked(self, name: str) -> None:
+        """Ctrl adds a sheet to those chosen or takes it out, Shift chooses all up to it, as in Excel."""
+        keys = QApplication.keyboardModifiers()
+        chosen, active = self._bridge.selected_sheets(), self._bridge.active_sheet()
+        if keys & Qt.KeyboardModifier.ShiftModifier:
+            names = self._bridge.visible_sheet_names()
+            a, b = sorted((names.index(active), names.index(name)))
+            self._bridge.select_sheets(names[a : b + 1])
+        elif keys & Qt.KeyboardModifier.ControlModifier:
+            if name not in chosen:
+                self._bridge.select_sheets([*chosen, name])
+            elif len(chosen) > 1:
+                rest = [n for n in chosen if n != name]
+                if name == active:
+                    self.select_sheet(rest[0])
+                self._bridge.select_sheets(rest if len(rest) > 1 else [])
+        else:
+            if len(chosen) == len(self._bridge.visible_sheet_names()):
+                self._bridge.select_sheets([])
+            self.select_sheet(name)
+        self._on_sheet_changed(self._bridge.active_sheet())
+
+    def _sync_group(self) -> None:
+        """Mark the tabs of the sheets that are chosen together."""
+        chosen = self._bridge.selected_sheets()
+        for name, btn in self._tab_buttons.items():
+            grouped = len(chosen) > 1 and name in chosen
+            if bool(btn.property("grouped")) != grouped:
+                btn.setProperty("grouped", grouped)
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
 
     def _on_nav_btn_clicked(self, direction: int) -> None:
         ctrl = bool(QApplication.keyboardModifiers() & Qt.KeyboardModifier.ControlModifier)
@@ -643,6 +679,17 @@ class SheetTabBar(QWidget):
         menu.addAction(unhide_act)
 
         menu.addSeparator()
+
+        chosen = self._bridge.selected_sheets()
+        group_act = QAction(
+            tr("Chọn mọi trang tính để in", "Select All Sheets to Print", "인쇄할 시트 모두 선택", lang=self._lang)
+            if len(chosen) < 2
+            else tr("Bỏ chọn nhiều trang tính", "Ungroup Sheets", "시트 그룹 해제", lang=self._lang),
+            menu,
+        )
+        group_act.setEnabled(len(vis_sheets) > 1)
+        group_act.triggered.connect(lambda: self._bridge.select_sheets(vis_sheets if len(chosen) < 2 else []))
+        menu.addAction(group_act)
 
         protect_act = QAction(t("ribbon.protect_sheet", lang=self._lang) + "...", menu)
         protect_act.triggered.connect(lambda: self._request_protect_sheet(sheet_name))

@@ -69,6 +69,7 @@ from hms_excel.ui.theme import (
     ThemePalette,
     UI_FONT_FAMILY,
     UI_FONT_PT,
+    arrow_qss,
     get_palette,
 )
 from hms_excel.ui.window_chrome import TitleBarDragController, WindowCaptionButtons
@@ -975,6 +976,7 @@ class ExcelRibbon(QWidget):
             self.lang_combo.setStyleSheet(
                 f"QComboBox {{ background: {pal.ribbon_header_hover}; color: {pal.ribbon_header_fg}; border: 1px solid transparent; border-radius: 3px; padding: 1px 6px; font-size: 8pt; }}"
                 f"QComboBox QAbstractItemView {{ background: {pal.grid_bg}; color: {pal.cell_text}; selection-background-color: {pal.accent_tint}; }}"
+                + arrow_qss(pal, tone="dark" if pal.name == "white" else "light")
             )
         if hasattr(self, "tell_me_edit"):
             tm_bg = pal.control_bg if pal.name == "white" else pal.ribbon_header_hover
@@ -988,6 +990,7 @@ class ExcelRibbon(QWidget):
             f"QFrame#ribbonBody {{ background-color: {pal.ribbon_body_bg}; border-bottom: 1px solid {pal.grid_line}; }}"
             f"QLabel#ribbonMiniHeader {{ color: {pal.cell_text}; background: transparent; font-size: 8pt; font-weight: 600; border: none; }}"
             f"QComboBox {{ background-color: {pal.control_bg}; color: {pal.cell_text}; border: 1px solid {pal.control_border}; padding: 1px 4px; border-radius: 2px; font-size: 9pt; }}"
+            + arrow_qss(pal)
         )
         self._cmd_btn_style = self._build_cmd_btn_style(pal)
         for cmd_id, btn in list(dict.items(self._command_buttons)):

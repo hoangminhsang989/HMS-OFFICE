@@ -9315,14 +9315,22 @@ fn write_blocks(
                             } else {
                                 dc_run.font_family.as_str()
                             };
-                            let dc_sz = ((if dc_run.font_size_pt > 0.0 {
+                            // From the top of the capitals of the first line to the base of the last one, as Word sets it
+                            let text_pt = if dc_run.font_size_pt > 0.0 {
                                 dc_run.font_size_pt
                             } else {
                                 11.0
-                            }) * (lines as f64)
-                                * 1.9
-                                * 2.0)
-                                .round() as u32;
+                            };
+                            let row = 1.22 * (p.line_spacing_pct.max(100) as f64) / 100.0;
+                            let big_pt = text_pt * ((lines as f64 - 1.0) * row + 0.65) / 0.65;
+                            let dc_sz = (big_pt * 2.0).round() as u32;
+                            let room = (text_pt * row * lines as f64 * 20.0).round() as u32;
+                            let lower = (big_pt * 0.083 * 2.0).round() as i32;
+                            let slant = format!(
+                                "{}{}",
+                                if dc_run.bold { "<w:b/>" } else { "" },
+                                if dc_run.italic { "<w:i/>" } else { "" }
+                            );
                             let color_xml = if !dc_run.color.is_empty() {
                                 format!(
                                     r#"<w:color w:val="{}"/>"#,
@@ -9332,7 +9340,7 @@ fn write_blocks(
                                 String::new()
                             };
                             body.push_str(&format!(
-                                r#"<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap="drop" w:lines="{lines}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="{}" w:hAnsi="{}"/>{color_xml}<w:sz w:val="{dc_sz}"/><w:szCs w:val="{dc_sz}"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
+                                r#"<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap="drop" w:lines="{lines}" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/><w:spacing w:before="0" w:after="0" w:line="{room}" w:lineRule="exact"/><w:textAlignment w:val="baseline"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="{}" w:hAnsi="{}"/>{slant}{color_xml}<w:position w:val="-{lower}"/><w:sz w:val="{dc_sz}"/><w:szCs w:val="{dc_sz}"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
                                 xml_escape(ff),
                                 xml_escape(ff),
                                 xml_escape(&first_ch.to_string())

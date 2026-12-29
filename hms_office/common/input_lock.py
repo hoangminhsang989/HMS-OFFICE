@@ -47,7 +47,7 @@ _READING_SHORTCUTS = frozenset({"Ctrl+F", "Ctrl+G", "Ctrl+C", "Ctrl+A", "F5", "S
 # Ribbon commands that do not change the document, by the part after the dot
 _READING_COMMANDS = re.compile(
     r"save|save_as|open|new|print|copy|find|goto_page|word_count|lan_share|preflight|show_marks|page_stats|full_page|find_tags"
-    r"|read_mode|print_layout|web_layout|guides|toggle_(nav|ruler|comments|notes|grid)|export_\w+|play_\w+|view_\w+"
+    r"|zoom_\w+|clear_filter|sort_\w+|documenter|integrity|refresh|read_mode|print_layout|web_layout|guides|toggle_(nav|ruler|comments|notes|grid)|export_\w+|play_\w+|view_\w+"
 )
 # Search boxes and the like inside the document area
 _READING_WIDGETS = (

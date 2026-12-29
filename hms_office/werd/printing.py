@@ -16,7 +16,7 @@ import threading
 from typing import Any, Callable
 import zipfile
 
-from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
+from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSizeF, Qt
 from PySide6.QtGui import (
     QAbstractTextDocumentLayout,
     QColor,
@@ -26,6 +26,8 @@ from PySide6.QtGui import (
     QPageSize,
     QPainter,
     QPen,
+    QTextBlockFormat,
+    QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextFormat,
@@ -35,7 +37,8 @@ from PySide6.QtGui import (
 import hms_office_core
 from hms_office.common.printing import PrintJob, PrintOptions, PrintPages, without_margins
 
-from .doc_bridge import FOOTNOTE_REF, ORIGINAL_MEDIA, all_paragraphs, model_to_qtextdocument, qtextdocument_to_model
+from . import marks
+from .doc_bridge import FOOTNOTE_REF, INDENT_TWIPS, ORIGINAL_MEDIA, all_paragraphs, model_to_qtextdocument, qtextdocument_to_model
 
 _PX = 1 / 15.0  # one twip in pixels
 _FINE = 10  # The layout is made that much larger, because Qt rounds the size of letters to whole pixels
@@ -85,6 +88,7 @@ class _Page:
     number: int = 1
     first: bool = False
     used: float = 0.0
+    down: float = 0.0  # The text stands that much lower, for pages with their text in the middle or at the bottom
 
 
 def _new_document(width: float, device: QImage) -> QTextDocument:
@@ -99,6 +103,40 @@ def _new_document(width: float, device: QImage) -> QTextDocument:
     doc.documentLayout().setPaintDevice(device)
     doc.setTextWidth(width * _FINE)
     return doc
+
+
+def _measure_as_word(doc: QTextDocument) -> None:
+    """The model gives distances in points, and Qt takes them for pixels; some of them are not made larger for the paper either."""
+    doc.setIndentWidth(48)
+    cursor = QTextCursor(doc)
+    block = doc.begin()
+    while block.isValid():
+        form = block.blockFormat()
+        left = form.leftMargin() / 0.75
+        exact = int(form.property(INDENT_TWIPS) or 0)
+        if form.indent() and exact and block.textList() is None:
+            left += exact * _PX - 48 * form.indent()
+        above, below = marks.border_room(block)
+        values = ((form.topMargin() + above) / 0.75, (form.bottomMargin() + below) / 0.75, left * _FINE, form.rightMargin() / 0.75 * _FINE, form.textIndent() / 0.75 * _FINE)
+        if values != (form.topMargin(), form.bottomMargin(), form.leftMargin(), form.rightMargin(), form.textIndent()):
+            form.setTopMargin(values[0])
+            form.setBottomMargin(values[1])
+            form.setLeftMargin(values[2])
+            form.setRightMargin(values[3])
+            form.setTextIndent(values[4])
+            cursor.setPosition(block.position())
+            cursor.setBlockFormat(form)
+        block = block.next()
+    if doc.begin().blockFormat().topMargin() > 0:
+        # Qt leaves the space above the very first paragraph out; behind this flat line it does not
+        first, letters = QTextBlockFormat(doc.begin().blockFormat()), QTextCharFormat(doc.begin().charFormat())
+        cursor.setPosition(0)
+        cursor.insertBlock(first, letters)
+        flat = QTextBlockFormat()
+        flat.setLineHeight(1, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+        flat.setProperty(marks.NO_NUMBER, True)
+        cursor.setPosition(0)
+        cursor.setBlockFormat(flat)
 
 
 def _tall(doc: QTextDocument) -> float:
@@ -403,6 +441,12 @@ class Pages:
         self._model = model
         self._notes = {int(n["id"]): str(n.get("text") or "") for n in model.get("footnotes") or []}
         self._even = bool(model.get("different_odd_even"))
+        for para in all_paragraphs(model["blocks"]):
+            if any(run.get("hidden") for run in para.get("runs") or []):
+                para["runs"] = [run for run in para["runs"] if not run.get("hidden")]
+        self._big: dict[int, dict[int, marks.BigLetter]] = {}
+        self._marked: dict[int, marks.Marked] = {}  # Paragraphs are the same on each page
+        self._numbers: dict[int, list[tuple[float, float, int]]] | None = None  # by page and place on it
         self.pages: list[_Page] = []
         self._waiting: list[QTextDocument] = []
         sections = _sections(model, original, before, {"turn": turn, "margin": margin})
@@ -416,8 +460,53 @@ class Pages:
         first = int(model["page_setup"].get("page_number_start") or 0) or 1
         for index, page in enumerate(self.pages):
             page.number = first + index
+        self._settle()
 
     # -- making the pages
+
+    def _settle(self) -> None:
+        """Pages that are not full can have their text in the middle or at the bottom."""
+        align = str(self._model["page_setup"].get("vertical_align") or "")
+        if align not in ("center", "bottom"):
+            return
+        for page in self.pages:
+            if page.notes or any(place[3] != page.section.top for place in page.pieces):
+                continue
+            lowest = 0.0
+            for doc, number, _x, _y, _w, height in page.pieces:
+                step = doc.pageSize().height()
+                layout, block = doc.documentLayout(), doc.begin()
+                while block.isValid():
+                    top = layout.blockBoundingRect(block).top()
+                    for line in marks.text_lines(block):
+                        if int((top + line.y() + 1) // step) == number:
+                            lowest = max(lowest, (top + line.y() + line.height() - number * step) / _FINE)
+                    block = block.next()
+            room = max(0.0, (page.pieces[0][5] if page.pieces else 0.0) - lowest)
+            page.down = room / 2 if align == "center" else room
+
+    def _line_numbers(self, index: int) -> list[tuple[float, float, int]]:
+        """The numbers beside the lines of a page: left edge of the text, base line, number."""
+        setup = self._model["page_setup"]
+        if not setup.get("line_numbering"):
+            return []
+        if self._numbers is None:
+            self._numbers = {}
+            every, restart = max(1, int(setup.get("line_num_count_by") or 1)), str(setup.get("line_num_restart") or "newPage")
+            start = max(1, int(setup.get("line_num_start") or 0) or 1) - 1
+            count, section, known = start, None, {}
+            for place, page in enumerate(self.pages):
+                if restart == "newPage" or (restart == "newSection" and page.section is not section):
+                    count = start
+                section = page.section
+                for doc, number, x, y, _w, _h in page.pieces:
+                    if id(doc) not in known:
+                        known[id(doc)] = marks.lines_by_page(doc)
+                    for _top, base in known[id(doc)].get(number, []):
+                        count += 1
+                        if count % every == 0:
+                            self._numbers.setdefault(place, []).append((x, y + base / _FINE - number * doc.pageSize().height() / _FINE, count))
+        return self._numbers.get(index, [])
 
     def _part(self, page: _Page, kind: str) -> dict[str, Any] | None:
         parts = page.section.parts
@@ -435,6 +524,7 @@ class Pages:
                     run["text"] = str(run.get("text") or "").replace(name, values[value])
         doc = _new_document(section.text_width, self._device)
         model_to_qtextdocument(shown, doc)
+        _measure_as_word(doc)
         self._prepare(doc, section.text_width)
         return doc
 
@@ -463,6 +553,7 @@ class Pages:
     def _add_section(self, section: _Section, ends: list[dict[str, Any]]) -> None:
         doc = _new_document(section.column_width, self._device)
         model_to_qtextdocument({**self._model, "blocks": section.blocks}, doc)
+        _measure_as_word(doc)
         if ends:
             cursor = QTextCursor(doc)
             cursor.movePosition(QTextCursor.MoveOperation.End)
@@ -474,6 +565,7 @@ class Pages:
                 char.setFontPointSize(10)
                 cursor.insertText(("\u2014" * 12 + "\u2028" if number == 1 else "") + text, char)
         width, height, columns = section.column_width, section.text_height, section.columns
+        self._big[id(doc)] = marks.make_big_letters(doc)
         self._prepare(doc, width, height)
         markers = _markers(doc)
         page = self.pages[-1] if self.pages else None
@@ -576,11 +668,11 @@ class Pages:
         done = 0
         block = source.begin()
         for count in counts:
-            while block.next().isValid() and done + _letters(block.text()) <= count:
-                done += _letters(block.text())
+            while block.next().isValid() and done + _letters(marks.shown_text(block)) <= count:
+                done += _letters(marks.shown_text(block))
                 block = block.next()
             at, left = 0, count - done
-            text = block.text()
+            text = marks.shown_text(block)
             while at < len(text) and (left > 0 or text[at].isspace()):
                 left -= not text[at].isspace()
                 at += 1
@@ -610,6 +702,8 @@ class Pages:
         if color:
             painter.setPen(QPen(QColor(color), max(0.5, int(setup.get("page_border_sz") or 4) / 6)))
             painter.drawRect(QRectF(32, 32, section.width - 64, section.height - 64))
+        # The margins of facing pages are swapped on the pages with even numbers
+        aside = section.right - section.left if self._model.get("mirror_margins") and page.number % 2 == 0 else 0.0
         values = {"page": _numeral(page.number, str(setup.get("page_number_fmt") or "")), "pages": str(len(self.pages))}
         for kind in ("header", "footer"):
             part = self._part(page, kind)
@@ -617,21 +711,36 @@ class Pages:
                 doc = self._part_document(part, section, values)
                 tall = _tall(doc)
                 y = section.header_at if kind == "header" else section.height - section.footer_at - tall
-                self._draw(painter, doc, section.left, y, QRectF(0, 0, section.text_width, tall))
+                self._draw(painter, doc, section.left + aside, y, QRectF(0, 0, section.text_width, tall))
         for doc, number, x, y, width, height in page.pieces:
             if number < doc.pageCount():
+                if id(doc) not in self._marked:
+                    self._marked[id(doc)] = marks.Marked(doc)
                 step = doc.pageSize().height() / _FINE
-                self._draw(painter, doc, x, y - number * step, QRectF(0, number * step, width, height))
+                self._draw(painter, doc, x + aside, y + page.down - number * step, QRectF(0, number * step, width, height), self._big.get(id(doc)), self._marked[id(doc)])
+        if setup.get("column_line_between"):
+            painter.setPen(QPen(QColor("#000000"), 0.7))
+            for _doc, _number, x, y, _width, height in page.pieces:
+                if x > section.left + 1:
+                    painter.drawLine(QPointF(x + aside - section.gap / 2, y), QPointF(x + aside - section.gap / 2, y + min(height, page.used or height)))
+        numbers = self._line_numbers(index)
+        if numbers:
+            font = QFont("Calibri", 1)
+            font.setPixelSize(15)
+            painter.setFont(font)
+            painter.setPen(QColor("#000000"))
+            for x, base, number in numbers:
+                painter.drawText(QPointF(x + aside - 24 - painter.fontMetrics().horizontalAdvance(str(number)), base + page.down), str(number))
         if page.notes:
             y = section.height - section.bottom - sum(map(_tall, page.notes))
             painter.setPen(QPen(QColor("#000000"), 0.7))
-            painter.drawLine(int(section.left), int(y - 5), int(section.left + min(192, section.text_width)), int(y - 5))
+            painter.drawLine(int(section.left + aside), int(y - 5), int(section.left + aside + min(192, section.text_width)), int(y - 5))
             for note in page.notes:
-                self._draw(painter, note, section.left, y, QRectF(0, 0, section.text_width, _tall(note)))
+                self._draw(painter, note, section.left + aside, y, QRectF(0, 0, section.text_width, _tall(note)))
                 y += _tall(note)
 
     @staticmethod
-    def _draw(painter: QPainter, doc: QTextDocument, x: float, y: float, part: QRectF) -> None:
+    def _draw(painter: QPainter, doc: QTextDocument, x: float, y: float, part: QRectF, big: dict[int, marks.BigLetter] | None = None, found: marks.Marked | None = None) -> None:
         painter.save()
         painter.translate(x, y)
         painter.scale(1 / _FINE, 1 / _FINE)
@@ -643,6 +752,11 @@ class Pages:
         context.clip = part
         context.palette.setColor(context.palette.ColorRole.Text, QColor("#000000"))
         doc.documentLayout().draw(painter, context)
+        found = found or marks.Marked(doc)
+        marks.paint_leaders(painter, doc, found, part, _FINE)
+        marks.paint_big_letters(painter, doc, big or {}, part)
+        painter.setClipRect(part.adjusted(0, -40, 0, 40))  # The border of a paragraph stands around its lines
+        marks.paint_borders(painter, doc, found, part, _FINE)
         painter.restore()
 
     def page_layout(self, index: int) -> QPageLayout:

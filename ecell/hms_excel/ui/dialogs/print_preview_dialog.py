@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QFont, QImage, QPageLayout, QPainter, QPixmap
+from PySide6.QtCore import QLineF, QPointF, QRectF, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QMouseEvent, QPageLayout, QPainter, QPen, QPixmap
 from PySide6.QtPrintSupport import QAbstractPrintDialog, QPrintDialog, QPrinter, QPrinterInfo
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -41,6 +43,80 @@ class _PreviewCanvas(QLabel):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._hi_image: QImage | None = None
+        self._margins: dict[str, float] | None = None
+        self._paper = (8.5, 11.0)
+        self._dragged: str | None = None
+
+    margin_dragged = Signal(str, float)
+
+    def set_margins(self, margins: dict[str, float] | None, paper: tuple[float, float]) -> None:
+        """Show the margins (in inches on a sheet of ``paper`` inches) as lines to drag; None takes them away."""
+        self._margins = dict(margins) if margins else None
+        self._paper = paper
+        self.setMouseTracking(self._margins is not None)
+        if self._margins is None:
+            self.unsetCursor()
+        self.update()
+
+    def _picture_rect(self) -> QRectF:
+        if self._hi_image is None or self._hi_image.isNull():
+            return QRectF()
+        dpr = max(1.0, float(self._hi_image.devicePixelRatio()))
+        w, h = self._hi_image.width() / dpr, self._hi_image.height() / dpr
+        rect = self.contentsRect()
+        return QRectF(rect.x() + max(0.0, (rect.width() - w) / 2.0), rect.y() + max(0.0, (rect.height() - h) / 2.0), w, h)
+
+    def margin_lines(self) -> dict[str, QLineF]:
+        """Where the line of each margin is drawn."""
+        page = self._picture_rect()
+        if self._margins is None or page.isEmpty():
+            return {}
+        per_in_x, per_in_y = page.width() / self._paper[0], page.height() / self._paper[1]
+        lines: dict[str, QLineF] = {}
+        for side, inches in self._margins.items():
+            if side in ("left", "right"):
+                x = page.left() + inches * per_in_x if side == "left" else page.right() - inches * per_in_x
+                lines[side] = QLineF(x, page.top(), x, page.bottom())
+            else:
+                y = page.top() + inches * per_in_y if side in ("top", "header") else page.bottom() - inches * per_in_y
+                lines[side] = QLineF(page.left(), y, page.right(), y)
+        return lines
+
+    def _side_at(self, pos: QPointF) -> str | None:
+        def away(line: QLineF) -> float:
+            return abs(pos.x() - line.x1()) if line.x1() == line.x2() else abs(pos.y() - line.y1())
+
+        near = {side: away(line) for side, line in self.margin_lines().items()}
+        side = min(near, key=near.__getitem__, default=None)
+        return side if side is not None and near[side] <= 5.0 and self._picture_rect().contains(pos) else None
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._dragged = self._side_at(event.position()) if event.button() == Qt.MouseButton.LeftButton else None
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        side = self._dragged or self._side_at(event.position())
+        if side is None:
+            self.unsetCursor()
+            return
+        flat = side in ("left", "right")
+        self.setCursor(Qt.CursorShape.SplitHCursor if flat else Qt.CursorShape.SplitVCursor)
+        if self._dragged is None or self._margins is None:
+            return
+        page, pos = self._picture_rect(), event.position()
+        if flat:
+            inches = (pos.x() - page.left() if side == "left" else page.right() - pos.x()) / page.width() * self._paper[0]
+        else:
+            inches = (pos.y() - page.top() if side in ("top", "header") else page.bottom() - pos.y()) / page.height() * self._paper[1]
+        # Something of the sheet must stay between two margins that face each other.
+        facing = {"left": "right", "right": "left", "top": "bottom", "bottom": "top"}.get(side)
+        limit = self._paper[0 if flat else 1] - (self._margins[facing] if facing else 0.0) - 0.5
+        self._margins[side] = round(max(0.0, min(limit, inches)), 2)
+        self.update()
+
+    def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
+        side, self._dragged = self._dragged, None
+        if side is not None and self._margins is not None:
+            self.margin_dragged.emit(side, self._margins[side])
 
     def set_preview_image(self, img: QImage) -> None:
         self._hi_image = img
@@ -51,16 +127,13 @@ class _PreviewCanvas(QLabel):
         if self._hi_image is None or self._hi_image.isNull():
             super().paintEvent(event)
             return
-        dpr = max(1.0, float(self._hi_image.devicePixelRatio()))
-        log_w = self._hi_image.width() / dpr
-        log_h = self._hi_image.height() / dpr
-        rect = self.contentsRect()
-        x = rect.x() + max(0.0, (rect.width() - log_w) / 2.0)
-        y = rect.y() + max(0.0, (rect.height() - log_h) / 2.0)
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            painter.drawImage(QRectF(x, y, log_w, log_h), self._hi_image)
+            painter.drawImage(self._picture_rect(), self._hi_image)
+            painter.setPen(QPen(QColor("#6B7280"), 1.0, Qt.PenStyle.DashLine))
+            for line in self.margin_lines().values():
+                painter.drawLine(line)
         finally:
             if painter.isActive():
                 painter.end()
@@ -97,7 +170,9 @@ class PrintPreviewWidget(QWidget):
         self._total_pages = 1
         self._zoom_pct = 100
         self._zoom_mode: str = "percent"  # "percent" | "fit_page" | "fit_width"
-        self._print_what: str = "active"  # "active" | "workbook" | "selection"
+        self._print_what: str = "active"  # "active" | "workbook" | "selection" | "table" | "chart"
+        self._ignore_print_area = False
+        self._chart_id: int | None = None
         self._selection_ranges: list[tuple[int, int, int, int]] | None = None
         self._from_page: int | None = None
         self._to_page: int | None = None
@@ -112,6 +187,7 @@ class PrintPreviewWidget(QWidget):
         nav_bar.setObjectName("preview_nav_bar")
         nav_bar.setStyleSheet(
             "#preview_nav_bar QPushButton { padding: 3px 6px; min-height: 24px; }"
+            f"#preview_nav_bar QPushButton:checked {{ background: {EXCEL_GREEN}; color: #FFFFFF; }}"
             "#preview_nav_bar QSpinBox { min-height: 24px; min-width: 48px; padding: 1px 4px; }"
             "#preview_nav_bar QComboBox { min-height: 24px; min-width: 104px; padding: 2px 6px; }"
         )
@@ -142,6 +218,9 @@ class PrintPreviewWidget(QWidget):
         if self._embedded_backstage:
             self._zoom_mode = "fit_page"
 
+        self.margins_btn = QPushButton("", nav_bar)
+        self.margins_btn.setCheckable(True)
+        self.margins_btn.toggled.connect(self.set_margins_shown)
         self.page_setup_btn = QPushButton("", nav_bar)
         self.export_pdf_btn = QPushButton("", nav_bar)
         self.print_btn = QPushButton("", nav_bar)
@@ -160,6 +239,7 @@ class PrintPreviewWidget(QWidget):
         bar.addSpacing(10)
         bar.addWidget(self.zoom_title_label)
         bar.addWidget(self.zoom_combo)
+        bar.addWidget(self.margins_btn)
         bar.addStretch(1)
         bar.addWidget(self.page_setup_btn)
         bar.addWidget(self.export_pdf_btn)
@@ -175,6 +255,7 @@ class PrintPreviewWidget(QWidget):
         self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll_area.setStyleSheet("QScrollArea { background-color: #E5E7EB; border: 1px solid #D1D5DB; }")
         self.canvas_label = _PreviewCanvas(self.scroll_area)
+        self.canvas_label.margin_dragged.connect(self._on_margin_dragged)
         self.canvas_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.canvas_label.setStyleSheet("QLabel { background-color: transparent; padding: 12px; }")
         self.scroll_area.setWidget(self.canvas_label)
@@ -197,6 +278,7 @@ class PrintPreviewWidget(QWidget):
         self.print_btn.clicked.connect(self._on_print_clicked)
 
         self._bridge.page_setup_changed.connect(self._on_bridge_updated)
+        self._bridge.sheet_group_changed.connect(self.refresh)
         self._bridge.sheet_changed.connect(self._on_bridge_updated)
         self._bridge.workbook_reset.connect(self._on_bridge_reset)
 
@@ -231,12 +313,35 @@ class PrintPreviewWidget(QWidget):
         selection_ranges: list[tuple[int, int, int, int]] | None = None,
     ) -> None:
         norm = str(mode or "active").strip().lower()
-        if norm not in ("active", "workbook", "selection"):
+        if norm not in ("active", "workbook", "selection", "table", "chart"):
             norm = "active"
         self._print_what = norm
         self._selection_ranges = selection_ranges
         self.refresh()
         self.print_options_changed.emit()
+
+    def set_ignore_print_area(self, ignore: bool) -> None:
+        """Print whole sheets for this once, although they have a print area."""
+        self._ignore_print_area = bool(ignore)
+        self.refresh()
+        self.print_options_changed.emit()
+
+    def set_chart(self, chart_id: int | None) -> None:
+        """The chart that ``print_what="chart"`` prints."""
+        self._chart_id = chart_id
+
+    def set_margins_shown(self, shown: bool) -> None:
+        with QSignalBlocker(self.margins_btn):
+            self.margins_btn.setChecked(bool(shown))
+        self._render_current_page()
+
+    def _on_margin_dragged(self, side: str, inches: float) -> None:
+        sheet = str(self._current_entry()["sheet"]) if self._job_pages else self._active_sheet()
+        margins = {**self._bridge.get_page_setup(sheet)["margins"], side: inches}
+        self._bridge.set_page_setup({"margins": margins}, sheet=sheet)
+
+    def _current_entry(self) -> dict[str, Any]:
+        return self._job_pages[min(len(self._job_pages) - 1, max(0, self._current_page - 1))]
 
     def set_page_range(self, from_page: int | None, to_page: int | None) -> None:
         self._from_page = from_page if (from_page is not None and from_page > 0) else None
@@ -287,6 +392,8 @@ class PrintPreviewWidget(QWidget):
             print_what=self._print_what,
             selection_ranges=self._effective_selection(),
             sheets=sheets,
+            ignore_print_area=self._ignore_print_area,
+            chart_id=self._chart_id,
         )
 
     def refresh(self) -> None:
@@ -321,6 +428,8 @@ class PrintPreviewWidget(QWidget):
             selection_ranges=sel,
             from_page=self._from_page,
             to_page=self._to_page,
+            ignore_print_area=self._ignore_print_area,
+            chart_id=self._chart_id,
         )
 
     def set_language(self, lang: str) -> None:
@@ -331,6 +440,8 @@ class PrintPreviewWidget(QWidget):
         self.next_btn.setText(tr("Tiếp >", "Next >", "다음 >", lang=l))
         self.last_btn.setToolTip(tr("Trang cuối", "Last Page", "마지막 페이지", lang=l))
         self.zoom_title_label.setText(tr("Thu phóng:", "Zoom:", "확대/축소:", lang=l))
+        self.margins_btn.setText(tr("Hiện lề", "Show Margins", "여백 표시", lang=l))
+        self.margins_btn.setToolTip(tr("Hiện các đường lề; kéo để đổi lề", "Show the margins; drag them to change them", "여백을 표시하고 끌어서 변경합니다", lang=l))
         self.page_setup_btn.setText(tr("Thiết lập trang...", "Page Setup...", "페이지 설정...", lang=l))
         self.export_pdf_btn.setText(tr("Xuất PDF...", "Export PDF...", "PDF 내보내기...", lang=l))
         self.print_btn.setText(tr("In...", "Print...", "인쇄...", lang=l))
@@ -386,13 +497,9 @@ class PrintPreviewWidget(QWidget):
         return max(120, int(round(w_in * base_dpi)))
 
     def _render_current_page(self) -> None:
-        entry = (
-            self._job_pages[min(len(self._job_pages) - 1, max(0, self._current_page - 1))]
-            if self._job_pages
-            else None
-        )
+        entry = self._current_entry() if self._job_pages else None
         sheet = str(entry["sheet"]) if entry is not None else self._active_sheet()
-        ps = self._bridge.get_page_setup(sheet)
+        ps = (entry or {}).get("setup") or self._bridge.get_page_setup(sheet)
         w_in = max(1.0, float(ps.get("paper_width_in", 8.5)))
         h_in = max(1.0, float(ps.get("paper_height_in", 11.0)))
         w_px = self._compute_preview_width_px(w_in, h_in)
@@ -408,6 +515,7 @@ class PrintPreviewWidget(QWidget):
         )
         self._preview_image = img
         self.canvas_label.set_preview_image(img)
+        self.canvas_label.set_margins(ps.get("margins") if self.margins_btn.isChecked() else None, (w_in, h_in))
 
     def resizeEvent(self, event: Any) -> None:
         super().resizeEvent(event)
@@ -430,6 +538,7 @@ class PrintPreviewWidget(QWidget):
             sheet=self._active_sheet(),
             parent=self,
             show_preview_btn=False,
+            lang=self._lang,
         )
         if dlg.exec():
             self.refresh()
@@ -465,6 +574,26 @@ class PrintPreviewWidget(QWidget):
         *,
         respect_printer_layout: bool = False,
     ) -> int:
+        waiting = QProgressDialog(
+            "", tr("Hủy", "Cancel", "취소", lang=self._lang), 0, max(1, self._total_pages), self
+        )
+        waiting.setWindowTitle(tr("Đang in", "Printing", "인쇄 중", lang=self._lang))
+        waiting.setWindowModality(Qt.WindowModality.WindowModal)
+        waiting.setMinimumDuration(700)
+
+        def progress(done: int, total: int) -> bool:
+            waiting.setMaximum(total)
+            waiting.setLabelText(tr(f"Đang in trang {done} / {total}", f"Printing page {done} of {total}", f"{total}페이지 중 {done}페이지 인쇄 중", lang=self._lang))
+            waiting.setValue(done - 1)
+            return not waiting.wasCanceled()
+
+        try:
+            return self._send_job(printer, respect_printer_layout, progress)
+        finally:
+            waiting.close()
+            waiting.deleteLater()
+
+    def _send_job(self, printer: QPrinter, respect_printer_layout: bool, progress: Callable[[int, int], bool]) -> int:
         return render_print_job_to_printer(
             printer,
             self._bridge,
@@ -474,6 +603,9 @@ class PrintPreviewWidget(QWidget):
             from_page=self._from_page,
             to_page=self._to_page,
             respect_printer_layout=respect_printer_layout,
+            ignore_print_area=self._ignore_print_area,
+            chart_id=self._chart_id,
+            progress=progress,
         )
 
     def print_to_named_printer(
@@ -551,6 +683,18 @@ class PrintPreviewWidget(QWidget):
             self.report_printer_failure()
 
     def report_printer_failure(self) -> None:
+        if not QPrinterInfo.availablePrinterNames():
+            QMessageBox.warning(
+                self,
+                tr("CHƯA IN ĐƯỢC", "NOT PRINTED", "인쇄하지 못했습니다", lang=self._lang),
+                tr(
+                    "Máy tính này chưa có máy in nào. Hãy thêm máy in trong phần Cài đặt của Windows, hoặc bấm Xuất PDF.",
+                    "This computer has no printer. Add one in the Settings of Windows, or use Export PDF.",
+                    "이 컴퓨터에 프린터가 없습니다. Windows 설정에서 프린터를 추가하거나 PDF 내보내기를 사용하십시오.",
+                    lang=self._lang,
+                ),
+            )
+            return
         QMessageBox.warning(
             self,
             tr("CHƯA IN ĐƯỢC", "NOT PRINTED", "인쇄하지 못했습니다", lang=self._lang),

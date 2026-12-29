@@ -320,6 +320,7 @@ class WorkbookBridge(QObject):
     cells_changed = Signal(str)
     selection_changed = Signal()
     sheet_changed = Signal(str)
+    sheet_group_changed = Signal()
     sheet_renamed = Signal(str, str)
     sheets_modified = Signal()
     undo_state_changed = Signal(bool, bool)
@@ -382,6 +383,7 @@ class WorkbookBridge(QObject):
         self._active_sheet: str = names[0] if names else "Sheet1"
         self._active_cell: tuple[int, int] = (0, 0)
         self._selection_ranges: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)]
+        self._sheet_group: set[str] = set()
         self._sheet_view_state: dict[
             str, tuple[tuple[int, int], list[tuple[int, int, int, int]]]
         ] = {}
@@ -596,6 +598,9 @@ class WorkbookBridge(QObject):
             list(self._selection_ranges),
         )
         self._active_sheet = canonical
+        if self._sheet_group and canonical not in self._sheet_group:
+            self._sheet_group = set()
+            self.sheet_group_changed.emit()
         saved = self._sheet_view_state.get(canonical)
         if saved is not None:
             self._active_cell, self._selection_ranges = saved[0], list(saved[1])
@@ -6733,6 +6738,40 @@ class WorkbookBridge(QObject):
         self._record_undoable_mutation()
         self.page_setup_changed.emit(canonical)
         self._emit_undo_state()
+
+    def get_header_footer_picture(self, slot: str, *, sheet: str | None = None) -> dict[str, Any] | None:
+        """Picture of a header (``LH``/``CH``/``RH``) or footer (``LF``/``CF``/``RF``) section, or None."""
+        return self._wb.get_sheet_header_footer_picture(sheet or self._active_sheet, slot)
+
+    def set_header_footer_picture(
+        self,
+        slot: str,
+        image: bytes | None,
+        *,
+        width_pt: float | None = None,
+        height_pt: float | None = None,
+        extension: str | None = None,
+        title: str | None = None,
+        sheet: str | None = None,
+    ) -> None:
+        """Give a header or footer section its picture, or take it away with ``image=None`` (undoable)."""
+        target = sheet or self._active_sheet
+        self._wb.set_sheet_header_footer_picture(
+            target, slot, image, extension=extension, width_pt=width_pt, height_pt=height_pt, title=title
+        )
+        self._record_undoable_mutation()
+        self.page_setup_changed.emit(target)
+        self._emit_undo_state()
+
+    def selected_sheets(self) -> list[str]:
+        """The sheets chosen together with Ctrl or Shift on their tabs, in tab order; else the active sheet."""
+        group = [n for n in self.visible_sheet_names() if n in self._sheet_group]
+        return group if self._active_sheet in group else [self._active_sheet]
+
+    def select_sheets(self, names: list[str]) -> None:
+        """Choose several sheets; they are printed together. The active sheet always belongs to them."""
+        self._sheet_group = {*names, self._active_sheet} if names else set()
+        self.sheet_group_changed.emit()
 
     def format_header_footer(
         self,

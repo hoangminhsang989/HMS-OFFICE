@@ -760,7 +760,7 @@ class GridCanvas(QWidget):
                 if self._drag_mode == "drag_row_break" and self._drag_break_new_idx >= 1:
                     yb = self._row_y_for_break_drag(self._drag_break_new_idx)
                     if yb is not None:
-                        painter.setPen(QPen(QColor("#107C41"), 2.2, Qt.PenStyle.DashLine))
+                        painter.setPen(QPen(QColor("#087F5B"), 2.2, Qt.PenStyle.DashLine))
                         painter.drawLine(QPointF(x_start, yb), QPointF(x_end, yb))
                 elif self._drag_mode == "drag_col_break" and self._drag_break_new_idx >= 1:
                     xb = self._col_x_for_break_drag(self._drag_break_new_idx)
@@ -845,7 +845,7 @@ class GridCanvas(QWidget):
                         and self._page_layout_margin_drag is not None
                         and self._page_layout_margin_drag[0] == side
                     )
-                    col = QColor("#107C41" if active_drag else "#0F5499")
+                    col = QColor("#087F5B" if active_drag else "#0F5499")
                     painter.setPen(QPen(col, 1.6 if active_drag else 1.0, Qt.PenStyle.DashLine))
                     painter.drawLine(p1, p2)
                     mid = QPointF((p1.x() + p2.x()) * 0.5, (p1.y() + p2.y()) * 0.5)
@@ -8879,7 +8879,7 @@ class GridCanvas(QWidget):
                 ir = QRectF(rect.left() + 2.0, iy, text_w + 4.0, row_h)
                 selected_item = (idx + 1) == value
                 if selected_item:
-                    painter.fillRect(ir, QColor("#107C41"))
+                    painter.fillRect(ir, QColor("#087F5B"))
                     painter.setPen(QColor("#FFFFFF"))
                 else:
                     painter.setPen(QColor("#111827"))

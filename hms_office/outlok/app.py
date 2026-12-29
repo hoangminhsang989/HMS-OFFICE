@@ -53,6 +53,8 @@ from hms_office.common.printing import PrintPages, TablePages, TextPages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import explain_file_error
+from hms_office.outlok import extras
+from hms_office.outlok.extras import OutlokExtras
 from hms_office.outlok.mime import file_name, reply_all_addresses, unique_file_names
 from hms_office.outlok.store import OutlokStore
 
@@ -120,7 +122,7 @@ class _ComposeDialog(QDialog):
             super().reject()
 
 
-class OutlokMainWindow(OfficeAppMainWindow):
+class OutlokMainWindow(OutlokExtras, OfficeAppMainWindow):
     """Unified Mail, Calendar, Contacts, and Tasks workspace for HMS-EMAIL."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None, *, db_path: Path | None = None) -> None:
@@ -154,35 +156,50 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 tr("Trang chủ", "Home", "홈", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Thư mới", "New", "새로 만들기", lang=lang),
+                        tr("Mới", "New", "새로 만들기", lang=lang),
                         (
-                            RibbonCommandDef("ol.new_mail", tr("Thư mới", "New Email", "새 메일", lang=lang), "new_mail", large=True),
+                            RibbonCommandDef("ol.new_mail", tr("Soạn thư mới", "Compose Email", "새 메일 작성", lang=lang), "new_mail", large=True),
+                            RibbonCommandDef("ol.new_event", tr("Lịch hẹn", "Appointment", "약속", lang=lang), "new_event"),
+                            RibbonCommandDef("ol.new_contact", tr("Liên hệ", "Contact", "연락처", lang=lang), "new_contact"),
+                            RibbonCommandDef("ol.new_task", tr("Công việc", "Task", "작업", lang=lang), "new_task"),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Xóa & Phản hồi", "Respond & Delete", "회신 및 삭제", lang=lang),
+                        tr("Xóa", "Delete", "삭제", lang=lang),
+                        (
+                            RibbonCommandDef("ol.delete", tr("Xóa thư", "Delete", "삭제", lang=lang), "delete", large=True),
+                            RibbonCommandDef("ol.archive", tr("Lưu trữ", "Archive", "보관", lang=lang), "archive", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Phản hồi", "Respond", "응답", lang=lang),
                         (
                             RibbonCommandDef("ol.reply", tr("Trả lời", "Reply", "답장", lang=lang), "reply", large=True),
-                            RibbonCommandDef("ol.reply_all", tr("Trả lời tất cả", "Reply All", "전체 답장", lang=lang), "reply"),
-                            RibbonCommandDef("ol.forward", tr("Chuyển tiếp", "Forward", "전달", lang=lang), "reply"),
-                            RibbonCommandDef("ol.delete", tr("Xóa thư", "Delete", "삭제", lang=lang), "ink_eraser", large=True),
-                            RibbonCommandDef("ol.mark_unread", tr("Chưa đọc", "Unread", "읽지 않음", lang=lang), "new_mail"),
-                            RibbonCommandDef("ol.flag", tr("Gắn cờ", "Flag", "플래그", lang=lang), "tag_star"),
+                            RibbonCommandDef("ol.reply_all", tr("Trả lời tất cả", "Reply All", "전체 답장", lang=lang), "reply_all", large=True),
+                            RibbonCommandDef("ol.forward", tr("Chuyển tiếp", "Forward", "전달", lang=lang), "forward", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Chuyển nhanh", "Move & Rules", "이동 및 규칙", lang=lang),
+                        tr("Đánh dấu", "Tags", "태그", lang=lang),
                         (
-                            RibbonCommandDef("ol.move_important", tr("Quan trọng", "Important", "중요", lang=lang), "tag_star"),
-                            RibbonCommandDef("ol.add_rule", tr("Luật lọc thư", "Rules", "규칙", lang=lang), "track_changes"),
-                            RibbonCommandDef("ol.import_eml", tr("Mở .eml/.msg", "Open .eml", ".eml 열기", lang=lang), "open"),
-                            RibbonCommandDef("ol.export_eml", tr("Lưu .eml", "Save .eml", ".eml 저장", lang=lang), "save"),
+                            RibbonCommandDef("ol.mark_unread", tr("Chưa đọc", "Unread", "읽지 않음", lang=lang), "mail_unread"),
+                            RibbonCommandDef("ol.flag", tr("Gắn cờ", "Flag", "플래그", lang=lang), "flag"),
+                            RibbonCommandDef("ol.mark_all_read", tr("Đọc hết thư mục", "Mark All Read", "모두 읽음", lang=lang), "mail_read"),
                         ),
                     ),
+                    RibbonGroupDef(
+                        tr("Di chuyển", "Move", "이동", lang=lang),
+                        (
+                            RibbonCommandDef("ol.move_important", tr("Quan trọng", "Important", "중요", lang=lang), "important"),
+                            RibbonCommandDef("ol.move_inbox", tr("Về Hộp thư đến", "Move to Inbox", "받은 편지함으로", lang=lang), "inbox"),
+                            RibbonCommandDef("ol.add_rule", tr("Luật lọc thư", "Rules", "규칙", lang=lang), "mail_rule"),
+                        ),
+                    ),
+                    extras.conversation_group(lang),
                     RibbonGroupDef(
                         tr("Đồng bộ", "Sync", "동기화", lang=lang),
                         (
-                            RibbonCommandDef("ol.sync", tr("Gửi / Nhận", "Send/Receive", "보내기/받기", lang=lang), "sync_mail", large=True),
+                            RibbonCommandDef("ol.sync", tr("Đồng bộ thư", "Sync Mail", "메일 동기화", lang=lang), "sync_mail", large=True),
                         ),
                     ),
                 ),
@@ -192,12 +209,16 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 tr("Gửi / Nhận", "Send / Receive", "보내기/받기", lang=lang),
                 (
                     RibbonGroupDef(
+                        tr("Gửi & Nhận", "Send & Receive", "보내기 및 받기", lang=lang),
+                        (
+                            RibbonCommandDef("ol.sync", tr("Đồng bộ thư", "Sync Mail", "메일 동기화", lang=lang), "sync_mail", large=True),
+                            RibbonCommandDef("ol.load_older", tr("Tải thư cũ hơn", "Load Older Mail", "이전 메일 받기", lang=lang), "mail_older", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
                         tr("Máy chủ IMAP / SMTP", "IMAP / SMTP", "IMAP / SMTP", lang=lang),
                         (
-                            RibbonCommandDef("ol.sync", tr("Đồng bộ tất cả", "Send/Receive All", "모두 보내기/받기", lang=lang), "sync_mail", large=True),
-                            RibbonCommandDef("ol.load_older", tr("Tải thư cũ hơn", "Load Older Mail", "이전 메일 받기", lang=lang), "sync_mail", large=True),
-                            RibbonCommandDef("ol.account", tr("Tài khoản IMAP", "Account Setup", "계정 설정", lang=lang), "contacts", large=True),
-                            RibbonCommandDef("ol.new_mail", tr("Soạn thư", "Compose", "새 메일", lang=lang), "new_mail", large=True),
+                            RibbonCommandDef("ol.account", tr("Cấu hình tài khoản", "Account Setup", "계정 설정", lang=lang), "account", large=True),
                         ),
                     ),
                 ),
@@ -207,15 +228,25 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 tr("Thư mục", "Folder", "폴더", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Quản lý thư mục & Quy tắc", "Folders & Rules", "폴더 및 규칙", lang=lang),
+                        tr("Thư mục", "Folders", "폴더", lang=lang),
                         (
-                            RibbonCommandDef("ol.new_folder", tr("Thư mục mới", "New Folder", "새 폴더", lang=lang), "new_page", large=True),
-                            RibbonCommandDef("ol.move_important", tr("Chuyển Quan trọng", "Move Important", "중요 폴더로", lang=lang), "tag_star", large=True),
-                            RibbonCommandDef("ol.archive", tr("Lưu trữ", "Archive", "보관", lang=lang), "save", large=True),
-                            RibbonCommandDef("ol.move_inbox", tr("Về Hộp thư đến", "Move to Inbox", "받은 편지함으로", lang=lang), "new_mail", large=True),
-                            RibbonCommandDef("ol.mark_all_read", tr("Đọc hết thư mục", "Mark All Read", "모두 읽음", lang=lang), "tasks", large=True),
-                            RibbonCommandDef("ol.empty_trash", tr("Dọn Thùng rác", "Empty Trash", "휴지통 비우기", lang=lang), "ink_eraser", large=True),
-                            RibbonCommandDef("ol.add_rule", tr("Tạo luật lọc", "New Rule", "규칙 만들기", lang=lang), "track_changes", large=True),
+                            RibbonCommandDef("ol.new_folder", tr("Thư mục mới", "New Folder", "새 폴더", lang=lang), "new_folder", large=True),
+                            RibbonCommandDef("ol.mark_all_read", tr("Đọc hết thư mục", "Mark All Read", "모두 읽음", lang=lang), "mail_read", large=True),
+                            RibbonCommandDef("ol.empty_trash", tr("Dọn Thùng rác", "Empty Trash", "휴지통 비우기", lang=lang), "empty_trash", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Quy tắc", "Rules", "규칙", lang=lang),
+                        (
+                            RibbonCommandDef("ol.add_rule", tr("Luật lọc thư", "Rules", "규칙", lang=lang), "mail_rule", large=True),
+                        ),
+                    ),
+                    extras.automatic_group(lang),
+                    RibbonGroupDef(
+                        tr("Tệp thư", "Mail Files", "메일 파일", lang=lang),
+                        (
+                            RibbonCommandDef("ol.import_eml", tr("Mở .eml/.msg", "Open .eml", ".eml 열기", lang=lang), "mail_open_file", large=True),
+                            RibbonCommandDef("ol.export_eml", tr("Lưu .eml", "Save .eml", ".eml 저장", lang=lang), "mail_save_file", large=True),
                         ),
                     ),
                 ),
@@ -225,11 +256,11 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 tr("Hiển thị", "View", "보기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Phân hệ Outlook", "Outlook Modules", "Outlook 모듈", lang=lang),
+                        tr("Phân hệ", "Modules", "모듈", lang=lang),
                         (
-                            RibbonCommandDef("ol.nav_mail", tr("Thư điện tử", "Mail", "메일", lang=lang), "new_mail", large=True),
+                            RibbonCommandDef("ol.nav_mail", tr("Thư điện tử", "Mail", "메일", lang=lang), "mail", large=True),
                             RibbonCommandDef("ol.nav_cal", tr("Lịch hẹn", "Calendar", "일정", lang=lang), "calendar", large=True),
-                            RibbonCommandDef("ol.nav_contacts", tr("Danh bạ", "Contacts", "연락처", lang=lang), "contacts", large=True),
+                            RibbonCommandDef("ol.nav_contacts", tr("Danh bạ", "Contacts", "연락처", lang=lang), "address_book", large=True),
                             RibbonCommandDef("ol.nav_tasks", tr("Công việc", "Tasks", "작업", lang=lang), "tasks", large=True),
                         ),
                     ),
@@ -753,7 +784,7 @@ class OutlokMainWindow(OfficeAppMainWindow):
         rail_bg = "#202124" if pal.is_dark else "#EFF6FC"
         rail_hov = "#323438" if pal.is_dark else "#CFE4FA"
         rail_chk = "#2B2D31" if pal.is_dark else "#FFFFFF"
-        acc_fg = "#60A5FA" if pal.is_dark else "#0F6CBD"
+        acc_fg = "#60A5FA" if pal.is_dark else pal.accent
         self._module_rail.setStyleSheet(
             f"QFrame {{ background: {rail_bg}; border-right: 1px solid {pal.control_border}; }}"
             "QToolButton { border: none; border-radius: 4px; background: transparent; margin: 2px; }"
@@ -2501,7 +2532,23 @@ class OutlokMainWindow(OfficeAppMainWindow):
                 tr(f"Đã xuất {n} liên hệ ra CSV", f"Exported {n} contact(s) to CSV", f"연락처 {n}개 CSV 내보냄", lang=self._lang)
             )
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "ol.new_event": self._add_event_dialog,
+            "ol.new_contact": self._add_contact_dialog,
+            "ol.new_task": self._new_task,
+        }
+
+    def _new_task(self) -> None:
+        self._on_command("ol.nav_tasks")
+        self.task_input.setFocus(Qt.FocusReason.OtherFocusReason)
+
     def _on_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "ol.new_mail":
             self._compose_dialog()
         elif cmd_id in ("ol.reply", "ol.reply_all", "ol.forward"):
@@ -2625,6 +2672,8 @@ class OutlokMainWindow(OfficeAppMainWindow):
             QMessageBox.information(self, "HMS-EMAIL", _box_text(problem))
             return
         text = tr(f"Đã tải {got.new} thư mới", f"{got.new} new message(s)", f"새 메일 {got.new}개", lang=self._lang)
+        if got.answered:
+            text += tr(f" — đã tự trả lời {got.answered} người", f" — {got.answered} automatic reply(ies) sent", f" — 자동 회신 {got.answered}건", lang=self._lang)
         if got.older_left:
             text += tr(
                 " — trên máy chủ còn thư cũ hơn (Gửi / Nhận → Tải thư cũ hơn)",
@@ -2871,9 +2920,6 @@ class OutlokMainWindow(OfficeAppMainWindow):
     def merge_duplicate_contacts(self) -> dict[str, int]:
         res = self.store.merge_duplicate_contacts()
         self._refresh_contacts()
-        self.status_left.setText(
-            f"Merged {res['merged_groups']} duplicate contact group(s) (-{res['removed_count']} rows)"
-        )
         return res
 
     def create_mail_merge_drafts(

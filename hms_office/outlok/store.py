@@ -7,8 +7,10 @@ import csv
 import ctypes
 import ctypes.wintypes as wt
 import datetime as _dt
+from email import message_from_bytes
 from email.message import EmailMessage
-from email.utils import format_datetime, formatdate, make_msgid, parseaddr
+from email.policy import compat32
+from email.utils import format_datetime, formatdate, getaddresses, make_msgid, parseaddr, parsedate_to_datetime
 import hashlib
 import imaplib
 import json
@@ -38,6 +40,7 @@ class SyncResult(NamedTuple):
     new: int
     older_left: bool  # mails before the oldest one fetched are still only on the server
     missed: int  # mails the server did not hand over; asked for again next time
+    answered: int = 0  # automatic replies sent for the new mails
 
 
 class SentMail(NamedTuple):
@@ -771,6 +774,14 @@ class OutlokStore:
                 return folder / name
         return None
 
+    def has_stored_attachments(self, msg_id: int) -> bool:
+        row = self.conn.execute("SELECT attachments_json FROM messages WHERE id = ?", (int(msg_id),)).fetchone()
+        try:
+            names = json.loads(str(row["attachments_json"] or "[]")) if row is not None else []
+        except ValueError:
+            return False
+        return any(self.get_attachment_path(msg_id, str(name)) is not None for name in names)
+
     def save_attachment_to(self, msg_id: int, filename: str, dest: Path) -> bool:
         src = self.get_attachment_path(msg_id, filename)
         if src is None:
@@ -792,6 +803,9 @@ class OutlokStore:
         saved: list[Path] = []
         for fn in names:
             out_p = dest_dir / file_name(str(fn))
+            stem, n = out_p.stem, 2
+            while out_p.exists():  # a file of another mail, or one the user keeps there
+                out_p, n = out_p.with_name(f"{stem} ({n}){out_p.suffix}"), n + 1
             if self.save_attachment_to(int(msg_id), str(fn), out_p):
                 saved.append(out_p)
         return saved
@@ -908,8 +922,13 @@ class OutlokStore:
             applied["move_folder"] = str(acts["move_folder"])
         return applied
 
-    def set_ooo_settings(self, *, enabled: bool, subject: str, body: str) -> dict[str, Any]:
-        payload = {"enabled": bool(enabled), "subject": subject.strip(), "body": body}
+    def set_ooo_settings(self, *, enabled: bool, subject: str, body: str, until: str = "") -> dict[str, Any]:
+        """Automatic replies while away, up to and including the day ``until``. Only mail from now on is answered."""
+        payload = {"enabled": bool(enabled), "subject": subject.strip(), "body": body, "until": until}
+        if enabled:
+            before = self.get_ooo_settings()
+            payload["since"] = before["since"] if before["enabled"] and before["since"] else _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
+            payload["answered"] = before["answered"] if before["enabled"] else []
         self.conn.execute(
             "INSERT OR REPLACE INTO app_settings(key, value) VALUES ('out_of_office', ?)",
             (json.dumps(payload, ensure_ascii=False),),
@@ -919,17 +938,58 @@ class OutlokStore:
 
     def get_ooo_settings(self) -> dict[str, Any]:
         row = self.conn.execute("SELECT value FROM app_settings WHERE key = 'out_of_office'").fetchone()
-        if row is None:
-            return {"enabled": False, "subject": "", "body": ""}
         try:
-            data = json.loads(str(row["value"] or "{}"))
-            return {
-                "enabled": bool(data.get("enabled", False)),
-                "subject": str(data.get("subject") or ""),
-                "body": str(data.get("body") or ""),
-            }
+            data = json.loads(str(row["value"] or "{}")) if row is not None else {}
         except ValueError:
-            return {"enabled": False, "subject": "", "body": ""}
+            data = {}
+        return {
+            "enabled": bool(data.get("enabled", False)),
+            "subject": str(data.get("subject") or ""),
+            "body": str(data.get("body") or ""),
+            "until": str(data.get("until") or ""),
+            "since": str(data.get("since") or ""),
+            "answered": list(data.get("answered") or []),
+        }
+
+    def _wants_automatic_reply(self, raw: bytes, own_address: str) -> bool:
+        """Whether a person wrote this mail to us (RFC 3834): never answer lists, robots or other automatic replies."""
+        head = message_from_bytes(raw.partition(b"\r\n\r\n")[0] + b"\r\n\r\n", policy=compat32)
+        if any(head.get(name) for name in ("List-Id", "List-Unsubscribe", "List-Post", "X-Auto-Response-Suppress", "X-Autoreply")):
+            return False
+        if str(head.get("Auto-Submitted") or "no").strip().casefold() != "no" or str(head.get("Precedence") or "").strip().casefold() in ("bulk", "list", "junk"):
+            return False
+        if str(head.get("Return-Path") or "").strip() == "<>":
+            return False
+        own = parseaddr(own_address)[1].casefold()
+        sender = parseaddr(str(head.get("Reply-To") or head.get("From") or ""))[1].casefold()
+        name = sender.partition("@")[0]
+        if not sender or sender == own or re.search(r"no.?reply|donotreply|mailer-daemon|postmaster|bounce|notification|newsletter", name):
+            return False
+        return own in {a.casefold() for _n, a in getaddresses([str(v) for h in ("To", "Cc") for v in head.get_all(h, [])])}
+
+    def _answer_while_away(self, raw: bytes, own_address: str) -> int:
+        """Send the reply for one new mail; 1 if it went out. Each person gets one, however much they write."""
+        away = self.get_ooo_settings()
+        if not away["enabled"] or not away["body"].strip() or (away["until"] and _dt.date.today().isoformat() > away["until"]):
+            return 0
+        if not self._wants_automatic_reply(raw, own_address) or self.is_sender_blocked(read_mail(raw).sender):
+            return 0
+        head = message_from_bytes(raw.partition(b"\r\n\r\n")[0] + b"\r\n\r\n", policy=compat32)
+        try:
+            when = parsedate_to_datetime(str(head.get("Date") or ""))
+            if when.astimezone(_dt.UTC) < _dt.datetime.fromisoformat(away["since"]):
+                return 0  # it was waiting on the server from before
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0
+        to = parseaddr(str(head.get("Reply-To") or head.get("From") or ""))[1]
+        if to.casefold() in away["answered"]:
+            return 0
+        subject = read_mail(raw).subject
+        title = away["subject"] or tr("Tôi đang vắng mặt", "I am away", "부재중입니다")
+        self.send_smtp(to, f"{title}: {subject}" if subject else title, away["body"], in_reply_to=str(head.get("Message-ID") or ""), automatic=True)
+        # Written down only now: a reply that did not go out may be tried for the next mail of that person
+        self._set_setting("out_of_office", {**away, "answered": [*away["answered"], to.casefold()]})
+        return 1
 
     def mark_folder_all_read(self, folder: str) -> int:
         if folder == "Quan trọng":
@@ -1635,6 +1695,7 @@ class OutlokStore:
         row = self.conn.execute("SELECT value FROM app_settings WHERE key=?", (setting,)).fetchone()
         state: dict[str, Any] = json.loads(row["value"]) if row is not None else {}
         new = 0
+        arrived: list[bytes] = []
         with self._open_imap(acc) as imap:
             imap.login(acc["email"], acc["password"])
             typ, data = imap.select("INBOX", readonly=True)
@@ -1668,7 +1729,10 @@ class OutlokStore:
                     progress(done, len(uids))
                 raw = self._fetch_mail(imap, uid)
                 if raw:
-                    new += self._store_received(raw, acc["email"])
+                    stored = self._store_received(raw, acc["email"])
+                    new += stored
+                    if stored and last and not older:
+                        arrived.append(raw)
                 missed = {*state["missed"], uid} if raw is None else {*state["missed"]} - {uid}
                 state["missed"] = sorted(missed)
                 state["last"] = max(int(state["last"]), uid)
@@ -1676,7 +1740,16 @@ class OutlokStore:
                 self._set_setting(setting, state)
             if uids or not last:
                 self._set_setting(setting, state)
-        return SyncResult(new, bool(state["older_left"]), len(state["missed"]))
+        answered = 0
+        if acc.get("smtp_host"):
+            for raw in arrived:
+                try:
+                    answered += self._answer_while_away(raw, acc["email"])
+                except (OSError, smtplib.SMTPException):
+                    break  # no way to send now; the mail is here all the same, and the next one of that person is answered
+                except (RuntimeError, ValueError):
+                    continue  # an address or a title that no mail can have; the others still get their reply
+        return SyncResult(new, bool(state["older_left"]), len(state["missed"]), answered)
 
     @staticmethod
     def _fetch_mail(imap: imaplib.IMAP4, uid: int) -> bytes | None:
@@ -1727,6 +1800,7 @@ class OutlokStore:
         importance: str = "Normal",
         body_html: str = "",
         in_reply_to: str = "",
+        automatic: bool = False,
     ) -> SentMail:
         """Send a mail and keep a copy in Sent. Nothing is sent if an address or an attachment is wrong."""
         acc = self.get_account()
@@ -1763,6 +1837,9 @@ class OutlokStore:
         msg["Message-ID"] = make_msgid(domain=domain if domain and domain.isascii() else "hms.local")
         if in_reply_to.strip():
             msg["In-Reply-To"] = msg["References"] = " ".join(in_reply_to.split())
+        if automatic:  # other programs must not answer this one in turn
+            msg["Auto-Submitted"] = "auto-replied"
+            msg["X-Auto-Response-Suppress"] = "All"
         if importance == "High":
             msg["Importance"] = "High"
             msg["X-Priority"] = "1"

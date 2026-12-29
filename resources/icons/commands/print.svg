@@ -1,1 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="5" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.5"/><rect x="3" y="8" width="18" height="8" rx="2" fill="{{TINT}}" stroke="{{FG}}" stroke-width="1.6"/><rect x="6" y="13" width="12" height="8" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.5"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="6.5" y="2.5" width="11" height="5" rx="1" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.5"/><rect x="3" y="7.5" width="18" height="9" rx="2" fill="{{BLUE_TINT}}" stroke="{{FG}}" stroke-width="1.5"/><rect x="6.5" y="13.5" width="11" height="8" rx="1" fill="{{SURFACE}}" stroke="{{ACCENT}}" stroke-width="1.5"/><circle cx="17.5" cy="10.5" r="1.2" fill="{{ACCENT}}"/>
+</svg>

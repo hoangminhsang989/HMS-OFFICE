@@ -77,7 +77,7 @@ def _chart_font(
     bold: bool = False,
     demibold: bool = False,
 ) -> QFont:
-    f = QFont("Segoe UI")
+    f = QFont("Calibri")
     f.setPointSizeF(max(0.1, float(point_size) * float(font_scale)))
     if bold:
         f.setWeight(QFont.Weight.Bold)
@@ -432,36 +432,65 @@ def _data_label_text(ser: dict[str, Any], idx: int, val: float | None, pct: floa
     return " · ".join(p for p in parts if p)
 
 
+def _legend_entries(snapshot: dict[str, Any]) -> list[tuple[str, QColor, bool]]:
+    """What the legend names: the slices of a pie or doughnut, the series of every other chart."""
+    series = snapshot.get("series") or []
+    base = str(snapshot.get("chart_type", "column_clustered"))
+    if _is_pie_or_doughnut(base) or base in ("pie_3d", "pie_3d_exploded"):
+        ser = series[0]
+        cats = ser.get("categories") or []
+        return [
+            (str(cats[i]) if i < len(cats) else str(i + 1), _point_color(ser, i) or _rgb_to_qcolor(None, i), False)
+            for i in range(len(ser.get("values") or []))
+        ]
+    entries = [
+        (
+            str(ser.get("name", f"Series {i + 1}")),
+            _rgb_to_qcolor(ser.get("color_rgb"), i),
+            str(ser.get("chart_type") or base).startswith("line"),
+        )
+        for i, ser in enumerate(series)
+    ]
+    # Beside lying bars and stacked columns the names run the way the bars do.
+    lying = _is_horizontal_bar(base) and not _is_stacked(base)
+    return entries[::-1] if lying and not (snapshot.get("x_axis") or {}).get("reversed") else entries
+
+
 def _draw_legend(
     painter: QPainter,
     rect: QRectF,
-    series: list[dict[str, Any]],
+    entries: list[tuple[str, QColor, bool]],
     pos: str,
     font: QFont,
 ) -> QRectF:
-    if not series or pos == "none":
+    """Draw the legend; ``entries`` are name, colour and whether the sign is a piece of a line."""
+    if not entries or pos == "none":
         return rect
     painter.save()
     painter.setFont(font)
     dev = painter.device()
     fm = QFontMetricsF(font, dev) if dev is not None else QFontMetricsF(font)
-    swatch = 9.0
-    gap = 6.0
-    item_gap = 12.0
+    swatch = 27.0 if any(line for _t, _c, line in entries) else 6.0
+    gap = 3.0
+    item_gap = 9.0
+
+    def sign(x: float, y: float, col: QColor, line: bool) -> None:
+        if line:
+            painter.setPen(QPen(col, 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(x + 1.5, y), QPointF(x + swatch - 1.5, y))
+            return
+        painter.fillRect(QRectF(x + (swatch - 6.0) / 2.0, y - 3.0, 6.0, 6.0), col)
 
     if pos in ("left", "right"):
-        entries = [(str(s.get("name", f"Series {i+1}")), _rgb_to_qcolor(s.get("color_rgb"), i)) for i, s in enumerate(series)]
-        max_w = min(rect.width() * 0.30, max((fm.horizontalAdvance(t) + swatch + gap + 8.0 for t, _ in entries), default=60.0))
+        max_w = min(rect.width() * 0.30, max((fm.horizontalAdvance(t) + swatch + gap + 8.0 for t, _c, _l in entries), default=60.0))
         row_h = max(fm.height() + 4.0, 14.0)
         total_h = len(entries) * row_h
         y0 = rect.center().y() - total_h / 2.0
         x0 = rect.left() + 6.0 if pos == "left" else rect.right() - max_w + 4.0
-        for i, (label, col) in enumerate(entries):
+        for i, (label, col, line) in enumerate(entries):
             iy = y0 + i * row_h
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(col)
-            painter.drawRoundedRect(QRectF(x0, iy + (row_h - swatch) / 2.0, swatch, swatch), 2.0, 2.0)
-            painter.setPen(QColor("#333333"))
+            sign(x0, iy + row_h / 2.0, col, line)
+            painter.setPen(QColor("#595959"))
             elided = fm.elidedText(label, Qt.TextElideMode.ElideRight, max(20.0, max_w - swatch - gap - 4.0))
             painter.drawText(QRectF(x0 + swatch + gap, iy, max_w - swatch - gap, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
         painter.restore()
@@ -470,9 +499,8 @@ def _draw_legend(
         return rect.adjusted(0.0, 0.0, -(max_w + 6.0), 0.0)
 
     # Top, TopRight, or Bottom: horizontal wrapping flow
-    entries = [(str(s.get("name", f"Series {i+1}")), _rgb_to_qcolor(s.get("color_rgb"), i)) for i, s in enumerate(series)]
     row_h = max(fm.height() + 4.0, 15.0)
-    widths = [swatch + gap + fm.horizontalAdvance(t) for t, _ in entries]
+    widths = [swatch + gap + fm.horizontalAdvance(t) for t, _c, _l in entries]
     total_w = sum(widths) + item_gap * max(0, len(entries) - 1)
     avail_w = max(40.0, rect.width() - 16.0)
     rows_count = max(1, math.ceil(total_w / avail_w)) if pos != "top_right" else len(entries)
@@ -482,17 +510,15 @@ def _draw_legend(
     if pos == "top_right":
         cx = rect.right() - min(total_w, avail_w) - 8.0
     cy = ly
-    for idx, (label, col) in enumerate(entries):
+    for idx, (label, col, line) in enumerate(entries):
         iw = widths[idx]
         if cx + iw > rect.right() - 6.0 and cx > rect.left() + 10.0:
             cx = rect.left() + 8.0
             cy += row_h
         if cy + row_h > ly + legend_h + 2.0:
             break
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(col)
-        painter.drawRoundedRect(QRectF(cx, cy + (row_h - swatch) / 2.0, swatch, swatch), 2.0, 2.0)
-        painter.setPen(QColor("#333333"))
+        sign(cx, cy + row_h / 2.0, col, line)
+        painter.setPen(QColor("#595959"))
         painter.drawText(
             QRectF(cx + swatch + gap, cy, iw - swatch - gap + 2.0, row_h),
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -572,7 +598,7 @@ def _paint_pie_or_doughnut(
 
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.setFont(_chart_font(8.0, font_scale))
+            painter.setFont(_chart_font(9.0, font_scale))
             ser_name = str(ser.get("name") or "Series 1")
 
             # Primary pie with combined "Other" slice centered on 3 o'clock (0 deg)
@@ -719,7 +745,7 @@ def _paint_pie_or_doughnut(
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     cur_deg = 90.0  # Start from 12 o'clock and sweep clockwise (negative Qt angle span)
     ser_name = str(ser.get("name") or "Series 1")
-    lbl_font = _chart_font(8.0, font_scale)
+    lbl_font = _chart_font(9.0, font_scale)
     painter.setFont(lbl_font)
 
     for pt_idx, cat, val in pts:
@@ -868,7 +894,7 @@ def _paint_radar(
         painter.drawPath(poly)
 
     # Spokes + labels
-    lbl_font = _chart_font(8.0, font_scale)
+    lbl_font = _chart_font(9.0, font_scale)
     painter.setFont(lbl_font)
     for k in range(n_cats):
         ang = math.radians(90.0 - (360.0 * k / n_cats))
@@ -947,7 +973,7 @@ def _draw_trendlines(
 ) -> None:
     painter.save()
     eq_y = text_rect.top() + 4.0
-    tl_font = _chart_font(8.0, font_scale)
+    tl_font = _chart_font(9.0, font_scale)
     dev = painter.device()
     fm = QFontMetricsF(tl_font, dev) if dev is not None else QFontMetricsF(tl_font)
     for s_idx, ser in enumerate(series_list):
@@ -1069,13 +1095,13 @@ def _paint_scatter(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    tick_font = _chart_font(8.0, font_scale)
+    tick_font = _chart_font(9.0, font_scale)
     painter.setFont(tick_font)
 
     # Gridlines + Primary Y ticks
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = plot.bottom() - ((yt - ymin) / yspan) * plot.height()
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2.0, py - 9.0, left_m - 6.0, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -1215,11 +1241,11 @@ def _paint_waterfall(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = y_to_px(yt)
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2.0, py - 9.0, left_m - 6.0, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -1368,8 +1394,16 @@ def _paint_cartesian(
     x_title = str((snapshot.get("x_axis") or {}).get("title") or "").strip()
     sec_y_title = str((snapshot.get("secondary_y_axis") or {}).get("title") or "").strip()
 
-    left_m = (56.0 if horiz else 46.0) + (14.0 if y_title else 0.0)
-    right_m = (46.0 if has_sec else 14.0) + (14.0 if (has_sec and sec_y_title) else 0.0)
+    # The labels beside the plot take the width that they need, up to a third of the chart.
+    fm_labels = QFontMetricsF(_chart_font(9.0, font_scale), painter.device())
+    beside = (
+        [str(c) for c in cats]
+        if horiz
+        else [_format_axis_tick(v, snapshot.get("y_axis"), as_percent=prim_pct) for v in _compute_ticks(ymin, ymax, ystep)]
+    )
+    label_w = min(area_rect.width() / 3.0, max((fm_labels.horizontalAdvance(t) for t in beside), default=20.0) + 14.0)
+    left_m = label_w + (14.0 if y_title else 0.0)
+    right_m = (46.0 if has_sec else 6.0) + (14.0 if (has_sec and sec_y_title) else 0.0)
     top_m = 10.0
     bot_m = 28.0 + (14.0 if x_title else 0.0)
     plot = area_rect.adjusted(left_m, top_m, -right_m, -bot_m)
@@ -1387,29 +1421,35 @@ def _paint_cartesian(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     y_ax_snap = snapshot.get("y_axis")
     sec_y_ax_snap = snapshot.get("secondary_y_axis")
     x_tick_pad = 14.0 if x_title else 0.0
 
     # Gridlines & Value Axis Ticks
+    y_spec, x_spec = snapshot.get("y_axis") or {}, snapshot.get("x_axis") or {}
+    lined, labelled = y_spec.get("major_gridlines") is not False, y_spec.get("visible") is not False
     ticks = _compute_ticks(ymin, ymax, ystep)
     for vt in ticks:
         if horiz:
             px = val_to_pos(vt)
-            painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
-            painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()))
+            painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
+            if lined:
+                painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()))
             painter.setPen(QColor("#595959"))
-            painter.drawText(QRectF(px - 22.0, plot.bottom() + 4.0, 44.0, 18.0), Qt.AlignmentFlag.AlignCenter, _format_axis_tick(vt, y_ax_snap, as_percent=prim_pct))
+            if labelled:
+                painter.drawText(QRectF(px - 22.0, plot.bottom() + 4.0, 44.0, 18.0), Qt.AlignmentFlag.AlignCenter, _format_axis_tick(vt, y_ax_snap, as_percent=prim_pct))
         else:
             py = val_to_pos(vt, False)
-            painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
-            painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
+            painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
+            if lined:
+                painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
             painter.setPen(QColor("#595959"))
             lbl_left = area_rect.left() + (16.0 if y_title else 2.0)
-            lbl_w = max(20.0, plot.left() - lbl_left - 4.0)
-            painter.drawText(QRectF(lbl_left, py - 9.0, lbl_w, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_axis_tick(vt, y_ax_snap, as_percent=prim_pct))
+            lbl_w = max(20.0, plot.left() - lbl_left - 8.0)
+            if labelled:
+                painter.drawText(QRectF(lbl_left, py - 9.0, lbl_w, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_axis_tick(vt, y_ax_snap, as_percent=prim_pct))
 
     if has_sec:
         sec_lbl_w = max(20.0, area_rect.right() - (16.0 if sec_y_title else 2.0) - (plot.right() + 4.0))
@@ -1419,22 +1459,22 @@ def _paint_cartesian(
             painter.drawText(QRectF(plot.right() + 4.0, py - 9.0, sec_lbl_w, 18.0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, _format_axis_tick(svt, sec_y_ax_snap, as_percent=sec_pct))
 
     if x_title:
-        painter.setFont(_chart_font(8.0, font_scale, demibold=True))
-        painter.setPen(QColor("#404040"))
+        painter.setFont(_chart_font(10.0, font_scale))
+        painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(plot.left(), area_rect.bottom() - 16.0, plot.width(), 14.0), Qt.AlignmentFlag.AlignCenter, x_title)
-        painter.setFont(_chart_font(8.0, font_scale))
+        painter.setFont(_chart_font(9.0, font_scale))
     if y_title:
         painter.save()
-        painter.setFont(_chart_font(8.0, font_scale, demibold=True))
-        painter.setPen(QColor("#404040"))
+        painter.setFont(_chart_font(10.0, font_scale))
+        painter.setPen(QColor("#595959"))
         painter.translate(area_rect.left() + 10.0, plot.center().y())
         painter.rotate(-90.0)
         painter.drawText(QRectF(-plot.height() / 2.0, -8.0, plot.height(), 16.0), Qt.AlignmentFlag.AlignCenter, y_title)
         painter.restore()
     if has_sec and sec_y_title:
         painter.save()
-        painter.setFont(_chart_font(8.0, font_scale, demibold=True))
-        painter.setPen(QColor("#404040"))
+        painter.setFont(_chart_font(10.0, font_scale))
+        painter.setPen(QColor("#595959"))
         painter.translate(area_rect.right() - 8.0, plot.center().y())
         painter.rotate(-90.0)
         painter.drawText(QRectF(-plot.height() / 2.0, -8.0, plot.height(), 16.0), Qt.AlignmentFlag.AlignCenter, sec_y_title)
@@ -1443,28 +1483,36 @@ def _paint_cartesian(
 
     # Category labels
     slot = (plot.height() if horiz else plot.width()) / max(n_cats, 1)
-    for c_idx in range(n_cats):
+    # Excel stacks the categories of lying bars from the bottom up; a reversed axis turns either way round.
+    turned = bool((snapshot.get("x_axis") or {}).get("reversed")) != horiz
+
+    def place(idx: int) -> int:
+        """Slot of a category, counted from the left or from the top."""
+        return n_cats - 1 - idx if turned else idx
+
+    for c_idx in range(n_cats if x_spec.get("visible") is not False else 0):
         cat_txt = str(cats[c_idx]) if c_idx < len(cats) else str(c_idx + 1)
         painter.setPen(QColor("#595959"))
         if horiz:
-            cy = plot.top() + c_idx * slot
-            painter.drawText(QRectF(area_rect.left() + 2.0, cy, left_m - 6.0, slot), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, cat_txt)
+            cy = plot.top() + place(c_idx) * slot
+            cat_w = label_w - 10.0
+            painter.drawText(
+                QRectF(plot.left() - label_w + 2.0, cy, cat_w, slot),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                fm_labels.elidedText(cat_txt, Qt.TextElideMode.ElideRight, cat_w),
+            )
         else:
-            cx = plot.left() + c_idx * slot
+            cx = plot.left() + place(c_idx) * slot
             painter.drawText(QRectF(cx, plot.bottom() + 4.0, slot, 18.0), Qt.AlignmentFlag.AlignCenter, cat_txt)
 
-    # Zero baseline + axis spines
-    painter.setPen(QPen(QColor("#8C8C8C"), 1.0))
+    # Only the category axis has a line of its own
+    painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
     if horiz:
         zx = val_to_pos(0.0) if ymin <= 0.0 <= ymax else plot.left()
         painter.drawLine(QPointF(zx, plot.top()), QPointF(zx, plot.bottom()))
-        painter.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
     else:
         zy = val_to_pos(0.0, False) if ymin <= 0.0 <= ymax else plot.bottom()
-        painter.drawLine(QPointF(plot.left(), plot.top()), QPointF(plot.left(), plot.bottom()))
         painter.drawLine(QPointF(plot.left(), zy), QPointF(plot.right(), zy))
-        if has_sec:
-            painter.drawLine(QPointF(plot.right(), plot.top()), QPointF(plot.right(), plot.bottom()))
 
     # Group bars vs areas vs lines
     clustered_bar_series = [
@@ -1509,7 +1557,7 @@ def _paint_cartesian(
                 continue
             if use_pct:
                 fv = fv / 100.0
-            cx = plot.left() + (c_idx + 0.5) * slot
+            cx = plot.left() + (place(c_idx) + 0.5) * slot
             if stacked:
                 base_v = stack_pos_area[c_idx] if fv >= 0.0 else stack_neg_area[c_idx]
                 top_v = base_v + fv
@@ -1587,13 +1635,13 @@ def _paint_cartesian(
                     p0 = val_to_pos(b_v, is_sec)
                     p1 = val_to_pos(e_v, is_sec)
                     if horiz:
-                        rect_b = QRectF(min(p0, p1), plot.top() + c_idx * slot + (slot - bar_th) / 2.0, max(2.0, abs(p1 - p0)), bar_th)
+                        rect_b = QRectF(min(p0, p1), plot.top() + place(c_idx) * slot + (slot - bar_th) / 2.0, max(2.0, abs(p1 - p0)), bar_th)
                     else:
-                        rect_b = QRectF(plot.left() + c_idx * slot + (slot - bar_th) / 2.0, min(p0, p1), bar_th, max(2.0, abs(p1 - p0)))
+                        rect_b = QRectF(plot.left() + place(c_idx) * slot + (slot - bar_th) / 2.0, min(p0, p1), bar_th, max(2.0, abs(p1 - p0)))
                     is_hov = hovered is not None and hovered.series_index == s_idx and hovered.point_index == c_idx
                     bar_col = _point_color(ser, c_idx) or col
                     painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)
-                    painter.setPen(QPen(bar_col.darker(115), 1.0))
+                    painter.setPen(Qt.PenStyle.NoPen)
                     painter.drawRect(rect_b)
                     raw_disp = _finite_float(raw_arr[c_idx]) if c_idx < len(raw_arr) else None
                     disp_v = raw_disp if raw_disp is not None else fv
@@ -1638,15 +1686,15 @@ def _paint_cartesian(
                 base_pos = val_to_pos(0.0, is_sec)
                 tip_pos = val_to_pos(fv, is_sec)
                 if horiz:
-                    by = plot.top() + c_idx * slot + inner_pad + cl_pos * each_th
+                    by = plot.top() + place(c_idx) * slot + inner_pad + (n_cl - 1 - cl_pos if turned else cl_pos) * each_th
                     rect_b = QRectF(min(base_pos, tip_pos), by, max(2.0, abs(tip_pos - base_pos)), bar_th)
                 else:
-                    bx = plot.left() + c_idx * slot + inner_pad + cl_pos * each_th
+                    bx = plot.left() + place(c_idx) * slot + inner_pad + (n_cl - 1 - cl_pos if turned else cl_pos) * each_th
                     rect_b = QRectF(bx, min(base_pos, tip_pos), bar_th, max(2.0, abs(tip_pos - base_pos)))
                 is_hov = hovered is not None and hovered.series_index == s_idx and hovered.point_index == c_idx
                 bar_col = _point_color(ser, c_idx) or col
                 painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)
-                painter.setPen(QPen(bar_col.darker(115), 1.0))
+                painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawRect(rect_b)
                 _draw_error_bars_for_point(
                     painter,
@@ -1714,9 +1762,9 @@ def _paint_cartesian(
                 else:
                     stack_neg_line[c_idx] = plot_v
             if horiz:
-                qpt = QPointF(val_to_pos(plot_v, is_sec), plot.top() + (c_idx + 0.5) * slot)
+                qpt = QPointF(val_to_pos(plot_v, is_sec), plot.top() + (place(c_idx) + 0.5) * slot)
             else:
-                qpt = QPointF(plot.left() + (c_idx + 0.5) * slot, val_to_pos(plot_v, is_sec))
+                qpt = QPointF(plot.left() + (place(c_idx) + 0.5) * slot, val_to_pos(plot_v, is_sec))
             if not started:
                 path.moveTo(qpt)
                 started = True
@@ -1728,7 +1776,7 @@ def _paint_cartesian(
             pts_info.append((c_idx, cat_txt, disp_v, qpt))
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(col, 2.2))
+        painter.setPen(QPen(col, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
         painter.drawPath(path)
 
         for c_idx, cat_txt, disp_v, qpt in pts_info:
@@ -1769,6 +1817,8 @@ def _paint_cartesian(
 
     # Trendlines (1-based category X indices)
     def cat_trend_map(xv: float, yv: float, is_sec: bool = False) -> QPointF:
+        if turned:
+            xv = n_cats + 1 - xv
         if horiz:
             return QPointF(val_to_pos(yv, is_sec), plot.top() + (xv - 0.5) * slot)
         return QPointF(plot.left() + (xv - 0.5) * slot, val_to_pos(yv, is_sec))
@@ -1845,7 +1895,7 @@ def _paint_treemap(
     _split_recursive(items, bounds)
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.5, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
     for order_idx, (pt_idx, cat, val, r) in enumerate(rects_out):
         col = _rgb_to_qcolor(None, order_idx)
         is_hov = hovered is not None and hovered.series_index == 0 and hovered.point_index == pt_idx
@@ -1925,7 +1975,7 @@ def _paint_sunburst(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     def _draw_ring_arc(r_in: float, r_out: float, start_deg: float, span_deg: float, fill: QColor, hl: bool) -> QPainterPath:
         outer_r = QRectF(cx - r_out, cy - r_out, 2 * r_out, 2 * r_out)
@@ -2029,10 +2079,10 @@ def _paint_histogram(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = y_px(yt)
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2, py - 9, left_m - 6, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -2104,10 +2154,10 @@ def _paint_pareto(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = y_px(yt)
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2, py - 9, left_m - 6, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -2139,7 +2189,7 @@ def _paint_pareto(
         rect_b = QRectF(bx, min(base_y, top_y), bar_w, max(2.0, abs(base_y - top_y)))
         is_hov = hovered is not None and hovered.series_index == 0 and hovered.point_index == idx
         painter.setBrush(bar_col.lighter(115) if is_hov else bar_col)
-        painter.setPen(QPen(bar_col.darker(115), 1.0))
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.drawRect(rect_b)
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(plot.left() + idx * slot, plot.bottom() + 4, slot, 18), Qt.AlignmentFlag.AlignCenter, cat[:10])
@@ -2203,10 +2253,10 @@ def _paint_box_whisker(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = y_px(yt)
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2, py - 9, left_m - 6, 18), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -2315,7 +2365,7 @@ def _paint_funnel(
     cx = work.center().x()
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.5, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     for i, (pt_idx, cat, val) in enumerate(items):
         top_w = max(24.0, work.width() * (val / max_v))
@@ -2432,11 +2482,11 @@ def _paint_bubble(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = plot.bottom() - ((yt - ymin) / yspan) * plot.height()
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2.0, py - 9.0, left_m - 6.0, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -2562,11 +2612,11 @@ def _paint_stock(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     for yt in _compute_ticks(ymin, ymax, ystep):
         py = y_to_px(yt)
-        painter.setPen(QPen(QColor("#E6E6E6"), 1.0))
+        painter.setPen(QPen(QColor("#D9D9D9"), 1.0))
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
         painter.setPen(QColor("#595959"))
         painter.drawText(QRectF(area_rect.left() + 2.0, py - 9.0, left_m - 6.0, 18.0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, _format_num(yt))
@@ -2728,7 +2778,7 @@ def _paint_surface(
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setFont(_chart_font(8.0, font_scale))
+    painter.setFont(_chart_font(9.0, font_scale))
 
     for r_idx, ser in enumerate(series):
         ser_name = str(ser.get("name") or f"Series {r_idx+1}")
@@ -2933,9 +2983,9 @@ def paint_chart(
     work = rect.adjusted(6.0, 6.0, -6.0, -6.0)
     title = snapshot.get("title")
     if title:
-        title_font = _chart_font(10.0, font_scale, demibold=True)
+        title_font = _chart_font(14.0, font_scale)
         painter.setFont(title_font)
-        painter.setPen(QColor("#262626"))
+        painter.setPen(QColor("#595959"))
         fm = QFontMetricsF(title_font, dev) if dev is not None else QFontMetricsF(title_font)
         th = max(18.0, fm.height() + 4.0)
         painter.drawText(
@@ -2948,7 +2998,7 @@ def paint_chart(
     series = snapshot.get("series") or []
     if snapshot.get("show_legend", True) and series:
         legend_pos = str(snapshot.get("legend_pos") or "bottom")
-        work = _draw_legend(painter, work, series, legend_pos, _chart_font(8.0, font_scale))
+        work = _draw_legend(painter, work, _legend_entries(snapshot), legend_pos, _chart_font(9.0, font_scale))
 
     ct = str(snapshot.get("chart_type", "column_clustered"))
     if ct in ("pie_3d", "pie_3d_exploded"):

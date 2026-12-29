@@ -101,14 +101,14 @@ class HubMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Bộ ứng dụng HMS-ESUITE", "HMS-ESUITE Apps", "HMS-ESUITE 앱", lang=lang),
                         (
-                            RibbonCommandDef("hub.edoc", "HMS-EDOC", "new_doc", tr("Soạn thảo văn bản", "Word Processor", "문서 작성", lang=lang), large=True),
-                            RibbonCommandDef("hub.ecell", "HMS-ECELL", "insert_table", tr("Bảng tính Excel", "Spreadsheet", "스프레드시트", lang=lang), large=True),
-                            RibbonCommandDef("hub.eshow", "HMS-ESHOW", "slide_show", tr("Trình chiếu Slide", "Presentation", "프레젠테이션", lang=lang), large=True),
-                            RibbonCommandDef("hub.email", "HMS-EMAIL", "new_mail", tr("Email & Lịch", "Mail & Calendar", "메일 및 일정", lang=lang), large=True),
-                            RibbonCommandDef("hub.edata", "HMS-EDATA", "db_table", tr("Cơ sở dữ liệu", "Database", "데이터베이스", lang=lang), large=True),
-                            RibbonCommandDef("hub.eprint", "HMS-EPRINT", "bleed_marks", tr("Chế bản & In ấn", "Desktop Publishing", "출판 및 인쇄", lang=lang), large=True),
-                            RibbonCommandDef("hub.enote", "HMS-ENOTE", "new_section", tr("Sổ tay Ghi chú", "Notebooks", "노트 필기", lang=lang), large=True),
-                            RibbonCommandDef("hub.epdf", "HMS-EPDF", "export_pdf", tr("Đọc & Sửa PDF", "PDF Reader & Editor", "PDF 뷰어 및 편집", lang=lang), large=True),
+                            RibbonCommandDef("hub.edoc", "HMS-EDOC", "app:edoc", tr("Soạn thảo văn bản", "Word Processor", "문서 작성", lang=lang), large=True),
+                            RibbonCommandDef("hub.ecell", "HMS-ECELL", "app:ecell", tr("Bảng tính Excel", "Spreadsheet", "스프레드시트", lang=lang), large=True),
+                            RibbonCommandDef("hub.eshow", "HMS-ESHOW", "app:eshow", tr("Trình chiếu Slide", "Presentation", "프레젠테이션", lang=lang), large=True),
+                            RibbonCommandDef("hub.email", "HMS-EMAIL", "app:email", tr("Email & Lịch", "Mail & Calendar", "메일 및 일정", lang=lang), large=True),
+                            RibbonCommandDef("hub.edata", "HMS-EDATA", "app:edata", tr("Cơ sở dữ liệu", "Database", "데이터베이스", lang=lang), large=True),
+                            RibbonCommandDef("hub.eprint", "HMS-EPRINT", "app:eprint", tr("Chế bản & In ấn", "Desktop Publishing", "출판 및 인쇄", lang=lang), large=True),
+                            RibbonCommandDef("hub.enote", "HMS-ENOTE", "app:enote", tr("Sổ tay Ghi chú", "Notebooks", "노트 필기", lang=lang), large=True),
+                            RibbonCommandDef("hub.epdf", "HMS-EPDF", "app:epdf", tr("Đọc & Sửa PDF", "PDF Reader & Editor", "PDF 뷰어 및 편집", lang=lang), large=True),
                         ),
                     ),
                     RibbonGroupDef(

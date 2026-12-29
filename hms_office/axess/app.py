@@ -45,6 +45,8 @@ from hms_office.common.printing import PrintPages, TablePages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import UserFileError
+from hms_office.axess import extras
+from hms_office.axess.extras import AxessExtras
 from hms_office.axess.db_engine import AxessDatabase, file_stamp, safe_ident
 
 _RAW = Qt.ItemDataRole.UserRole + 1  # the value in the database, where a cell shows it formatted
@@ -80,7 +82,7 @@ class _RelationshipsCanvas(QWidget):
         self._bg_col = QColor("#F8FAFC")
         self._card_col = QColor("#FFFFFF")
         self._fg_col = QColor("#1F1F1F")
-        self._accent_col = QColor("#A4373A")
+        self._accent_col = QColor("#8F5A00")
         self.setMinimumSize(640, 420)
 
     def set_palette_colors(self, bg_hex: str, card_hex: str, fg_hex: str, accent_hex: str) -> None:
@@ -138,7 +140,7 @@ class _RelationshipsCanvas(QWidget):
         p.end()
 
 
-class AxessMainWindow(OfficeAppMainWindow):
+class AxessMainWindow(AxessExtras, OfficeAppMainWindow):
     """HMS-EDATA database designer, SQL runner, Form runner & PDF Report generator."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None, *, db_path: Path | None = None) -> None:
@@ -186,24 +188,38 @@ class AxessMainWindow(OfficeAppMainWindow):
                         (
                             RibbonCommandDef("ax.datasheet", tr("Xem Bảng", "Datasheet", "데이터시트", lang=lang), "db_table", large=True),
                             RibbonCommandDef("ax.design", tr("Thiết kế", "Design View", "디자인 보기", lang=lang), "design_layout", large=True),
-                            RibbonCommandDef("ax.sql", tr("Truy vấn SQL", "SQL Query", "SQL 쿼리", lang=lang), "db_query", large=True),
-                            RibbonCommandDef("ax.run_sql", tr("Chạy SQL", "Run SQL", "SQL 실행", lang=lang), "run_sql", large=True),
+                            RibbonCommandDef("ax.form", tr("Biểu mẫu", "Form View", "폼 보기", lang=lang), "db_form", large=True),
+                            RibbonCommandDef("ax.report", tr("Báo cáo", "Report", "보고서", lang=lang), "db_report", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Bản ghi & CSDL", "Records & DB", "레코드 및 DB", lang=lang),
+                        tr("Sắp xếp & Lọc", "Sort & Filter", "정렬 및 필터", lang=lang),
                         (
-                            RibbonCommandDef("ax.add_row", tr("Thêm dòng", "New Row", "행 추가", lang=lang), "tasks"),
+                            RibbonCommandDef("ax.sort_asc", tr("Tăng dần", "Ascending", "오름차순", lang=lang), "sort_az", tooltip=tr("Xếp theo cột đang chọn", "Sorts by the selected column", "선택한 열 기준 정렬", lang=lang)),
+                            RibbonCommandDef("ax.sort_desc", tr("Giảm dần", "Descending", "내림차순", lang=lang), "sort_za", tooltip=tr("Xếp theo cột đang chọn", "Sorts by the selected column", "선택한 열 기준 정렬", lang=lang)),
+                            RibbonCommandDef("ax.clear_filter", tr("Bỏ lọc", "Clear Filter", "필터 해제", lang=lang), "filter_clear"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Bản ghi", "Records", "레코드", lang=lang),
+                        (
+                            RibbonCommandDef("ax.add_row", tr("Thêm dòng", "New Row", "행 추가", lang=lang), "add_row", large=True),
+                            RibbonCommandDef("ax.dup_row", tr("Nhân bản dòng", "Duplicate Row", "행 복제", lang=lang), "duplicate_row"),
                             RibbonCommandDef("ax.refresh", tr("Làm mới", "Refresh", "새로 고침", lang=lang), "sync_mail"),
                             RibbonCommandDef("ax.totals", tr("Tổng cộng", "Totals", "합계", lang=lang), "totals_sigma", checkable=True),
-                            RibbonCommandDef("ax.form", tr("Biểu mẫu", "Form View", "폼 보기", lang=lang), "db_form", large=True),
-                            RibbonCommandDef("ax.report", tr("Báo cáo", "Report", "보고서", lang=lang), "export_pdf", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Liên kết bảng", "Relationships", "관계", lang=lang),
+                        tr("Tìm", "Find", "찾기", lang=lang),
                         (
-                            RibbonCommandDef("ax.relations", tr("Quan hệ FK", "Relations", "관계 (FK)", lang=lang), "db_relation", large=True),
+                            RibbonCommandDef("ax.find_replace", tr("Tìm & Thay", "Find & Replace", "찾기 및 바꾸기", lang=lang), "replace", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Truy vấn", "Query", "쿼리", lang=lang),
+                        (
+                            RibbonCommandDef("ax.sql", tr("Truy vấn SQL", "SQL Query", "SQL 쿼리", lang=lang), "db_query"),
+                            RibbonCommandDef("ax.run_sql", tr("Chạy SQL", "Run SQL", "SQL 실행", lang=lang), "run_sql"),
                         ),
                     ),
                 ),
@@ -213,12 +229,24 @@ class AxessMainWindow(OfficeAppMainWindow):
                 tr("Tạo", "Create", "만들기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Đối tượng CSDL mới", "New Database Objects", "새 데이터베이스 개체", lang=lang),
+                        tr("Bảng", "Tables", "테이블", lang=lang),
                         (
-                            RibbonCommandDef("ax.new_table", tr("Bảng mới", "New Table", "새 테이블", lang=lang), "db_table", large=True),
-                            RibbonCommandDef("ax.sql", tr("Thiết kế Query", "Query Design", "쿼리 디자인", lang=lang), "db_query", large=True),
-                            RibbonCommandDef("ax.form", tr("Tạo Biểu mẫu", "Create Form", "폼 만들기", lang=lang), "db_form", large=True),
-                            RibbonCommandDef("ax.report", tr("Tạo Báo cáo", "Create Report", "보고서 만들기", lang=lang), "export_pdf", large=True),
+                            RibbonCommandDef("ax.new_table", tr("Bảng mới", "New Table", "새 테이블", lang=lang), "new_table", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Truy vấn", "Queries", "쿼리", lang=lang),
+                        (
+                            RibbonCommandDef("ax.sql", tr("Truy vấn SQL", "SQL Query", "SQL 쿼리", lang=lang), "db_query", large=True),
+                            RibbonCommandDef("ax.crosstab", tr("Truy vấn chéo", "Crosstab", "크로스탭", lang=lang), "pivot", large=True),
+                        ),
+                    ),
+                    extras.wizard_group(lang),
+                    RibbonGroupDef(
+                        tr("Biểu mẫu & Báo cáo", "Forms & Reports", "폼 및 보고서", lang=lang),
+                        (
+                            RibbonCommandDef("ax.form", tr("Biểu mẫu", "Form View", "폼 보기", lang=lang), "db_form", large=True),
+                            RibbonCommandDef("ax.report", tr("Báo cáo", "Report", "보고서", lang=lang), "db_report", large=True),
                         ),
                     ),
                 ),
@@ -228,15 +256,20 @@ class AxessMainWindow(OfficeAppMainWindow):
                 tr("Dữ liệu ngoài", "External Data", "외부 데이터", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Nhập & Xuất (HMS-ECELL / PDF)", "Import & Export", "가져오기 및 내보내기", lang=lang),
+                        tr("Nhập", "Import", "가져오기", lang=lang),
                         (
-                            RibbonCommandDef("ax.import_xlsx", tr("Nhập Excel/CSV", "Import Excel/CSV", "가져오기", lang=lang), "insert_table", large=True),
-                            RibbonCommandDef("ax.import_json", tr("Nhập JSON", "Import JSON", "JSON 가져오기", lang=lang), "open", large=True),
-                            RibbonCommandDef("ax.import_sql", tr("Nhập SQL", "Import SQL", "SQL 가져오기", lang=lang), "open", large=True),
-                            RibbonCommandDef("ax.export_xlsx", tr("Xuất Excel", "Export Excel", "Excel 내보내기", lang=lang), "insert_table", large=True),
-                            RibbonCommandDef("ax.export_csv", tr("Xuất CSV", "Export CSV", "CSV 내보내기", lang=lang), "save", large=True),
-                            RibbonCommandDef("ax.export_json", tr("Xuất JSON", "Export JSON", "JSON 내보내기", lang=lang), "save", large=True),
-                            RibbonCommandDef("ax.export_sql", tr("Xuất SQL", "Export SQL", "SQL 내보내기", lang=lang), "db_query", large=True),
+                            RibbonCommandDef("ax.import_xlsx", tr("Nhập Excel/CSV", "Import Excel/CSV", "가져오기", lang=lang), "import_table", large=True),
+                            RibbonCommandDef("ax.import_json", tr("Nhập JSON", "Import JSON", "JSON 가져오기", lang=lang), "file_json", large=True),
+                            RibbonCommandDef("ax.import_sql", tr("Nhập SQL", "Import SQL", "SQL 가져오기", lang=lang), "file_sql", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Xuất", "Export", "내보내기", lang=lang),
+                        (
+                            RibbonCommandDef("ax.export_xlsx", tr("Xuất Excel", "Export Excel", "Excel 내보내기", lang=lang), "export_table", large=True),
+                            RibbonCommandDef("ax.export_csv", tr("Xuất CSV", "Export CSV", "CSV 내보내기", lang=lang), "file_csv", large=True),
+                            RibbonCommandDef("ax.export_json", tr("Xuất JSON", "Export JSON", "JSON 내보내기", lang=lang), "file_json", large=True),
+                            RibbonCommandDef("ax.export_sql", tr("Xuất SQL", "Export SQL", "SQL 내보내기", lang=lang), "file_sql", large=True),
                             RibbonCommandDef("ax.export_pdf", tr("Xuất PDF", "Export PDF", "PDF 내보내기", lang=lang), "export_pdf", large=True),
                         ),
                     ),
@@ -247,12 +280,24 @@ class AxessMainWindow(OfficeAppMainWindow):
                 tr("Công cụ CSDL", "Database Tools", "데이터베이스 도구", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Quan hệ & Bảo trì", "Relationships & Tools", "관계 및 도구", lang=lang),
+                        tr("Quan hệ", "Relationships", "관계", lang=lang),
                         (
-                            RibbonCommandDef("ax.relations", tr("Sơ đồ Quan hệ", "Relationships", "관계", lang=lang), "db_relation", large=True),
+                            RibbonCommandDef("ax.relations", tr("Quan hệ FK", "Relations", "관계 (FK)", lang=lang), "db_relation", large=True),
+                        ),
+                    ),
+                    extras.rules_group(lang),
+                    RibbonGroupDef(
+                        tr("Kiểm tra & Bảo trì", "Check & Maintain", "검사 및 유지 관리", lang=lang),
+                        (
+                            RibbonCommandDef("ax.integrity", tr("Kiểm tra toàn vẹn", "Integrity Check", "무결성 검사", lang=lang), "db_check", large=True),
                             RibbonCommandDef("ax.compact", tr("Nén / Sửa DB", "Compact / Repair", "압축 및 복구", lang=lang), "compact_db", large=True),
-                            RibbonCommandDef("ax.run_sql", tr("Thực thi SQL", "Execute SQL", "SQL 실행", lang=lang), "run_sql", large=True),
-                            RibbonCommandDef("ax.save", tr("Lưu CSDL (.hdb)", "Save DB (.hdb)", "DB 저장 (.hdb)", lang=lang), "save", large=True),
+                            RibbonCommandDef("ax.documenter", tr("Tài liệu CSDL", "Documenter", "데이터베이스 문서화", lang=lang), "db_documenter", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("SQL", "SQL", "SQL", lang=lang),
+                        (
+                            RibbonCommandDef("ax.run_sql", tr("Chạy SQL", "Run SQL", "SQL 실행", lang=lang), "run_sql", large=True),
                         ),
                     ),
                 ),
@@ -394,7 +439,7 @@ class AxessMainWindow(OfficeAppMainWindow):
         ll.setContentsMargins(0, 0, 0, 6)
         ll.setSpacing(4)
         self._nav_title = QLabel(tr("Tất cả đối tượng Access", "All Access Objects", "모든 Access 개체", lang=self._lang), left)
-        self._nav_title.setStyleSheet("background: #A4373A; color: #FFFFFF; font-weight: 600; padding: 6px 10px; border: none;")
+        self._nav_title.setStyleSheet("background: #8F5A00; color: #FFFFFF; font-weight: 600; padding: 6px 10px; border: none;")
         ll.addWidget(self._nav_title)
 
         inner_nav = QVBoxLayout()
@@ -448,7 +493,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         self.ds_title = QLabel(tr("Bảng: —", "Table: —", "테이블: —", lang=self._lang), ds_page)
         self.ds_filter_in = QLineEdit(ds_page)
         self.ds_filter_in.setPlaceholderText(tr("Lọc nhanh bản ghi (Ctrl+F)...", "Quick filter records (Ctrl+F)...", "레코드 빠른 필터 (Ctrl+F)...", lang=self._lang))
-        self.ds_filter_in.setFixedWidth(210)
+        self.ds_filter_in.setMinimumWidth(120)
+        self.ds_filter_in.setMaximumWidth(210)
         self.ds_filter_in.textChanged.connect(lambda _t: self._load_table_datasheet(self._cur_table) if self._cur_table else None)
         self._sort_asc_btn = QPushButton("A→Z", ds_page)
         self._sort_asc_btn.setToolTip(tr("Sắp xếp cột đang chọn tăng dần", "Sort active column ascending", "선택 열 오름차순 정렬", lang=self._lang))
@@ -466,9 +512,8 @@ class AxessMainWindow(OfficeAppMainWindow):
         self._find_rep_btn.clicked.connect(self._find_replace_table_dialog)
         self._del_row_btn = QPushButton(tr("Xóa dòng", "Delete Row", "행 삭제", lang=self._lang), ds_page)
         self._del_row_btn.clicked.connect(self._delete_selected_ds_row)
-        drow.addWidget(self.ds_title)
-        drow.addStretch(1)
-        drow.addWidget(self.ds_filter_in)
+        drow.addWidget(self.ds_title, 1)
+        drow.addWidget(self.ds_filter_in, 1)
         drow.addWidget(self._sort_asc_btn)
         drow.addWidget(self._sort_desc_btn)
         drow.addWidget(self._add_row_btn)
@@ -599,13 +644,13 @@ class AxessMainWindow(OfficeAppMainWindow):
         self._save_form_def_btn.clicked.connect(self._save_form_prompt)
         for b in (self._first_form_btn, self._prev_form_btn, self.form_pos_lbl, self._next_form_btn, self._last_form_btn):
             nav.addWidget(b)
-        nav.addSpacing(12)
-        nav.addWidget(self._save_form_btn)
-        nav.addWidget(self._new_form_btn)
-        nav.addWidget(self._del_form_btn)
-        nav.addWidget(self._save_form_def_btn)
         nav.addStretch(1)
         fl_wrap.addLayout(nav)
+        edit_row = QHBoxLayout()
+        for b in (self._save_form_btn, self._new_form_btn, self._del_form_btn, self._save_form_def_btn):
+            edit_row.addWidget(b)
+        edit_row.addStretch(1)
+        fl_wrap.addLayout(edit_row)
         fl_wrap.addStretch(1)
         self.work_stack.addWidget(frm_page)
 
@@ -876,7 +921,7 @@ class AxessMainWindow(OfficeAppMainWindow):
 
     def _apply_edata_styles(self) -> None:
         pal = self._palette
-        hdr_col = "#FCA5A5" if pal.is_dark else "#A4373A"
+        hdr_col = "#FCD34D" if pal.is_dark else "#8F5A00"
         nav_bg = pal.ribbon_body_bg if pal.is_dark else "#F8F9FA"
         if hasattr(self, "_nav_pane"):
             self._nav_pane.setStyleSheet(f"QFrame {{ background: {nav_bg}; border-right: 1px solid {pal.control_border}; }}")
@@ -893,7 +938,7 @@ class AxessMainWindow(OfficeAppMainWindow):
             self.ds_table.setStyleSheet(tbl_qss)
             self.sql_result.setStyleSheet(tbl_qss)
             self.design_table.setStyleSheet(tbl_qss)
-            self.rel_canvas.set_palette_colors(pal.canvas_bg, card_bg, pal.text_primary, "#C44B4E" if pal.is_dark else "#A4373A")
+            self.rel_canvas.set_palette_colors(pal.canvas_bg, card_bg, pal.text_primary, "#D08A1E" if pal.is_dark else "#8F5A00")
 
     def apply_office_theme(self, theme_name: str) -> None:
         super().apply_office_theme(theme_name)
@@ -1268,19 +1313,22 @@ class AxessMainWindow(OfficeAppMainWindow):
         elif chosen is act_ct:
             self._crosstab_dialog()
         elif chosen is act_int:
-            res = self.run_integrity_check()
-            QMessageBox.information(
-                self,
-                tr("Kiểm tra Toàn vẹn CSDL — HMS-EDATA", "Database Integrity Check — HMS-EDATA", "데이터베이스 무결성 검사", lang=l),
-                tr(
-                    f"Kết quả: {'HỢP LỆ (OK)' if res['ok'] else 'PHÁT HIỆN LỖI'}\nPRAGMA integrity_check: {', '.join(res['integrity'])}\nVi phạm khóa ngoại: {len(res['fk_violations'])}",
-                    f"Result: {'OK' if res['ok'] else 'ISSUES FOUND'}\nintegrity_check: {', '.join(res['integrity'])}\nForeign key violations: {len(res['fk_violations'])}",
-                    f"결과: {'정상' if res['ok'] else '오류 발견'}\n외래 키 위반: {len(res['fk_violations'])}",
-                    lang=l,
-                ),
-            )
+            self._integrity_dialog()
         elif chosen is act_doc:
             self.open_database_documenter()
+
+    def _integrity_dialog(self) -> None:
+        res = self.run_integrity_check()
+        QMessageBox.information(
+            self,
+            tr("Kiểm tra Toàn vẹn CSDL — HMS-EDATA", "Database Integrity Check — HMS-EDATA", "데이터베이스 무결성 검사", lang=self._lang),
+            tr(
+                f"Kết quả: {'HỢP LỆ (OK)' if res['ok'] else 'PHÁT HIỆN LỖI'}\nPRAGMA integrity_check: {', '.join(res['integrity'])}\nVi phạm khóa ngoại: {len(res['fk_violations'])}",
+                f"Result: {'OK' if res['ok'] else 'ISSUES FOUND'}\nintegrity_check: {', '.join(res['integrity'])}\nForeign key violations: {len(res['fk_violations'])}",
+                f"결과: {'정상' if res['ok'] else '오류 발견'}\n외래 키 위반: {len(res['fk_violations'])}",
+                lang=self._lang,
+            ),
+        )
 
     def run_integrity_check(self) -> dict[str, Any]:
         """Run Access 16 integrity & foreign-key check and report status."""
@@ -2327,12 +2375,12 @@ class AxessMainWindow(OfficeAppMainWindow):
             trs.append(f"<tr style='background:{row_bg}'>{''.join(tds)}</tr>")
         return (
             f"<html><body style='background:{bg};color:{fg};font-family:Segoe UI,Arial,sans-serif;margin:18px'>"
-            f"<div style='background:#A4373A;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
+            f"<div style='background:#8F5A00;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
             f"<div style='font-size:15pt;font-weight:700'>{_html.escape(title)}</div>"
             f"<div style='font-size:9pt;opacity:0.9;margin-top:2px'>{self._report_note(len(rows))}</div>"
             f"</div>"
             f"<table width='100%' cellspacing='0' cellpadding='{2 if wide else 6}' style='font-size:{7 if wide else 10}pt;border-collapse:collapse;margin-top:14px;border:1px solid {bdr}'>"
-            f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #A4373A'>{ths}</tr></thead>"
+            f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #8F5A00'>{ths}</tr></thead>"
             f"{''.join(trs)}"
             f"</table>"
             f"<div style='margin-top:12px;font-size:8.5pt;color:{sub};text-align:right'>HMS-EDATA Report Engine</div>"
@@ -2357,7 +2405,24 @@ class AxessMainWindow(OfficeAppMainWindow):
             wide = False
         return (297.0, 210.0) if wide else (210.0, 297.0)
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "ax.sort_asc": self.sort_datasheet_column,
+            "ax.sort_desc": lambda: self.sort_datasheet_column(desc=True),
+            "ax.clear_filter": self.clear_selection_filter,
+            "ax.dup_row": self.duplicate_selected_ds_row,
+            "ax.find_replace": self._find_replace_table_dialog,
+            "ax.crosstab": self._crosstab_dialog,
+            "ax.integrity": self._integrity_dialog,
+            "ax.documenter": self.open_database_documenter,
+        }
+
     def _on_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "ax.save":
             self.save_document()
         elif cmd_id == "ax.datasheet":

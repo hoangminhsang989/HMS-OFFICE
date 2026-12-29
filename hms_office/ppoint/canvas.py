@@ -583,6 +583,7 @@ def paint_slide(
     elements_only: bool = False,
     looks: dict[str, Any] | None = None,
     show_comments: bool = False,
+    marks: bool = False,
 ) -> None:
     """Render a slide into ``target_rect`` with HiDPI vector precision.
 
@@ -3766,14 +3767,14 @@ def paint_slide(
 
         if selected_id and str(el.get("id")) == selected_id:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor("#C43E1C"), 1.6, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor("#CC4410"), 1.6, Qt.PenStyle.DashLine))
             p.drawRect(rect.adjusted(-2, -2, 2, 2))
             p.setBrush(QColor("#FFFFFF"))
-            p.setPen(QPen(QColor("#C43E1C"), 1.5))
+            p.setPen(QPen(QColor("#CC4410"), 1.5))
             for pt_h in _element_handle_points(x, y, w, h).values():
                 p.drawRect(QRectF(pt_h.x() - 4.5, pt_h.y() - 4.5, 9.0, 9.0))
-        if str(el.get("hyperlink") or "").strip():
-            # Subtle clickable-link corner badge on hyperlinked shapes
+        # Signs that tell the author of links and animations; the audience and the paper do not get them.
+        if marks and str(el.get("hyperlink") or "").strip():
             badge = QRectF(x + w - 20.0, y + 4.0, 16.0, 14.0)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(15, 108, 189, 210))
@@ -3781,7 +3782,7 @@ def paint_slide(
             p.setPen(QColor("#FFFFFF"))
             p.setFont(ui_font("Segoe UI", 8, QFont.Weight.Bold))
             p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "↗")
-        elif str(el.get("click_action") or "").strip():
+        elif marks and str(el.get("click_action") or "").strip():
             badge = QRectF(x + w - 20.0, y + 4.0, 16.0, 14.0)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(15, 118, 110, 215))
@@ -3789,7 +3790,7 @@ def paint_slide(
             p.setPen(QColor("#FFFFFF"))
             p.setFont(ui_font("Segoe UI", 8, QFont.Weight.Bold))
             p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "▶")
-        anim_kind_p = str(el.get("animation") or "").strip().lower()
+        anim_kind_p = str(el.get("animation") or "").strip().lower() if marks else ""
         if anim_kind_p == "motion":
             # PowerPoint 16 <p:animMotion> dashed motion trajectory overlay
             mp_str = str(el.get("animation_motion_path") or "M 0 0 L 0.25 0 E").strip()
@@ -4064,6 +4065,7 @@ class SlideCanvasWidget(QWidget):
             guides=self._guides,
             looks=self._looks,
             show_comments=True,
+            marks=True,
         )
         p.setPen(QPen(self.frame_border, 1.0))
         p.drawRect(cr)
@@ -4416,9 +4418,15 @@ class SlideCanvasWidget(QWidget):
 class SlideShowWindow(QWidget):
     """Fullscreen slide presenter with PowerPoint 16 keyboard controls, curtains & transitions."""
 
-    def __init__(self, deck: dict[str, Any], start_index: int = 0, parent: QWidget | None = None) -> None:
+    def __init__(self, deck: dict[str, Any], start_index: int = 0, parent: QWidget | None = None, *, order: Sequence[int] | None = None) -> None:
+        """``order`` plays only these slides, in this order, as a custom show does."""
         super().__init__(parent)
+        slides = deck.get("slides") or []
+        self._numbers = [i for i in order if 0 <= i < len(slides)] if order is not None else list(range(len(slides)))
+        if order is not None:
+            deck = {**deck, "slides": [slides[i] for i in self._numbers]}
         self._deck = deck
+        self._seen_before: int | None = None
         slides = deck.get("slides") or []
         self._idx = max(0, min(start_index, len(slides) - 1)) if slides else 0
         if slides and slides[self._idx].get("hidden"):
@@ -4561,25 +4569,25 @@ class SlideShowWindow(QWidget):
             if self._trans_progress < 1.0 and self._prev_idx is not None and 0 <= self._prev_idx < len(slides):
                 t = self._trans_progress
                 if self._trans_kind == "fade":
-                    paint_slide(p, target, slides[self._prev_idx], sw, sh, media, slide_number=self._prev_idx + 1, looks=looks)
+                    paint_slide(p, target, slides[self._prev_idx], sw, sh, media, slide_number=self._numbers[self._prev_idx] + 1, looks=looks)
                     p.save()
                     p.setOpacity(t)
-                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._idx + 1, looks=looks)
+                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._numbers[self._idx] + 1, looks=looks)
                     p.restore()
                 elif self._trans_kind == "push":
                     p.save()
                     p.setClipRect(target)
-                    paint_slide(p, target.translated(-w * t, 0), slides[self._prev_idx], sw, sh, media, slide_number=self._prev_idx + 1, looks=looks)
-                    paint_slide(p, target.translated(w * (1.0 - t), 0), slides[self._idx], sw, sh, media, slide_number=self._idx + 1, looks=looks)
+                    paint_slide(p, target.translated(-w * t, 0), slides[self._prev_idx], sw, sh, media, slide_number=self._numbers[self._prev_idx] + 1, looks=looks)
+                    paint_slide(p, target.translated(w * (1.0 - t), 0), slides[self._idx], sw, sh, media, slide_number=self._numbers[self._idx] + 1, looks=looks)
                     p.restore()
                 elif self._trans_kind == "wipe":
-                    paint_slide(p, target, slides[self._prev_idx], sw, sh, media, slide_number=self._prev_idx + 1, looks=looks)
+                    paint_slide(p, target, slides[self._prev_idx], sw, sh, media, slide_number=self._numbers[self._prev_idx] + 1, looks=looks)
                     p.save()
                     p.setClipRect(QRectF(target.left(), target.top(), w * t, h))
-                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._idx + 1, looks=looks)
+                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._numbers[self._idx] + 1, looks=looks)
                     p.restore()
                 else:
-                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._idx + 1, looks=looks)
+                    paint_slide(p, target, slides[self._idx], sw, sh, media, slide_number=self._numbers[self._idx] + 1, looks=looks)
             else:
                 paint_slide(
                     p,
@@ -4589,7 +4597,7 @@ class SlideShowWindow(QWidget):
                     sh,
                     media,
                     anim_states=self._current_anim_states(slides[self._idx]),
-                    slide_number=self._idx + 1,
+                    slide_number=self._numbers[self._idx] + 1,
                     looks=looks,
                 )
         p.setPen(QPen(QColor("#EF4444"), 3.0))
@@ -4638,6 +4646,7 @@ class SlideShowWindow(QWidget):
         clamped = max(0, min(new_idx, len(slides) - 1))
         if clamped != self._idx:
             old = self._idx
+            self._seen_before = old
             self._idx = clamped
             self._notice = ""
             self._curtain = ""
@@ -4713,7 +4722,8 @@ class SlideShowWindow(QWidget):
         w, h = sw * scale, sh * scale
         return QRectF((self.width() - w) * 0.5, (self.height() - h) * 0.5, w, h)
 
-    def _hit_hyperlink_at(self, pos: QPointF) -> str:
+    def _element_at(self, pos: QPointF, wanted: str) -> str:
+        """What the uppermost element under the pointer has as its ``wanted``."""
         slides = self._deck.get("slides") or []
         if not (0 <= self._idx < len(slides)):
             return ""
@@ -4727,10 +4737,34 @@ class SlideShowWindow(QWidget):
             (pos.y() - tr_rect.top()) * (sh / max(1.0, tr_rect.height())),
         )
         for el in reversed(slides[self._idx].get("elements") or []):
-            url = str(el.get("hyperlink") or "").strip()
-            if url and QRectF(float(el.get("x_pt", 0)), float(el.get("y_pt", 0)), float(el.get("w_pt", 0)), float(el.get("h_pt", 0))).contains(pt):
-                return url
+            found = str(el.get(wanted) or "").strip()
+            if found and QRectF(float(el.get("x_pt", 0)), float(el.get("y_pt", 0)), float(el.get("w_pt", 0)), float(el.get("h_pt", 0))).contains(pt):
+                return found
         return ""
+
+    def _hit_hyperlink_at(self, pos: QPointF) -> str:
+        return self._element_at(pos, "hyperlink")
+
+    def _run_action(self, action: str) -> bool:
+        """Do what a PowerPoint action button asks for."""
+        jump = action.lower().rsplit("jump=", 1)[-1]
+        last = len(self._deck.get("slides") or []) - 1
+        if jump == "nextslide":
+            self.next_slide()
+        elif jump == "previousslide":
+            self.prev_slide()
+        elif jump in ("firstslide", "lastslide"):
+            found = self._find_visible_index(0, 1) if jump == "firstslide" else self._find_visible_index(last, -1)
+            if found is not None:
+                self.goto_slide(found)
+        elif jump == "lastslideviewed":
+            if self._seen_before is not None:
+                self.goto_slide(self._seen_before)
+        elif jump == "endshow":
+            self.close()
+        else:
+            return False
+        return True
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -4750,7 +4784,8 @@ class SlideShowWindow(QWidget):
                         slide_num = None
                 if slide_num is not None and slide_num >= 1:
                     self.last_opened_url = url
-                    self.goto_slide(slide_num - 1)
+                    if slide_num - 1 in self._numbers:  # a custom show may leave the slide out
+                        self.goto_slide(self._numbers.index(slide_num - 1))
                 elif QUrl(url).scheme().lower() in ("http", "https", "mailto"):
                     self.last_opened_url = url
                     QDesktopServices.openUrl(QUrl(url))
@@ -4765,7 +4800,9 @@ class SlideShowWindow(QWidget):
                     )
                     self.update()
                 return
-            self.next_slide()
+            action = self._element_at(event.position(), "click_action")
+            if not (action and self._run_action(action)):
+                self.next_slide()
         elif event.button() == Qt.MouseButton.RightButton:
             self._drawing = True
             self._pen_strokes.append([event.position()])
@@ -4778,7 +4815,7 @@ class SlideShowWindow(QWidget):
             self._pen_strokes[-1].append(event.position())
             self.update()
         elif not self._curtain:
-            if self._hit_hyperlink_at(event.position()):
+            if self._hit_hyperlink_at(event.position()) or self._element_at(event.position(), "click_action"):
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
                 self.unsetCursor()

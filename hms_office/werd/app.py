@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-import csv
 import datetime as _dt
 import html
 from html import unescape
-import io
 import json
 import os
 from collections.abc import Callable
@@ -78,10 +76,11 @@ from hms_office.common.base_window import OfficeAppMainWindow
 from hms_office.common.i18n import get_suite_language, tr
 from hms_office.common.printing import PrintPages
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
-from hms_office.common.ribbon_helpers import mount_group_top_combos, stack_group_small_buttons_3rows
+from hms_office.common.ribbon_helpers import mount_group_top_combos
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import UserFileError, write_text_file
 from hms_office.common.theme import ui_font
+from hms_office.werd import extras, marks
 from hms_office.werd.doc_bridge import (
     COMMENT_IDS,
     ENDNOTE_REF,
@@ -94,9 +93,11 @@ from hms_office.werd.doc_bridge import (
     note_marker,
     qtextdocument_to_model,
 )
+from hms_office.werd.extras import WerdExtras
 from hms_office.werd.losses import LOSSES, rtf_file_losses, rtf_losses
 from hms_office.werd.printing import DocumentPages, PageCount, Pages
-from hms_office.werd.text_files import read_text, write_text
+from hms_office.common.forms import read_records
+from hms_office.common.text_files import read_text, write_text
 from hms_office.werd.rulers import WerdHorizontalRuler, WerdVerticalRuler
 
 
@@ -328,26 +329,20 @@ class _WerdTextEdit(QTextEdit):
                 blk = blk.next()
                 continue
             bf = blk.blockFormat()
-            bdr = str(bf.property(0x100000 + 3) or "").strip()
-            bdr_bottom_only = bool(bf.property(0x100000 + 8))
-            bdr_style = str(bf.property(0x100000 + 27) or "single").strip().lower()
             bm = str(bf.property(0x100000 + 4) or "").strip()
-            rtab_pos = int(bf.property(0x100000 + 10) or 0)
-            rtab_ldr = str(bf.property(0x100000 + 11) or "").strip()
-            has_dot_tab = rtab_pos > 0 and rtab_ldr == "dot" and "\t" in blk.text()
             dc_lines = int(bf.property(0x100000 + 16) or 0)
             is_toc = bool(bf.property(0x100000 + 18))
-            line_no += 1
-            show_ln = self.line_numbering and (line_no % count_by == 0)
-            if bdr or bm or has_dot_tab or dc_lines >= 2 or is_toc or show_ln:
+            show_ln = self.line_numbering and not bf.property(0x100000 + 46)
+            if bm or dc_lines >= 2 or is_toc or show_ln:
                 br = layout.blockBoundingRect(blk).translated(-off_x, -off_y)
                 if br.bottom() >= 0 and br.top() <= vp.height():
-                    if show_ln and br.left() <= 80.0:
+                    if show_ln:
                         p.setPen(QColor("#94A3B8"))
                         p.setFont(QFont("Segoe UI", 8))
-                        ln_w = max(18.0, br.left() - 8.0)
-                        ln_rect = QRectF(2.0, br.top() + 2.0, ln_w, min(20.0, max(14.0, br.height())))
-                        p.drawText(ln_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop, str(line_no))
+                        for at, line in enumerate(marks.text_lines(blk), line_no + 1):
+                            if at % count_by == 0:
+                                row = QRectF(0.0, br.top() + line.y(), max(20.0, br.left() - 8.0), line.height())
+                                p.drawText(row, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, str(at))
                     if is_toc:
                         p.setPen(QPen(QColor("#185ABD"), 2.0))
                         tx_bar = max(2.0, br.left() - 5.0)
@@ -361,45 +356,6 @@ class _WerdTextEdit(QTextEdit):
                         p.setPen(QColor("#185ABD"))
                         p.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
                         p.drawText(pill, Qt.AlignmentFlag.AlignCenter, f"DC·{dc_lines}")
-                    if has_dot_tab:
-                        # Subtle Word 16 dot-leader preview between left label and right-aligned tab text
-                        txt_b = blk.text()
-                        t_idx = txt_b.find("\t")
-                        if t_idx >= 0:
-                            c1 = QTextCursor(blk)
-                            c1.setPosition(blk.position() + t_idx)
-                            c2 = QTextCursor(blk)
-                            c2.setPosition(blk.position() + t_idx + 1)
-                            r1 = self.cursorRect(c1)
-                            r2 = self.cursorRect(c2)
-                            if r2.left() - r1.right() > 14:
-                                p.setPen(QPen(QColor("#94A3B8"), 1.0, Qt.PenStyle.DotLine))
-                                ly = int(r1.bottom() - 3)
-                                p.drawLine(QPoint(int(r1.right() + 4), ly), QPoint(int(r2.left() - 4), ly))
-                    if bdr:
-                        p.setBrush(Qt.BrushStyle.NoBrush)
-                        pstyle = (
-                            Qt.PenStyle.DashLine
-                            if bdr_style == "dashed"
-                            else (Qt.PenStyle.DotLine if bdr_style == "dotted" else Qt.PenStyle.SolidLine)
-                        )
-                        if bdr_bottom_only:
-                            by = int(br.bottom() + 2.0)
-                            if bdr_style == "double":
-                                p.setPen(QPen(QColor(bdr), 1.2, Qt.PenStyle.SolidLine))
-                                p.drawLine(QPoint(int(br.left()), by), QPoint(int(br.right()), by))
-                                p.drawLine(QPoint(int(br.left()), by + 3), QPoint(int(br.right()), by + 3))
-                            else:
-                                p.setPen(QPen(QColor(bdr), 1.8, pstyle))
-                                p.drawLine(QPoint(int(br.left()), by), QPoint(int(br.right()), by))
-                        else:
-                            if bdr_style == "double":
-                                p.setPen(QPen(QColor(bdr), 1.1, Qt.PenStyle.SolidLine))
-                                p.drawRect(br.adjusted(-2.0, -1.0, 2.0, 1.0))
-                                p.drawRect(br.adjusted(-5.0, -4.0, 5.0, 4.0))
-                            else:
-                                p.setPen(QPen(QColor(bdr), 1.4, pstyle))
-                                p.drawRect(br.adjusted(-2.0, -1.0, 2.0, 1.0))
                     if bm:
                         # Authentic Word 16 bookmark left-edge bracket marker (never overlaps paragraph text)
                         p.setPen(QPen(QColor("#185ABD"), 2.0))
@@ -408,11 +364,19 @@ class _WerdTextEdit(QTextEdit):
                         p.drawLine(QPoint(int(bx + 4), int(top_y)), QPoint(int(bx), int(top_y)))
                         p.drawLine(QPoint(int(bx), int(top_y)), QPoint(int(bx), int(bot_y)))
                         p.drawLine(QPoint(int(bx), int(bot_y)), QPoint(int(bx + 4), int(bot_y)))
+            if show_ln:
+                line_no += max(1, blk.layout().lineCount())
             blk = blk.next()
+        p.translate(-off_x, -off_y)
+        seen = QRectF(vp.rect()).translated(off_x, off_y)
+        found = marks.Marked(doc)
+        marks.paint_leaders(p, doc, found, seen)
+        marks.paint_borders(p, doc, found, seen)
+        marks.paint_hidden(p, doc, self.cursorForPosition(QPoint(0, 0)).block(), seen)
         p.end()
 
 
-class WerdMainWindow(OfficeAppMainWindow):
+class WerdMainWindow(WerdExtras, OfficeAppMainWindow):
     """HMS-EDOC main window with paginated editor, styles, tables, mail merge & LAN co-edit."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None) -> None:
@@ -538,29 +502,29 @@ class WerdMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Đoạn văn", "Paragraph", "단락", lang=lang),
                         (
+                            RibbonCommandDef("werd.bullets", "", "bullets", tooltip=tr("Danh sách hoa thị", "Bullets", "글머리 기호", lang=lang)),
+                            RibbonCommandDef("werd.numbering", "", "numbering", tooltip=tr("Danh sách đánh số", "Numbering", "번호 매기기", lang=lang)),
+                            RibbonCommandDef("werd.indent_dec", "", "indent_dec", tooltip=tr("Giảm thụt lề", "Decrease Indent", "내어쓰기", lang=lang)),
+                            RibbonCommandDef("werd.indent_inc", "", "indent_inc", tooltip=tr("Tăng thụt lề", "Increase Indent", "들여쓰기 늘림", lang=lang)),
+                            RibbonCommandDef("werd.sort_paras", "", "sort_az", tooltip=tr("Sắp xếp đoạn (A→Z)", "Sort Paragraphs (A→Z)", "단락 정렬 (A→Z)", lang=lang)),
+                            RibbonCommandDef("werd.show_marks", "", "pilcrow", tooltip=tr("Hiện/Ẩn ký tự định dạng (Ctrl+Shift+8)", "Show/Hide Formatting Marks (Ctrl+Shift+8)", "편집 기호 표시/숨기기 (Ctrl+Shift+8)", lang=lang), checkable=True),
                             RibbonCommandDef("werd.align_left", "", "align_left", tooltip=tr("Căn trái (Ctrl+L)", "Align Left (Ctrl+L)", "왼쪽 맞춤 (Ctrl+L)", lang=lang)),
                             RibbonCommandDef("werd.align_center", "", "align_center", tooltip=tr("Căn giữa (Ctrl+E)", "Center (Ctrl+E)", "가운데 맞춤 (Ctrl+E)", lang=lang)),
                             RibbonCommandDef("werd.align_right", "", "align_right", tooltip=tr("Căn phải (Ctrl+R)", "Align Right (Ctrl+R)", "오른쪽 맞춤 (Ctrl+R)", lang=lang)),
                             RibbonCommandDef("werd.align_justify", "", "align_justify", tooltip=tr("Căn đều (Ctrl+J)", "Justify (Ctrl+J)", "양쪽 맞춤 (Ctrl+J)", lang=lang)),
-                            RibbonCommandDef("werd.bullets", "", "bullets", tooltip=tr("Danh sách hoa thị", "Bullets", "글머리 기호", lang=lang)),
-                            RibbonCommandDef("werd.numbering", "", "numbering", tooltip=tr("Danh sách đánh số", "Numbering", "번호 매기기", lang=lang)),
-                            RibbonCommandDef("werd.line_spacing", "", "align_justify", tooltip=tr("Giãn dòng 1.0–2.0x", "Line Spacing 1.0–2.0x", "줄 간격 1.0–2.0x", lang=lang)),
-                            RibbonCommandDef("werd.indent_inc", "", "align_right", tooltip=tr("Tăng thụt lề", "Increase Indent", "들여쓰기 늘림", lang=lang)),
-                            RibbonCommandDef("werd.indent_dec", "", "indent_dec", tooltip=tr("Giảm thụt lề", "Decrease Indent", "내어쓰기", lang=lang)),
-                            RibbonCommandDef("werd.sort_paras", "", "sort_az", tooltip=tr("Sắp xếp đoạn (A→Z)", "Sort Paragraphs (A→Z)", "단락 정렬 (A→Z)", lang=lang)),
-                            RibbonCommandDef("werd.para_shading", "", "highlight", tooltip=tr("Tô nền đoạn", "Paragraph Shading", "단락 음영", lang=lang)),
-                            RibbonCommandDef("werd.show_marks", "", "pilcrow", tooltip=tr("Hiện/Ẩn ký tự định dạng (Ctrl+Shift+8)", "Show/Hide Formatting Marks (Ctrl+Shift+8)", "편집 기호 표시/숨기기 (Ctrl+Shift+8)", lang=lang), checkable=True),
+                            RibbonCommandDef("werd.line_spacing", "", "line_spacing", tooltip=tr("Giãn dòng 1.0–2.0x", "Line Spacing 1.0–2.0x", "줄 간격 1.0–2.0x", lang=lang)),
+                            RibbonCommandDef("werd.para_shading", "", "para_shading", tooltip=tr("Tô nền đoạn", "Paragraph Shading", "단락 음영", lang=lang)),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Kiểu chữ", "Styles", "스타일", lang=lang),
                         (
-                            RibbonCommandDef("werd.style_normal", tr("Thường", "Normal", "표준", lang=lang), "text_frame"),
-                            RibbonCommandDef("werd.style_title", tr("Tiêu đề", "Title", "제목", lang=lang), "text_frame"),
-                            RibbonCommandDef("werd.style_h1", tr("Đầu mục 1", "Heading 1", "제목 1", lang=lang), "text_frame"),
-                            RibbonCommandDef("werd.style_h2", tr("Đầu mục 2", "Heading 2", "제목 2", lang=lang), "text_frame"),
-                            RibbonCommandDef("werd.style_h3", tr("Đầu mục 3", "Heading 3", "제목 3", lang=lang), "text_frame"),
-                            RibbonCommandDef("werd.style_quote", tr("Trích dẫn", "Quote", "인용", lang=lang), "text_frame"),
+                            RibbonCommandDef("werd.style_normal", tr("Thường", "Normal", "표준", lang=lang), "style_normal"),
+                            RibbonCommandDef("werd.style_title", tr("Tiêu đề", "Title", "제목", lang=lang), "style_title"),
+                            RibbonCommandDef("werd.style_h1", tr("Đầu mục 1", "Heading 1", "제목 1", lang=lang), "style_h1"),
+                            RibbonCommandDef("werd.style_h2", tr("Đầu mục 2", "Heading 2", "제목 2", lang=lang), "style_h2"),
+                            RibbonCommandDef("werd.style_h3", tr("Đầu mục 3", "Heading 3", "제목 3", lang=lang), "style_h3"),
+                            RibbonCommandDef("werd.style_quote", tr("Trích dẫn", "Quote", "인용", lang=lang), "style_quote"),
                         ),
                     ),
                     RibbonGroupDef(
@@ -568,7 +532,7 @@ class WerdMainWindow(OfficeAppMainWindow):
                         (
                             RibbonCommandDef("werd.find", tr("Tìm kiếm", "Find", "찾기", lang=lang), "find", tooltip=tr("Tìm kiếm (Ctrl+F)", "Find (Ctrl+F)", "찾기 (Ctrl+F)", lang=lang)),
                             RibbonCommandDef("werd.replace", tr("Thay thế", "Replace", "바꾸기", lang=lang), "replace", tooltip=tr("Thay thế (Ctrl+H)", "Replace (Ctrl+H)", "바꾸기 (Ctrl+H)", lang=lang)),
-                            RibbonCommandDef("werd.goto_page", tr("Đi tới", "Go To", "이동", lang=lang), "find", tooltip=tr("Đi tới trang (Ctrl+G)", "Go To Page (Ctrl+G)", "페이지 이동 (Ctrl+G)", lang=lang)),
+                            RibbonCommandDef("werd.goto_page", tr("Đi tới", "Go To", "이동", lang=lang), "go_to_page", tooltip=tr("Đi tới trang (Ctrl+G)", "Go To Page (Ctrl+G)", "페이지 이동 (Ctrl+G)", lang=lang)),
                         ),
                     ),
                 ),
@@ -578,39 +542,74 @@ class WerdMainWindow(OfficeAppMainWindow):
                 tr("Chèn", "Insert", "삽입", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Trang & Bảng", "Pages & Tables", "페이지 및 표", lang=lang),
+                        tr("Trang", "Pages", "페이지", lang=lang),
                         (
                             RibbonCommandDef("werd.page_break", tr("Ngắt trang", "Page Break", "페이지 나누기", lang=lang), "page_break", large=True),
-                            RibbonCommandDef("werd.insert_table", tr("Chèn Bảng", "Insert Table", "표 삽입", lang=lang), "insert_table", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Minh họa & Liên kết", "Media & Links", "미디어 및 링크", lang=lang),
+                        tr("Bảng & Ảnh", "Tables & Pictures", "표 및 그림", lang=lang),
                         (
+                            RibbonCommandDef("werd.insert_table", tr("Chèn Bảng", "Insert Table", "표 삽입", lang=lang), "insert_table", large=True),
                             RibbonCommandDef("werd.insert_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
-                            RibbonCommandDef("werd.hyperlink", tr("Liên kết", "Link", "링크", lang=lang), "lan_share", large=True),
-                            RibbonCommandDef("werd.bookmark", tr("Đánh dấu", "Bookmark", "책갈피", lang=lang), "tag_star", large=True),
-                            RibbonCommandDef("werd.edit_hf", tr("Đầu / Chân trang", "Header / Footer", "머리글/바닥글", lang=lang), "header_footer", large=True),
-                            RibbonCommandDef("werd.page_number", tr("Số trang", "Page Number", "페이지 번호", lang=lang), "numbering", large=True),
-                            RibbonCommandDef("werd.insert_date", tr("Ngày giờ", "Date/Time", "날짜/시간", lang=lang), "calendar", large=True),
-                            RibbonCommandDef("werd.insert_symbol", tr("Ký hiệu", "Symbol", "기호", lang=lang), "symbol", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Liên kết", "Links", "링크", lang=lang),
+                        (
+                            RibbonCommandDef("werd.hyperlink", tr("Liên kết", "Link", "링크", lang=lang), "hyperlink"),
+                            RibbonCommandDef("werd.bookmark", tr("Đánh dấu", "Bookmark", "책갈피", lang=lang), "bookmark"),
+                            RibbonCommandDef("werd.cross_ref", tr("Tham chiếu chéo", "Cross-reference", "상호 참조", lang=lang), "cross_ref"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Nhận xét", "Comments", "메모", lang=lang),
+                        (
                             RibbonCommandDef("werd.add_comment", tr("Bình luận", "Comment", "메모", lang=lang), "comment", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Đầu trang & Chân trang", "Header & Footer", "머리글 및 바닥글", lang=lang),
+                        (
+                            RibbonCommandDef("werd.edit_hf", tr("Đầu / Chân trang", "Header / Footer", "머리글/바닥글", lang=lang), "header_footer", large=True),
+                            RibbonCommandDef("werd.page_number", tr("Số trang", "Page Number", "페이지 번호", lang=lang), "page_number", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Văn bản", "Text", "텍스트", lang=lang),
+                        (
+                            RibbonCommandDef("werd.drop_cap", tr("Chữ cái lớn", "Drop Cap", "첫 문자 장식", lang=lang), "drop_cap", tooltip=tr("Chữ cái đầu đoạn cao 3 dòng; bấm lại để bỏ", "Makes the first letter 3 lines tall; press again to remove", "단락 첫 글자를 3줄 높이로; 다시 누르면 해제", lang=lang)),
+                            RibbonCommandDef("werd.insert_date", tr("Ngày giờ", "Date/Time", "날짜/시간", lang=lang), "calendar"),
+                        ),
+                    ),
+                    extras.form_group(lang),
+                    RibbonGroupDef(
+                        tr("Ký hiệu", "Symbols", "기호", lang=lang),
+                        (
+                            RibbonCommandDef("werd.equation", tr("Công thức", "Equation", "수식", lang=lang), "equation", large=True),
+                            RibbonCommandDef("werd.insert_symbol", tr("Ký hiệu", "Symbol", "기호", lang=lang), "symbol", large=True),
                         ),
                     ),
                 ),
             ),
+            extras.table_tab(lang),
             RibbonTabDef(
                 "design",
                 tr("Thiết kế", "Design", "디자인", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Nền & Viền trang", "Page Background", "페이지 배경", lang=lang),
+                        tr("Nền trang", "Page Background", "페이지 배경", lang=lang),
                         (
                             RibbonCommandDef("werd.watermark", tr("Hình mờ", "Watermark", "워터마크", lang=lang), "watermark", large=True),
-                            RibbonCommandDef("werd.page_white", tr("Giấy Trắng", "White Page", "흰색 용지", lang=lang), "new_doc", large=True),
-                            RibbonCommandDef("werd.page_cream", tr("Giấy Kem", "Warm Cream", "크림색", lang=lang), "highlight", large=True),
-                            RibbonCommandDef("werd.page_tint", tr("Xanh dịu", "Soft Tint", "연한 파랑", lang=lang), "margins", large=True),
-                            RibbonCommandDef("werd.page_border", tr("Viền trang", "Page Borders", "페이지 테두리", lang=lang), "insert_shape", large=True),
+                            RibbonCommandDef("werd.page_border", tr("Viền trang", "Page Borders", "페이지 테두리", lang=lang), "page_border", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Màu giấy", "Page Color", "페이지 색", lang=lang),
+                        (
+                            RibbonCommandDef("werd.page_white", tr("Giấy Trắng", "White Page", "흰색 용지", lang=lang), "paper_white"),
+                            RibbonCommandDef("werd.page_cream", tr("Giấy Kem", "Warm Cream", "크림색", lang=lang), "paper_cream"),
+                            RibbonCommandDef("werd.page_tint", tr("Xanh dịu", "Soft Tint", "연한 파랑", lang=lang), "paper_blue"),
                         ),
                     ),
                 ),
@@ -623,10 +622,30 @@ class WerdMainWindow(OfficeAppMainWindow):
                         tr("Thiết lập trang", "Page Setup", "페이지 설정", lang=lang),
                         (
                             RibbonCommandDef("werd.margin_normal", tr("Lề Chuẩn", "Normal Margins", "보통 여백", lang=lang), "margins", large=True),
-                            RibbonCommandDef("werd.margin_narrow", tr("Lề Hẹp", "Narrow Margins", "좁은 여백", lang=lang), "margins", large=True),
-                            RibbonCommandDef("werd.toggle_orient", tr("Xoay Khổ", "Orientation", "용지 방향", lang=lang), "margins", large=True),
-                            RibbonCommandDef("werd.toggle_size", "A4 / Letter", "new_doc", large=True),
-                            RibbonCommandDef("werd.columns", tr("Chia 1/2 Cột", "Columns 1/2", "1/2단 나누기", lang=lang), "guides", large=True),
+                            RibbonCommandDef("werd.margin_narrow", tr("Lề Hẹp", "Narrow Margins", "좁은 여백", lang=lang), "margins_narrow", large=True),
+                            RibbonCommandDef("werd.toggle_orient", tr("Xoay Khổ", "Orientation", "용지 방향", lang=lang), "orientation", large=True),
+                            RibbonCommandDef("werd.toggle_size", "A4 / Letter", "paper_size", large=True),
+                            RibbonCommandDef("werd.columns", tr("Chia 1/2 Cột", "Columns 1/2", "1/2단 나누기", lang=lang), "columns", large=True),
+                            RibbonCommandDef("werd.line_numbers", tr("Số dòng", "Line Numbers", "줄 번호", lang=lang), "line_numbers", tooltip=tr("Hiện số thứ tự dòng bên lề", "Number the lines in the margin", "여백에 줄 번호 표시", lang=lang)),
+                            RibbonCommandDef("werd.hyphenation", tr("Gạch nối từ", "Hyphenation", "하이픈 넣기", lang=lang), "hyphenation", tooltip=tr("Tự ngắt từ dài ở cuối dòng khi mở bằng Word", "Long words are split at line ends when opened in Word", "Word에서 열 때 줄 끝의 긴 단어를 나눔", lang=lang)),
+                            RibbonCommandDef("werd.gutter", tr("Lề đóng gáy", "Gutter", "제본용 여백", lang=lang), "gutter", tooltip=tr("Chừa thêm 1,27 cm để đóng gáy", "Leaves 1.27 cm for the binding", "제본용으로 1.27cm 추가", lang=lang)),
+                        ),
+                    ),
+                    extras.page_group(lang),
+                    RibbonGroupDef(
+                        tr("Thụt lề", "Indent", "들여쓰기", lang=lang),
+                        (
+                            RibbonCommandDef("werd.first_line", tr("Dòng đầu", "First Line", "첫 줄", lang=lang), "first_line_indent", tooltip=tr("Thụt dòng đầu đoạn 1,27 cm", "Indent the first line by 1.27 cm", "첫 줄 1.27cm 들여쓰기", lang=lang)),
+                            RibbonCommandDef("werd.hanging", tr("Treo", "Hanging", "내어쓰기", lang=lang), "hanging_indent", tooltip=tr("Thụt các dòng sau dòng đầu", "Indent all lines but the first", "첫 줄 외 들여쓰기", lang=lang)),
+                            RibbonCommandDef("werd.right_indent", tr("Lề phải", "Right", "오른쪽", lang=lang), "right_indent", tooltip=tr("Thụt lề phải 1,27 cm", "Indent the right side by 1.27 cm", "오른쪽 1.27cm 들여쓰기", lang=lang)),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Ngắt trang của đoạn", "Paragraph Paging", "단락 페이지 나누기", lang=lang),
+                        (
+                            RibbonCommandDef("werd.keep_next", tr("Đi cùng đoạn sau", "Keep with Next", "다음 단락과 함께", lang=lang), "keep_with_next"),
+                            RibbonCommandDef("werd.keep_lines", tr("Không tách đoạn", "Keep Lines", "단락 유지", lang=lang), "keep_lines"),
+                            RibbonCommandDef("werd.widow", tr("Tránh dòng lẻ", "Widow Control", "과부 줄 방지", lang=lang), "widow_control"),
                         ),
                     ),
                 ),
@@ -636,10 +655,23 @@ class WerdMainWindow(OfficeAppMainWindow):
                 tr("Tham chiếu", "References", "참조", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Mục lục & Chú thích", "Table of Contents & Footnotes", "목차 및 각주", lang=lang),
+                        tr("Mục lục", "Table of Contents", "목차", lang=lang),
                         (
-                            RibbonCommandDef("werd.toc_insert", tr("Chèn Mục lục", "Table of Contents", "목차 삽입", lang=lang), "align_left", large=True),
-                            RibbonCommandDef("werd.footnote", tr("Chèn Chú thích", "Insert Footnote", "각주 삽입", lang=lang), "comment", large=True),
+                            RibbonCommandDef("werd.toc_insert", tr("Chèn Mục lục", "Table of Contents", "목차 삽입", lang=lang), "toc", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Chú thích", "Footnotes", "각주", lang=lang),
+                        (
+                            RibbonCommandDef("werd.footnote", tr("Chèn Chú thích", "Insert Footnote", "각주 삽입", lang=lang), "footnote", large=True),
+                            RibbonCommandDef("werd.endnote", tr("Chú thích cuối", "Endnote", "미주", lang=lang), "endnote", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Tên hình & Tham chiếu", "Captions", "캡션", lang=lang),
+                        (
+                            RibbonCommandDef("werd.caption", tr("Tên hình / bảng", "Caption", "캡션", lang=lang), "caption", large=True),
+                            RibbonCommandDef("werd.cross_ref", tr("Tham chiếu chéo", "Cross-reference", "상호 참조", lang=lang), "cross_ref", large=True),
                         ),
                     ),
                 ),
@@ -651,9 +683,9 @@ class WerdMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Trộn thư (HMS-ECELL)", "Mail Merge (HMS-ECELL)", "메일 병합 (HMS-ECELL)", lang=lang),
                         (
-                            RibbonCommandDef("werd.merge_load", tr("Nạp Excel/CSV", "Load Data", "데이터 로드", lang=lang), "insert_table", large=True),
-                            RibbonCommandDef("werd.merge_insert_field", tr("Chèn Trường", "Insert Field", "필드 삽입", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("werd.merge_export", tr("Xuất Trộn Thư", "Export Merged", "병합 내보내기", lang=lang), "export_pdf", large=True),
+                            RibbonCommandDef("werd.merge_load", tr("Nạp Excel/CSV", "Load Data", "데이터 로드", lang=lang), "merge_data", large=True),
+                            RibbonCommandDef("werd.merge_insert_field", tr("Chèn Trường", "Insert Field", "필드 삽입", lang=lang), "merge_field", large=True),
+                            RibbonCommandDef("werd.merge_export", tr("Xuất Trộn Thư", "Export Merged", "병합 내보내기", lang=lang), "merge_run", large=True),
                         ),
                     ),
                 ),
@@ -663,19 +695,31 @@ class WerdMainWindow(OfficeAppMainWindow):
                 tr("Xem lại", "Review", "검토", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Kiểm tra & Sửa đổi", "Proofing & Tracking", "교정 및 추적", lang=lang),
+                        tr("Kiểm tra", "Proofing", "교정", lang=lang),
                         (
                             RibbonCommandDef("werd.word_count", tr("Đếm từ", "Word Count", "단어 수", lang=lang), "word_count", large=True),
-                            RibbonCommandDef("werd.track_changes", tr("Theo dõi sửa", "Track Changes", "변경 내용 추적", lang=lang), "track_changes", large=True, checkable=True),
-                            RibbonCommandDef("werd.accept_revs", tr("Chấp nhận", "Accept", "적용", lang=lang), "tasks"),
-                            RibbonCommandDef("werd.reject_revs", tr("Từ chối sửa", "Reject", "거부", lang=lang), "ink_eraser"),
+                            RibbonCommandDef("werd.doc_props", tr("Thuộc tính", "Properties", "속성", lang=lang), "properties", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Chia sẻ & Bình luận", "Share & Comments", "공유 및 메모", lang=lang),
+                        tr("Nhận xét", "Comments", "메모", lang=lang),
                         (
-                            RibbonCommandDef("werd.toggle_comments", tr("Khung Bình luận", "Comments Pane", "메모 창", lang=lang), "comment", large=True, checkable=True),
-                            RibbonCommandDef("werd.doc_props", tr("Thuộc tính", "Properties", "속성", lang=lang), "word_count", large=True),
+                            RibbonCommandDef("werd.add_comment", tr("Nhận xét mới", "New Comment", "새 메모", lang=lang), "comment", large=True),
+                            RibbonCommandDef("werd.toggle_comments", tr("Khung Bình luận", "Comments Pane", "메모 창", lang=lang), "show_comments", large=True, checkable=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Theo dõi sửa đổi", "Tracking", "변경 내용 추적", lang=lang),
+                        (
+                            RibbonCommandDef("werd.track_changes", tr("Theo dõi sửa", "Track Changes", "변경 내용 추적", lang=lang), "track_changes", large=True, checkable=True),
+                            RibbonCommandDef("werd.accept_revs", tr("Chấp nhận", "Accept", "적용", lang=lang), "accept"),
+                            RibbonCommandDef("werd.reject_revs", tr("Từ chối sửa", "Reject", "거부", lang=lang), "reject"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Bảo vệ & Chia sẻ", "Protect & Share", "보호 및 공유", lang=lang),
+                        (
+                            RibbonCommandDef("werd.restrict_edit", tr("Khóa sửa", "Restrict Editing", "편집 제한", lang=lang), "restrict_edit", tooltip=tr("Chỉ cho đọc tài liệu; bấm lại để mở khóa", "Makes the document read-only; press again to unlock", "문서를 읽기 전용으로; 다시 누르면 해제", lang=lang), large=True),
                             RibbonCommandDef("werd.lan_share", tr("Chia sẻ LAN", "LAN Share", "LAN 공유", lang=lang), "lan_share", large=True),
                         ),
                     ),
@@ -686,13 +730,26 @@ class WerdMainWindow(OfficeAppMainWindow):
                 tr("Hiển thị", "View", "보기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Chế độ xem", "Views & Panes", "보기 및 창", lang=lang),
+                        tr("Chế độ xem", "Views", "보기", lang=lang),
                         (
                             RibbonCommandDef("werd.read_mode", tr("Chế độ đọc", "Read Mode", "읽기 모드", lang=lang), "read_mode", large=True, checkable=True),
-                            RibbonCommandDef("werd.print_layout", tr("Bố cục in", "Print Layout", "인쇄 모양", lang=lang), "new_doc", large=True, checkable=True),
-                            RibbonCommandDef("werd.web_layout", tr("Bố cục web", "Web Layout", "웹 모양", lang=lang), "text_frame", large=True, checkable=True),
-                            RibbonCommandDef("werd.toggle_nav", tr("Mục lục", "Outline", "목차 창", lang=lang), "align_left", large=True, checkable=True),
-                            RibbonCommandDef("werd.toggle_ruler", tr("Thước kẻ", "Ruler", "눈금자", lang=lang), "margins", large=True, checkable=True),
+                            RibbonCommandDef("werd.print_layout", tr("Bố cục in", "Print Layout", "인쇄 모양", lang=lang), "print_layout", large=True, checkable=True),
+                            RibbonCommandDef("werd.web_layout", tr("Bố cục web", "Web Layout", "웹 모양", lang=lang), "web_layout", large=True, checkable=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Hiện / Ẩn", "Show", "표시", lang=lang),
+                        (
+                            RibbonCommandDef("werd.toggle_nav", tr("Mục lục", "Outline", "목차 창", lang=lang), "nav_pane", large=True, checkable=True),
+                            RibbonCommandDef("werd.toggle_ruler", tr("Thước kẻ", "Ruler", "눈금자", lang=lang), "ruler", large=True, checkable=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thu phóng", "Zoom", "확대/축소", lang=lang),
+                        (
+                            RibbonCommandDef("werd.zoom_in", tr("Phóng to", "Zoom In", "확대", lang=lang), "zoom_in"),
+                            RibbonCommandDef("werd.zoom_out", tr("Thu nhỏ", "Zoom Out", "축소", lang=lang), "zoom_out"),
+                            RibbonCommandDef("werd.zoom_100", tr("100 %", "100 %", "100 %", lang=lang), "zoom_100"),
                         ),
                     ),
                 ),
@@ -714,10 +771,8 @@ class WerdMainWindow(OfficeAppMainWindow):
         super().apply_language(lang, persist=persist)
 
     def _mount_ribbon_font_controls(self) -> None:
-        stack_group_small_buttons_3rows(self.ribbon, 0, 0)
         if hasattr(self, "font_combo") and hasattr(self, "size_combo"):
             mount_group_top_combos(self.ribbon, 0, 1, (self.font_combo, self.size_combo))
-        stack_group_small_buttons_3rows(self.ribbon, 0, 4)
         if rb := self.ribbon.button("werd.toggle_ruler"):
             rb.setChecked(self._show_rulers)
         if rm := self.ribbon.button("werd.read_mode"):
@@ -3448,33 +3503,15 @@ class WerdMainWindow(OfficeAppMainWindow):
         )
         if not p:
             return
-        path = Path(p)
-        rows: list[dict[str, str]] = []
-        if path.suffix.lower() == ".csv":
-            text, _encoding = read_text(path)
-            first = text.split("\n", 1)[0]
-            # Excel writes semicolons where the comma is the decimal sign, as in Vietnam
-            sep = max(",;\t", key=first.count)
-            rows = [{str(k): str(v or "") for k, v in r.items()} for r in csv.DictReader(io.StringIO(text), delimiter=sep)]
-        elif path.suffix.lower() == ".xlsx":
-            try:
-                import openpyxl
-
-                wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-                ws = wb.active
-                vals = list(ws.iter_rows(values_only=True))
-                if vals:
-                    headers = [str(h or f"Col{i+1}") for i, h in enumerate(vals[0])]
-                    for r in vals[1:]:
-                        rows.append({headers[i]: str(r[i] if i < len(r) and r[i] is not None else "") for i in range(len(headers))})
-                wb.close()
-            except Exception as exc:
-                QMessageBox.warning(
-                    self,
-                    "HMS-EDOC",
-                    tr(f"Không đọc được file Excel: {exc}", f"Failed to read Excel file: {exc}", f"Excel 파일을 읽을 수 없습니다: {exc}", lang=self._lang),
-                )
-                return
+        try:
+            rows = read_records(Path(p))
+        except Exception as exc:
+            QMessageBox.warning(
+                self,
+                "HMS-EDOC",
+                tr(f"Không đọc được tệp dữ liệu: {exc}", f"Failed to read the data file: {exc}", f"데이터 파일을 읽을 수 없습니다: {exc}", lang=self._lang),
+            )
+            return
         if not rows:
             QMessageBox.information(self, "HMS-EDOC", tr("Không có dòng dữ liệu nào để trộn.", "No data rows found to merge.", "병합할 데이터 행이 없습니다.", lang=self._lang))
             return
@@ -3547,7 +3584,56 @@ class WerdMainWindow(OfficeAppMainWindow):
             ),
         )
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "werd.cross_ref": self._insert_cross_ref_prompt,
+            "werd.drop_cap": self._toggle_drop_cap,
+            "werd.equation": self._insert_equation_prompt,
+            "werd.line_numbers": lambda: self.set_line_numbering(not bool(self._page_setup.get("line_numbering"))),
+            "werd.hyphenation": self._toggle_hyphenation,
+            "werd.gutter": lambda: self.set_gutter_twips(0 if int(self._page_setup.get("gutter_twips") or 0) > 0 else 720),
+            "werd.first_line": self.toggle_first_line_indent,
+            "werd.hanging": self.toggle_hanging_indent,
+            "werd.right_indent": self.toggle_right_indent,
+            "werd.keep_next": self.toggle_keep_with_next,
+            "werd.keep_lines": self.toggle_keep_lines_together,
+            "werd.widow": self.toggle_widow_control,
+            "werd.endnote": self._insert_endnote_prompt,
+            "werd.caption": self._insert_caption_prompt,
+            "werd.restrict_edit": lambda: self.set_restrict_editing(not self._read_only_protection),
+            "werd.zoom_in": lambda: self.zoom_slider.setValue(self.zoom_slider.value() + 10),
+            "werd.zoom_out": lambda: self.zoom_slider.setValue(self.zoom_slider.value() - 10),
+            "werd.zoom_100": lambda: self.zoom_slider.setValue(100),
+        }
+
+    def _toggle_drop_cap(self) -> None:
+        self.set_drop_cap(0 if int(self.editor.textCursor().blockFormat().property(0x100000 + 16) or 0) else 3)
+
+    def _toggle_hyphenation(self) -> None:
+        on = bool(self.set_hyphenation_and_tabs(auto_hyphenation=not self._auto_hyphenation)["auto_hyphenation"])
+        self.status_left.setText(
+            tr("Gạch nối từ: Bật", "Hyphenation: ON", "하이픈 넣기: 켜짐", lang=self._lang)
+            if on
+            else tr("Gạch nối từ: Tắt", "Hyphenation: OFF", "하이픈 넣기: 꺼짐", lang=self._lang)
+        )
+
+    def _insert_equation_prompt(self) -> None:
+        if self._read_only:
+            return
+        txt, ok = QInputDialog.getText(
+            self,
+            tr("Chèn công thức", "Insert Equation", "수식 삽입", lang=self._lang),
+            tr("Công thức (ví dụ: a^2 + b^2 = c^2):", "Equation (for example: a^2 + b^2 = c^2):", "수식 (예: a^2 + b^2 = c^2):", lang=self._lang),
+        )
+        if ok and txt.strip():
+            self.insert_equation(txt.strip())
+
     def _on_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "werd.save":
             self.save_document()
         elif cmd_id == "werd.undo":
@@ -4962,10 +5048,12 @@ class WerdMainWindow(OfficeAppMainWindow):
         bf.setProperty(0x100000 + 70, bool(checked))
         cur.setBlockFormat(bf)
         glyph = "☒" if checked else "☐"
-        txt = f"{glyph} {label.strip()}" if str(label or "").strip() else glyph
-        cf = QTextCharFormat()
+        cf = QTextCharFormat(cur.charFormat())
         cf.setFontFamilies(["MS Gothic"])
-        cur.insertText(txt, cf)
+        plain = QTextCharFormat(cur.charFormat())
+        cur.insertText(glyph, cf)
+        if str(label or "").strip():
+            cur.insertText(f" {label.strip()}", plain)
         self.editor.setTextCursor(cur)
         self._on_doc_modified()
         return {"sdt_kind": "checkbox", "sdt_alias": str(alias or "Checkbox").strip(), "sdt_tag": str(tag or "").strip(), "sdt_checked": bool(checked)}

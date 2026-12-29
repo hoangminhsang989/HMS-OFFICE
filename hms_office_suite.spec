@@ -42,8 +42,8 @@ def _make_version_info(exe_stem: str, description: str) -> VSVersionInfo:
     """Build native Windows RT_VERSION (VS_VERSION_INFO) resource matching Office 16 binaries."""
     return VSVersionInfo(
         ffi=FixedFileInfo(
-            filevers=(0, 1, 5, 0),
-            prodvers=(0, 1, 5, 0),
+            filevers=(0, 1, 6, 0),
+            prodvers=(0, 1, 6, 0),
             mask=0x3F,
             flags=0x0,
             OS=0x40004,
@@ -59,12 +59,12 @@ def _make_version_info(exe_stem: str, description: str) -> VSVersionInfo:
                         [
                             StringStruct("CompanyName", "HMS Engineering"),
                             StringStruct("FileDescription", description),
-                            StringStruct("FileVersion", "0.1.5.0"),
+                            StringStruct("FileVersion", "0.1.6.0"),
                             StringStruct("InternalName", exe_stem),
                             StringStruct("LegalCopyright", "Copyright (C) 2026 HMS Engineering"),
                             StringStruct("OriginalFilename", f"{exe_stem}.exe"),
                             StringStruct("ProductName", "HMS-ESUITE"),
-                            StringStruct("ProductVersion", "0.1.5.0"),
+                            StringStruct("ProductVersion", "0.1.6.0"),
                         ],
                     )
                 ]

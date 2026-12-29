@@ -52,15 +52,15 @@ THEME_PALETTES: dict[str, ThemePalette] = {
     "colorful": ThemePalette(
         name="colorful",
         label="Colorful",
-        accent="#107C41",
-        accent_dark="#0B5E31",
-        accent_hover="#185ABD",
-        accent_tint="#E6F2EC",
-        ribbon_header_bg="#107C41",
-        ribbon_header_hover="#0B5E31",
+        accent="#087F5B",
+        accent_dark="#065F44",
+        accent_hover="#0A9A6E",
+        accent_tint="#E0F3EC",
+        ribbon_header_bg="#087F5B",
+        ribbon_header_hover="#065F44",
         ribbon_header_fg="#FFFFFF",
         ribbon_active_tab_bg="#F3F2F1",
-        ribbon_active_tab_fg="#107C41",
+        ribbon_active_tab_fg="#087F5B",
         ribbon_body_bg="#F3F2F1",
         control_bg="#FFFFFF",
         control_border="#D4D4D4",
@@ -69,12 +69,12 @@ THEME_PALETTES: dict[str, ThemePalette] = {
         header_bg="#F3F2F1",
         header_border="#D4D4D4",
         header_text="#323130",
-        header_active_bg="#C5E0D0",
-        header_active_text="#107C41",
+        header_active_bg="#BFE5D8",
+        header_active_text="#087F5B",
         corner_triangle="#8A8A8A",
-        selection_border="#107C41",
-        selection_fill_rgba=(16, 124, 65, 28),
-        fill_preview_border="#107C41",
+        selection_border="#087F5B",
+        selection_fill_rgba=(8, 127, 91, 28),
+        fill_preview_border="#087F5B",
         cell_text="#1F1F1F",
         formula_bg="#FFFFFF",
         formula_border="#D1D1D1",
@@ -89,15 +89,15 @@ THEME_PALETTES: dict[str, ThemePalette] = {
     "white": ThemePalette(
         name="white",
         label="White",
-        accent="#107C41",
-        accent_dark="#0B5E31",
-        accent_hover="#185ABD",
-        accent_tint="#E6F2EC",
+        accent="#087F5B",
+        accent_dark="#065F44",
+        accent_hover="#0A9A6E",
+        accent_tint="#E0F3EC",
         ribbon_header_bg="#FFFFFF",
-        ribbon_header_hover="#E6F2EC",
-        ribbon_header_fg="#107C41",
+        ribbon_header_hover="#E0F3EC",
+        ribbon_header_fg="#087F5B",
         ribbon_active_tab_bg="#F8F8F8",
-        ribbon_active_tab_fg="#107C41",
+        ribbon_active_tab_fg="#087F5B",
         ribbon_body_bg="#F8F8F8",
         control_bg="#FFFFFF",
         control_border="#D4D4D4",
@@ -106,12 +106,12 @@ THEME_PALETTES: dict[str, ThemePalette] = {
         header_bg="#FAFAFA",
         header_border="#D4D4D4",
         header_text="#323130",
-        header_active_bg="#C5E0D0",
-        header_active_text="#107C41",
+        header_active_bg="#BFE5D8",
+        header_active_text="#087F5B",
         corner_triangle="#8A8A8A",
-        selection_border="#107C41",
-        selection_fill_rgba=(16, 124, 65, 24),
-        fill_preview_border="#107C41",
+        selection_border="#087F5B",
+        selection_fill_rgba=(8, 127, 91, 24),
+        fill_preview_border="#087F5B",
         cell_text="#1F1F1F",
         formula_bg="#FFFFFF",
         formula_border="#D1D1D1",
@@ -126,8 +126,8 @@ THEME_PALETTES: dict[str, ThemePalette] = {
     "dark": ThemePalette(
         name="dark",
         label="Dark",
-        accent="#107C41",
-        accent_dark="#0B5E31",
+        accent="#087F5B",
+        accent_dark="#065F44",
         accent_hover="#2D8A56",
         accent_tint="#263B2F",
         ribbon_header_bg="#1F1F1F",
@@ -164,10 +164,10 @@ THEME_PALETTES: dict[str, ThemePalette] = {
 
 _ACTIVE_THEME_NAME: str = "colorful"
 
-EXCEL_GREEN = "#107C41"
-EXCEL_GREEN_DARK = "#0B5E31"
-EXCEL_GREEN_HOVER = "#185ABD"
-EXCEL_GREEN_TINT = "#E6F2EC"
+EXCEL_GREEN = "#087F5B"
+EXCEL_GREEN_DARK = "#065F44"
+EXCEL_GREEN_HOVER = "#0A9A6E"
+EXCEL_GREEN_TINT = "#E0F3EC"
 
 GRID_BG_COLOR = "#FFFFFF"
 GRID_LINE_COLOR = "#D4D4D4"
@@ -175,13 +175,13 @@ GRID_LINE_COLOR = "#D4D4D4"
 HEADER_BG_COLOR = "#F3F2F1"
 HEADER_BORDER_COLOR = "#D4D4D4"
 HEADER_TEXT_COLOR = "#323130"
-HEADER_ACTIVE_BG_COLOR = "#D3E3DC"
-HEADER_ACTIVE_TEXT_COLOR = "#107C41"
+HEADER_ACTIVE_BG_COLOR = "#CFE8DF"
+HEADER_ACTIVE_TEXT_COLOR = "#087F5B"
 CORNER_TRIANGLE_COLOR = "#8A8A8A"
 
-SELECTION_BORDER_COLOR = "#107C41"
-SELECTION_FILL_RGBA = (16, 124, 65, 28)
-FILL_PREVIEW_BORDER_COLOR = "#107C41"
+SELECTION_BORDER_COLOR = "#087F5B"
+SELECTION_FILL_RGBA = (8, 127, 91, 28)
+FILL_PREVIEW_BORDER_COLOR = "#087F5B"
 
 CELL_TEXT_COLOR = "#1F1F1F"
 FORMULA_BAR_BG = "#FFFFFF"
@@ -281,6 +281,26 @@ def selection_fill_qcolor(palette: ThemePalette | None = None) -> QColor:
     """Return translucent Excel selection tint."""
     pal = palette if palette is not None else get_palette()
     return QColor(*pal.selection_fill_rgba)
+
+
+def arrow_qss(pal: ThemePalette, *, tone: str = "") -> str:
+    """Flat arrows for lists and number boxes, in place of the bevelled ones that a styled box gets from Windows."""
+    from hms_excel.spec_loader import resolve_resource_path
+
+    tone = tone or ("light" if pal.name == "dark" else "dark")
+    down, up = (resolve_resource_path(f"resources/icons/ui/arrow_{way}_{tone}.png") for way in ("down", "up"))
+    if down is None or up is None:
+        return ""
+    return (
+        "QComboBox::drop-down, QDateTimeEdit::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 16px; border: none; background: transparent; }"
+        f'QComboBox::down-arrow, QDateTimeEdit::down-arrow {{ image: url("{down.as_posix()}"); width: 10px; height: 10px; }}'
+        "QAbstractSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 16px; border: none; background: transparent; }"
+        "QAbstractSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 16px; border: none; background: transparent; }"
+        f"QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {pal.accent_tint}; }}"
+        f'QAbstractSpinBox::up-arrow {{ image: url("{up.as_posix()}"); width: 10px; height: 10px; }}'
+        f'QAbstractSpinBox::down-arrow {{ image: url("{down.as_posix()}"); width: 10px; height: 10px; }}'
+    )
+
 
 
 def scrollbar_qss(palette: ThemePalette | None = None) -> str:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from PySide6.QtGui import QColor, QFont
 
 from hms_office.branding import AppBrandSpec, get_app_spec
+from hms_office.common.runtime_paths import resolve_resource_path
 
 UI_FONT_FAMILY = "Segoe UI"
 UI_FONT_PT = 9
@@ -132,6 +133,37 @@ def ui_font(pt: int = UI_FONT_PT, bold: bool = False) -> QFont:
     return f
 
 
+
+def arrow_qss(pal: OfficeThemePalette, *, tone: str = "") -> str:
+    """Flat arrows for lists and number boxes, in place of the bevelled ones that a styled box gets from Windows."""
+    tone = tone or ("light" if pal.is_dark else "dark")
+    down, up = (resolve_resource_path(f"resources/icons/ui/arrow_{way}_{tone}.png") for way in ("down", "up"))
+    if down is None or up is None:
+        return ""
+    return (
+        "QComboBox::drop-down, QDateTimeEdit::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 16px; border: none; background: transparent; }"
+        f'QComboBox::down-arrow, QDateTimeEdit::down-arrow {{ image: url("{down.as_posix()}"); width: 10px; height: 10px; }}'
+        "QAbstractSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; width: 16px; border: none; background: transparent; }"
+        "QAbstractSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; width: 16px; border: none; background: transparent; }"
+        f"QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {pal.accent_tint}; }}"
+        f'QAbstractSpinBox::up-arrow {{ image: url("{up.as_posix()}"); width: 10px; height: 10px; }}'
+        f'QAbstractSpinBox::down-arrow {{ image: url("{down.as_posix()}"); width: 10px; height: 10px; }}'
+    )
+
+
+def menu_button_qss(pal: OfficeThemePalette, *, tone: str = "") -> str:
+    """The part of a button that opens its list: a flat arrow, set off by a line only under the mouse."""
+    down = resolve_resource_path(f"resources/icons/ui/arrow_down_{tone or ('light' if pal.is_dark else 'dark')}.png")
+    if down is None:
+        return ""
+    return (
+        'QToolButton[popupMode="1"] { padding-right: 14px; }'
+        "QToolButton::menu-button { width: 13px; border: none; border-left: 1px solid transparent; background: transparent; }"
+        f"QToolButton::menu-button:hover {{ border-left-color: {pal.accent}; }}"
+        f'QToolButton::menu-arrow {{ image: url("{down.as_posix()}"); width: 9px; height: 9px; }}'
+    )
+
+
 def build_global_qss(pal: OfficeThemePalette) -> str:
     """Return clean global stylesheet matching ``pal``."""
     status_checked_fg = pal.text_primary if pal.is_dark else pal.accent
@@ -218,14 +250,14 @@ def build_global_qss(pal: OfficeThemePalette) -> str:
             margin: -4px 0;
             border-radius: 5px;
         }}
-        QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextEdit {{
+        QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit {{
             background-color: {pal.control_bg};
             color: {pal.text_primary};
             border: 1px solid {pal.control_border};
             border-radius: 3px;
             padding: 2px 6px;
         }}
-        QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{
+        QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{
             border: 1px solid {pal.accent};
         }}
         QPushButton {{
@@ -292,7 +324,7 @@ def build_global_qss(pal: OfficeThemePalette) -> str:
             width: 0px;
             height: 0px;
         }}
-    """
+    """ + arrow_qss(pal)
 
 
 def qcolor(hex_str: str) -> QColor:

@@ -7,6 +7,7 @@ import copy
 import json
 from pathlib import Path
 import time
+from collections.abc import Callable
 from typing import Any
 import uuid
 
@@ -49,7 +50,9 @@ from hms_office.common.ribbon_helpers import mount_group_top_combos
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path
 from hms_office.common.theme import ui_font
+from hms_office.ppoint import extras
 from hms_office.ppoint.canvas import SlideCanvasWidget, SlideShowWindow, paint_slide, render_slide_thumbnail_b64, slide_pages, takes_text
+from hms_office.ppoint.extras import PPointExtras
 from hms_office.ppoint.slide_look import share_looks
 
 
@@ -317,7 +320,7 @@ def _new_slide(layout: str = "content", bg_color: str = "#FFFFFF") -> dict[str, 
     }
 
 
-class PPointMainWindow(OfficeAppMainWindow):
+class PPointMainWindow(PPointExtras, OfficeAppMainWindow):
     """HMS-ESHOW slide designer, PDF/PPTX engine, Presenter View & LAN Co-Authoring."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None) -> None:
@@ -363,9 +366,9 @@ class PPointMainWindow(OfficeAppMainWindow):
                         tr("Trang chiếu", "Slides", "슬라이드", lang=lang),
                         (
                             RibbonCommandDef("ppt.new_slide", tr("Slide mới", "New Slide", "새 슬라이드", lang=lang), "new_slide", large=True),
-                            RibbonCommandDef("ppt.dup_slide", tr("Nhân đôi", "Duplicate", "복제", lang=lang), "copy"),
-                            RibbonCommandDef("ppt.cycle_layout", tr("Bố cục", "Layout", "레이아웃", lang=lang), "text_frame"),
-                            RibbonCommandDef("ppt.del_slide", tr("Xóa Slide", "Delete", "삭제", lang=lang), "ink_eraser"),
+                            RibbonCommandDef("ppt.cycle_layout", tr("Bố cục", "Layout", "레이아웃", lang=lang), "slide_layout"),
+                            RibbonCommandDef("ppt.dup_slide", tr("Nhân đôi", "Duplicate", "복제", lang=lang), "duplicate_slide"),
+                            RibbonCommandDef("ppt.del_slide", tr("Xóa Slide", "Delete", "삭제", lang=lang), "delete_slide"),
                         ),
                     ),
                     RibbonGroupDef(
@@ -375,36 +378,44 @@ class PPointMainWindow(OfficeAppMainWindow):
                             RibbonCommandDef("ppt.italic", "", "italic", tooltip=tr("Nghiêng (Ctrl+I)", "Italic (Ctrl+I)", "기울임 (Ctrl+I)", lang=lang)),
                             RibbonCommandDef("ppt.underline", "", "underline", tooltip=tr("Gạch chân (Ctrl+U)", "Underline (Ctrl+U)", "밑줄 (Ctrl+U)", lang=lang)),
                             RibbonCommandDef("ppt.strike", "", "strikethrough", tooltip=tr("Gạch ngang", "Strikethrough", "취소선", lang=lang)),
+                            RibbonCommandDef("ppt.text_shadow", "", "text_shadow", tooltip=tr("Bóng chữ", "Text Shadow", "텍스트 그림자", lang=lang)),
                             RibbonCommandDef("ppt.text_color", "", "font_color", tooltip=tr("Màu chữ", "Color", "글자색", lang=lang)),
-                            RibbonCommandDef("ppt.fill_color", "", "highlight", tooltip=tr("Tô nền", "Fill", "채우기", lang=lang)),
+                            RibbonCommandDef("ppt.fill_color", "", "fill_color", tooltip=tr("Tô nền", "Fill", "채우기", lang=lang)),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Đoạn văn", "Paragraph", "단락", lang=lang),
                         (
-                            RibbonCommandDef("ppt.align_left", tr("Trái", "Left", "왼쪽", lang=lang), "align_left"),
-                            RibbonCommandDef("ppt.align_center", tr("Giữa", "Center", "가운데", lang=lang), "align_center"),
-                            RibbonCommandDef("ppt.align_right", tr("Phải", "Right", "오른쪽", lang=lang), "align_right"),
-                            RibbonCommandDef("ppt.bullets", tr("Hoa thị", "Bullets", "글머리", lang=lang), "bullets"),
+                            RibbonCommandDef("ppt.bullets", "", "bullets", tooltip=tr("Hoa thị", "Bullets", "글머리", lang=lang)),
+                            RibbonCommandDef("ppt.numbering", "", "numbering", tooltip=tr("Đánh số", "Numbering", "번호 매기기", lang=lang)),
+                            RibbonCommandDef("ppt.line_spacing", "", "line_spacing", tooltip=tr("Giãn dòng 1 → 1,5 → 2", "Line spacing 1 → 1.5 → 2", "줄 간격 1 → 1.5 → 2", lang=lang)),
+                            RibbonCommandDef("ppt.align_left", "", "align_left", tooltip=tr("Trái", "Left", "왼쪽", lang=lang)),
+                            RibbonCommandDef("ppt.align_center", "", "align_center", tooltip=tr("Giữa", "Center", "가운데", lang=lang)),
+                            RibbonCommandDef("ppt.align_right", "", "align_right", tooltip=tr("Phải", "Right", "오른쪽", lang=lang)),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Vẽ & Sắp xếp", "Drawing & Arrange", "그리기 및 정렬", lang=lang),
+                        tr("Vẽ", "Drawing", "그리기", lang=lang),
                         (
-                            RibbonCommandDef("ppt.add_textbox", tr("Văn bản", "Text Box", "텍스트", lang=lang), "insert_textbox"),
-                            RibbonCommandDef("ppt.shape_rect", tr("Chữ nhật", "Rect", "사각형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_ellipse", tr("Tròn", "Oval", "원형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_rightArrow", tr("Mũi tên", "Arrow", "화살표", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.bring_front", tr("Đẩy lên", "Front", "앞으로", lang=lang), "align_left"),
-                            RibbonCommandDef("ppt.send_back", tr("Ra sau", "Back", "뒤로", lang=lang), "align_right"),
+                            RibbonCommandDef("ppt.add_textbox", tr("Văn bản", "Text Box", "텍스트", lang=lang), "insert_textbox", large=True),
+                            RibbonCommandDef("ppt.shape_rect", tr("Chữ nhật", "Rect", "사각형", lang=lang), "shape_rect"),
+                            RibbonCommandDef("ppt.shape_ellipse", tr("Tròn", "Oval", "원형", lang=lang), "shape_ellipse"),
+                            RibbonCommandDef("ppt.shape_rightArrow", tr("Mũi tên", "Arrow", "화살표", lang=lang), "shape_arrow"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Sắp xếp", "Arrange", "정렬", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.bring_front", tr("Đẩy lên", "Front", "앞으로", lang=lang), "bring_front"),
+                            RibbonCommandDef("ppt.send_back", tr("Ra sau", "Back", "뒤로", lang=lang), "send_back"),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Chỉnh sửa", "Edit", "편집", lang=lang),
                         (
+                            RibbonCommandDef("ppt.find_replace", tr("Tìm/Thay", "Find/Repl", "찾기/바꾸기", lang=lang), "replace", tooltip=tr("Tìm & Thay thế toàn bài (Ctrl+F / Ctrl+H)", "Find & Replace across slides (Ctrl+F / Ctrl+H)", "전체 슬라이드 찾기/바꾸기 (Ctrl+F / Ctrl+H)", lang=lang)),
                             RibbonCommandDef("ppt.dup_el", tr("Nhân bản", "Duplicate", "복제", lang=lang), "duplicate"),
-                            RibbonCommandDef("ppt.del_el", tr("Xóa khối", "Remove", "삭제", lang=lang), "cut"),
-                            RibbonCommandDef("ppt.find_replace", tr("Tìm/Thay", "Find/Repl", "찾기/바꾸기", lang=lang), "find", tooltip=tr("Tìm & Thay thế toàn bài (Ctrl+F / Ctrl+H)", "Find & Replace across slides (Ctrl+F / Ctrl+H)", "전체 슬라이드 찾기/바꾸기 (Ctrl+F / Ctrl+H)", lang=lang)),
+                            RibbonCommandDef("ppt.del_el", tr("Xóa khối", "Remove", "삭제", lang=lang), "delete"),
                         ),
                     ),
                 ),
@@ -414,42 +425,67 @@ class PPointMainWindow(OfficeAppMainWindow):
                 tr("Chèn", "Insert", "삽입", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Văn bản & Phương tiện", "Text & Media", "텍스트 및 미디어", lang=lang),
+                        tr("Bảng & Ảnh", "Tables & Pictures", "표 및 그림", lang=lang),
                         (
-                            RibbonCommandDef("ppt.add_textbox", tr("Hộp chữ", "Text Box", "텍스트 상자", lang=lang), "insert_textbox", large=True),
-                            RibbonCommandDef("ppt.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
                             RibbonCommandDef("ppt.add_table", tr("Chèn Bảng", "Table", "표", lang=lang), "insert_table", large=True),
-                            RibbonCommandDef("ppt.add_chart", tr("Biểu đồ", "Chart", "차트", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("ppt.hyperlink", tr("Liên kết", "Link", "링크", lang=lang), "lan_share", large=True),
-                            RibbonCommandDef("ppt.header_footer", tr("Chân trang", "Header/Footer", "머리글/바닥글", lang=lang), "numbering", large=True),
+                            RibbonCommandDef("ppt.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Hình khối", "Shapes", "도형", lang=lang),
                         (
-                            RibbonCommandDef("ppt.shape_rect", tr("Chữ nhật", "Rectangle", "직사각형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_roundRect", tr("Bo góc", "Rounded", "모서리 둥근", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_ellipse", tr("Hình tròn", "Circle", "원형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_triangle", tr("Tam giác", "Triangle", "삼각형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_rightArrow", tr("Mũi tên", "Arrow", "화살표", lang=lang), "insert_shape"),
-                            RibbonCommandDef("ppt.shape_star5", tr("Ngôi sao", "Star", "별", lang=lang), "tag_star"),
+                            RibbonCommandDef("ppt.shape_rect", tr("Chữ nhật", "Rect", "사각형", lang=lang), "shape_rect"),
+                            RibbonCommandDef("ppt.shape_roundRect", tr("Bo góc", "Rounded", "모서리 둥근", lang=lang), "shape_round"),
+                            RibbonCommandDef("ppt.shape_ellipse", tr("Tròn", "Oval", "원형", lang=lang), "shape_ellipse"),
+                            RibbonCommandDef("ppt.shape_triangle", tr("Tam giác", "Triangle", "삼각형", lang=lang), "shape_triangle"),
+                            RibbonCommandDef("ppt.shape_rightArrow", tr("Mũi tên", "Arrow", "화살표", lang=lang), "shape_arrow"),
+                            RibbonCommandDef("ppt.shape_star5", tr("Ngôi sao", "Star", "별", lang=lang), "shape_star"),
+                        ),
+                    ),
+                    extras.callout_group(lang),
+                    RibbonGroupDef(
+                        tr("Biểu đồ & Sơ đồ", "Charts & Diagrams", "차트 및 다이어그램", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.add_chart", tr("Biểu đồ", "Chart", "차트", lang=lang), "insert_chart", large=True),
+                            RibbonCommandDef("ppt.org_chart", tr("Sơ đồ tổ chức", "Org Chart", "조직도", lang=lang), "org_chart", large=True),
+                            RibbonCommandDef("ppt.process", tr("Quy trình", "Process", "프로세스", lang=lang), "process", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Văn bản & Liên kết", "Text & Links", "텍스트 및 링크", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.add_textbox", tr("Văn bản", "Text Box", "텍스트", lang=lang), "insert_textbox", large=True),
+                            RibbonCommandDef("ppt.header_footer", tr("Chân trang", "Header/Footer", "머리글/바닥글", lang=lang), "header_footer", large=True),
+                            RibbonCommandDef("ppt.hyperlink", tr("Liên kết", "Link", "링크", lang=lang), "hyperlink", large=True),
                         ),
                     ),
                 ),
             ),
+            extras.text_tab(lang),
             RibbonTabDef(
                 "design",
                 tr("Thiết kế", "Design", "디자인", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Chủ đề & Tỉ lệ", "Themes & Size", "테마 및 크기", lang=lang),
+                        tr("Chủ đề", "Themes", "테마", lang=lang),
                         (
-                            RibbonCommandDef("ppt.theme_light", tr("Chủ đề Sáng", "Light Theme", "밝은 테마", lang=lang), "new_slide", large=True),
-                            RibbonCommandDef("ppt.theme_dark", tr("Chủ đề Tối", "Dark Theme", "어두운 테마", lang=lang), "new_slide", large=True),
-                            RibbonCommandDef("ppt.slide_bg", tr("Màu nền Slide", "Background", "배경 색", lang=lang), "highlight", large=True),
-                            RibbonCommandDef("ppt.slide_gradient", tr("Nền chuyển sắc", "Gradient BG", "그라데이션", lang=lang), "highlight", large=True),
-                            RibbonCommandDef("ppt.apply_all_bg", tr("Áp nền tất cả", "Apply to All", "모두 적용", lang=lang), "margins", large=True),
-                            RibbonCommandDef("ppt.ratio_toggle", "16:9 / 4:3", "margins", large=True),
+                            RibbonCommandDef("ppt.theme_light", tr("Chủ đề Sáng", "Light Theme", "밝은 테마", lang=lang), "theme_light", large=True),
+                            RibbonCommandDef("ppt.theme_dark", tr("Chủ đề Tối", "Dark Theme", "어두운 테마", lang=lang), "theme_dark", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Nền trang chiếu", "Background", "배경", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.slide_bg", tr("Màu nền Slide", "Background", "배경 색", lang=lang), "slide_background", large=True),
+                            RibbonCommandDef("ppt.slide_gradient", tr("Nền chuyển sắc", "Gradient BG", "그라데이션", lang=lang), "gradient", large=True),
+                            extras.pattern_command(lang),
+                            RibbonCommandDef("ppt.apply_all_bg", tr("Áp nền tất cả", "Apply to All", "모두 적용", lang=lang), "apply_all", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Khổ trang chiếu", "Slide Size", "슬라이드 크기", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.ratio_toggle", "16:9 / 4:3", "slide_size", large=True),
                         ),
                     ),
                 ),
@@ -459,12 +495,19 @@ class PPointMainWindow(OfficeAppMainWindow):
                 tr("Chuyển cảnh", "Transitions", "전환", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Hiệu ứng chuyển Slide", "Slide Transition", "화면 전환 효과", lang=lang),
+                        tr("Hiệu ứng chuyển", "Transition", "전환 효과", lang=lang),
                         (
-                            RibbonCommandDef("ppt.trans_none", tr("Không", "None", "없음", lang=lang), "transition"),
-                            RibbonCommandDef("ppt.trans_fade", tr("Mờ dần (Fade)", "Fade", "페이드", lang=lang), "transition", large=True),
-                            RibbonCommandDef("ppt.trans_push", tr("Đẩy (Push)", "Push", "밀기", lang=lang), "transition", large=True),
-                            RibbonCommandDef("ppt.trans_wipe", tr("Quét (Wipe)", "Wipe", "닦아내기", lang=lang), "transition", large=True),
+                            RibbonCommandDef("ppt.trans_none", tr("Không", "None", "없음", lang=lang), "trans_none", large=True),
+                            RibbonCommandDef("ppt.trans_fade", tr("Mờ dần (Fade)", "Fade", "페이드", lang=lang), "trans_fade", large=True),
+                            RibbonCommandDef("ppt.trans_push", tr("Đẩy (Push)", "Push", "밀기", lang=lang), "trans_push", large=True),
+                            RibbonCommandDef("ppt.trans_wipe", tr("Quét (Wipe)", "Wipe", "닦아내기", lang=lang), "trans_wipe", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thời gian", "Timing", "타이밍", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.advance_click", tr("Khi bấm chuột", "On Mouse Click", "클릭할 때", lang=lang), "click_advance", tooltip=tr("Bật hoặc tắt việc bấm chuột để sang trang", "Turns moving on by a click on or off", "클릭 시 다음 슬라이드 켜기/끄기", lang=lang), large=True),
+                            RibbonCommandDef("ppt.advance_after", tr("Tự chuyển sau...", "Advance After...", "자동 전환...", lang=lang), "slide_timer", large=True),
                         ),
                     ),
                 ),
@@ -476,10 +519,10 @@ class PPointMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Hiệu ứng khối chọn", "Object Animation", "개체 애니메이션", lang=lang),
                         (
-                            RibbonCommandDef("ppt.anim_none", tr("Không", "None", "없음", lang=lang), "transition"),
-                            RibbonCommandDef("ppt.anim_fade", tr("Rõ dần (Fade)", "Appear / Fade", "나타내기", lang=lang), "tag_star", large=True),
-                            RibbonCommandDef("ppt.anim_fly", tr("Trượt vào (Fly)", "Fly In", "날아오기", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("ppt.anim_zoom", tr("Phóng to (Zoom)", "Zoom In", "확대", lang=lang), "find", large=True),
+                            RibbonCommandDef("ppt.anim_none", tr("Không", "None", "없음", lang=lang), "anim_none", large=True),
+                            RibbonCommandDef("ppt.anim_fade", tr("Rõ dần (Fade)", "Appear / Fade", "나타내기", lang=lang), "anim_fade", large=True),
+                            RibbonCommandDef("ppt.anim_fly", tr("Trượt vào (Fly)", "Fly In", "날아오기", lang=lang), "anim_fly", large=True),
+                            RibbonCommandDef("ppt.anim_zoom", tr("Phóng to (Zoom)", "Zoom In", "확대", lang=lang), "anim_zoom", large=True),
                         ),
                     ),
                 ),
@@ -491,24 +534,83 @@ class PPointMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Bắt đầu trình chiếu", "Start Slide Show", "쇼 시작", lang=lang),
                         (
-                            RibbonCommandDef("ppt.play_start", tr("Trình chiếu (F5)", "From Start (F5)", "처음부터 (F5)", lang=lang), "slide_show", large=True),
-                            RibbonCommandDef("ppt.play_cur", tr("Từ Slide này", "From Current", "현재부터", lang=lang), "slide_show", large=True),
-                            RibbonCommandDef("ppt.hide_slide", tr("Ẩn Slide", "Hide Slide", "슬라이드 숨기기", lang=lang), "ink_eraser", large=True),
-                            RibbonCommandDef("ppt.export_png", tr("Xuất ảnh PNG", "Export PNG", "PNG 내보내기", lang=lang), "insert_image", large=True),
+                            RibbonCommandDef("ppt.play_start", tr("Trình chiếu F5", "Play F5", "발표 F5", lang=lang), "slide_show", large=True),
+                            RibbonCommandDef("ppt.play_cur", tr("Từ Slide này", "From Current", "현재부터", lang=lang), "play_current", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thiết lập", "Set Up", "설정", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.hide_slide", tr("Ẩn Slide", "Hide Slide", "슬라이드 숨기기", lang=lang), "hide_slide", large=True),
+                            RibbonCommandDef("ppt.loop", tr("Chiếu lặp lại", "Loop", "반복 재생", lang=lang), "slide_loop", tooltip=tr("Hết trang cuối thì chiếu lại từ đầu", "Starts again after the last slide", "마지막 슬라이드 후 다시 시작", lang=lang), large=True),
+                        ),
+                    ),
+                    extras.shows_group(lang),
+                    RibbonGroupDef(
+                        tr("Xuất", "Export", "내보내기", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.export_png", tr("Xuất ảnh PNG", "Export PNG", "PNG 내보내기", lang=lang), "file_image", large=True),
+                            RibbonCommandDef("ppt.export_handout", tr("Bản phát tay", "Handouts", "유인물", lang=lang), "slide_handout", large=True),
                         ),
                     ),
                 ),
             ),
             RibbonTabDef(
+                "format",
+                tr("Định dạng", "Shape Format", "도형 서식", lang=lang),
+                (
+                    RibbonGroupDef(
+                        tr("Tô & Viền", "Fill & Outline", "채우기 및 윤곽선", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.fill_color", tr("Màu nền", "Fill", "채우기", lang=lang), "fill_color", tooltip=tr("Tô nền", "Fill", "채우기", lang=lang), large=True),
+                            RibbonCommandDef("ppt.stroke_color", tr("Màu viền", "Outline", "윤곽선", lang=lang), "stroke_color", large=True),
+                            RibbonCommandDef("ppt.text_color", tr("Màu chữ", "Text Color", "글자색", lang=lang), "font_color", tooltip=tr("Màu chữ", "Color", "글자색", lang=lang), large=True),
+                        ),
+                    ),
+                    extras.effects_group(lang),
+                    RibbonGroupDef(
+                        tr("Thứ tự lớp", "Order", "순서", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.bring_front", tr("Đẩy lên", "Front", "앞으로", lang=lang), "bring_front", large=True),
+                            RibbonCommandDef("ppt.send_back", tr("Ra sau", "Back", "뒤로", lang=lang), "send_back", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Căn trên trang chiếu", "Align to Slide", "슬라이드에 맞춤", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.el_align_left", tr("Sát trái", "Align Left", "왼쪽 맞춤", lang=lang), "obj_left"),
+                            RibbonCommandDef("ppt.el_align_hcenter", tr("Giữa ngang", "Align Center", "가로 가운데", lang=lang), "obj_hcenter"),
+                            RibbonCommandDef("ppt.el_align_right", tr("Sát phải", "Align Right", "오른쪽 맞춤", lang=lang), "obj_right"),
+                            RibbonCommandDef("ppt.el_align_top", tr("Sát trên", "Align Top", "위쪽 맞춤", lang=lang), "obj_top"),
+                            RibbonCommandDef("ppt.el_align_vcenter", tr("Giữa dọc", "Align Middle", "세로 가운데", lang=lang), "obj_vcenter"),
+                            RibbonCommandDef("ppt.el_align_bottom", tr("Sát dưới", "Align Bottom", "아래쪽 맞춤", lang=lang), "obj_bottom"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Lật", "Flip", "대칭", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.flip_h", tr("Lật ngang", "Flip Horizontal", "좌우 대칭", lang=lang), "flip_h"),
+                            RibbonCommandDef("ppt.flip_v", tr("Lật dọc", "Flip Vertical", "상하 대칭", lang=lang), "flip_v"),
+                        ),
+                    ),
+                ),
+            ),
+            extras.objects_tab(lang),
+            RibbonTabDef(
                 "review",
                 tr("Xem lại", "Review", "검토", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Cộng tác & Ghi chú", "Collab & Notes", "협업 및 노트", lang=lang),
+                        tr("Nhận xét", "Comments", "메모", lang=lang),
                         (
+                            RibbonCommandDef("ppt.add_comment", tr("Nhận xét mới", "New Comment", "새 메모", lang=lang), "comment", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Tài liệu", "Document", "문서", lang=lang),
+                        (
+                            RibbonCommandDef("ppt.doc_props", tr("Thuộc tính", "Properties", "속성", lang=lang), "properties", large=True),
                             RibbonCommandDef("ppt.lan_share", tr("Chia sẻ LAN", "LAN Share", "LAN 공유", lang=lang), "lan_share", large=True),
-                            RibbonCommandDef("ppt.toggle_notes", tr("Ghi chú diễn giả", "Speaker Notes", "발표자 노트", lang=lang), "comment", large=True),
-                            RibbonCommandDef("ppt.doc_props", tr("Thuộc tính", "Properties", "속성", lang=lang), "word_count", large=True),
                         ),
                     ),
                 ),
@@ -520,20 +622,23 @@ class PPointMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Chế độ xem", "Presentation Views", "프레젠테이션 보기", lang=lang),
                         (
-                            RibbonCommandDef("ppt.view_normal", tr("Bình thường", "Normal", "기본", lang=lang), "new_slide", large=True),
-                            RibbonCommandDef("ppt.view_sorter", tr("Sắp xếp Slide", "Slide Sorter", "여러 슬라이드", lang=lang), "insert_table", large=True),
+                            RibbonCommandDef("ppt.view_normal", tr("Bình thường", "Normal", "기본", lang=lang), "slide_normal", large=True),
+                            RibbonCommandDef("ppt.view_sorter", tr("Sắp xếp Slide", "Slide Sorter", "여러 슬라이드", lang=lang), "slide_sorter", large=True),
+                            RibbonCommandDef("ppt.toggle_notes", tr("Ghi chú diễn giả", "Speaker Notes", "발표자 노트", lang=lang), "speaker_notes", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Hiện / Ẩn", "Show", "표시", lang=lang),
+                        (
                             RibbonCommandDef("ppt.toggle_grid", tr("Lưới / Dẫn hướng", "Grid / Guides", "눈금 및 안내선", lang=lang), "guides", large=True, checkable=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Căn chỉnh đối tượng", "Align Objects", "개체 맞춤", lang=lang),
+                        tr("Thu phóng", "Zoom", "확대/축소", lang=lang),
                         (
-                            RibbonCommandDef("ppt.el_align_left", tr("Sát trái", "Align Left", "왼쪽 맞춤", lang=lang), "align_left"),
-                            RibbonCommandDef("ppt.el_align_hcenter", tr("Giữa ngang", "Align Center", "가로 가운데", lang=lang), "align_center"),
-                            RibbonCommandDef("ppt.el_align_right", tr("Sát phải", "Align Right", "오른쪽 맞춤", lang=lang), "align_right"),
-                            RibbonCommandDef("ppt.el_align_top", tr("Sát trên", "Align Top", "위쪽 맞춤", lang=lang), "align_left"),
-                            RibbonCommandDef("ppt.el_align_vcenter", tr("Giữa dọc", "Align Middle", "세로 가운데", lang=lang), "align_center"),
-                            RibbonCommandDef("ppt.el_align_bottom", tr("Sát dưới", "Align Bottom", "아래쪽 맞춤", lang=lang), "align_right"),
+                            RibbonCommandDef("ppt.zoom_in", tr("Phóng to", "Zoom In", "확대", lang=lang), "zoom_in"),
+                            RibbonCommandDef("ppt.zoom_out", tr("Thu nhỏ", "Zoom Out", "축소", lang=lang), "zoom_out"),
+                            RibbonCommandDef("ppt.zoom_100", tr("100 %", "100 %", "100 %", lang=lang), "zoom_100"),
                         ),
                     ),
                 ),
@@ -1873,7 +1978,7 @@ class PPointMainWindow(OfficeAppMainWindow):
             "id": f"sl_zoom_{uuid.uuid4().hex[:6]}",
             "bg_color": "#FFFFFF",
             "transition": "fade",
-            "notes": "Summary Zoom overview slide linking to all sections.",
+            "notes": "",
             "layout_type": "titleOnly",
             "elements": elements,
         }
@@ -2870,7 +2975,103 @@ class PPointMainWindow(OfficeAppMainWindow):
                 apply_all=(mode["apply"] == "all"),
             )
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "ppt.text_shadow": self.toggle_element_text_shadow,
+            "ppt.bullets": lambda: self._toggle_list("bullet"),
+            "ppt.numbering": lambda: self._toggle_list("numbered"),
+            "ppt.line_spacing": self._cycle_line_spacing,
+            "ppt.org_chart": self._insert_org_chart_prompt,
+            "ppt.process": self._insert_process_prompt,
+            "ppt.advance_after": self._advance_after_prompt,
+            "ppt.loop": self._toggle_slideshow_loop,
+            "ppt.export_handout": self._export_handout_pdf_dialog,
+            "ppt.flip_h": self.toggle_flip_horizontal,
+            "ppt.flip_v": self.toggle_flip_vertical,
+            "ppt.add_comment": self._add_slide_comment_prompt,
+            "ppt.zoom_in": lambda: self.zoom_slider.setValue(self.zoom_slider.value() + 10),
+            "ppt.zoom_out": lambda: self.zoom_slider.setValue(self.zoom_slider.value() - 10),
+            "ppt.zoom_100": lambda: self.zoom_slider.setValue(100),
+            "ppt.advance_click": self._toggle_advance_on_click,
+        }
+
+    def _toggle_list(self, kind: str) -> None:
+        if self._selected_el is not None:
+            self.set_element_list_kind("" if str(self._selected_el.get("list_kind") or "") == kind else kind)
+
+    def _cycle_line_spacing(self) -> None:
+        if self._selected_el is None:
+            return
+        steps = (1.0, 1.5, 2.0)
+        cur = float(self._selected_el.get("line_spacing") or 1.0)
+        self.set_element_line_spacing(next((s for s in steps if s > cur + 0.01), steps[0]))
+
+    def _toggle_slideshow_loop(self) -> None:
+        on = self.set_slideshow_loop(not bool(self._deck.get("slideshow_loop", False)))
+        self.status_left.setText(
+            tr("Chiếu lặp lại: Bật", "Loop show: ON", "반복 재생: 켜짐", lang=self._lang)
+            if on
+            else tr("Chiếu lặp lại: Tắt", "Loop show: OFF", "반복 재생: 꺼짐", lang=self._lang)
+        )
+
+    def _toggle_advance_on_click(self) -> None:
+        on = self.set_slide_advance_on_click(bool(self._cur_slide().get("disable_advance_on_click", False)))
+        self.status_left.setText(
+            tr("Bấm chuột để sang trang: Bật", "Advance on click: ON", "클릭 시 전환: 켜짐", lang=self._lang)
+            if on
+            else tr("Bấm chuột để sang trang: Tắt", "Advance on click: OFF", "클릭 시 전환: 꺼짐", lang=self._lang)
+        )
+
+    def _advance_after_prompt(self) -> None:
+        if self._read_only:
+            return
+        sec, ok = QInputDialog.getDouble(
+            self,
+            tr("Tự chuyển trang", "Advance Slide", "자동 전환", lang=self._lang),
+            tr("Sang trang sau số giây (0 = không tự chuyển):", "Seconds until the next slide (0 = off):", "다음 슬라이드까지 초 (0 = 끔):", lang=self._lang),
+            float(self._cur_slide().get("advance_after_ms") or 0) / 1000.0,
+            0.0,
+            60.0,
+            1,
+        )
+        if ok:
+            self.set_slide_advance_after_ms(int(round(sec * 1000)))
+            self.prop_adv_sec.blockSignals(True)
+            self.prop_adv_sec.setValue(int(round(sec)))
+            self.prop_adv_sec.blockSignals(False)
+
+    def _ask_lines(self, title: str, label: str, sample: str) -> list[str]:
+        if self._read_only:
+            return []
+        txt, ok = QInputDialog.getMultiLineText(self, title, label, sample)
+        return [ln.strip() for ln in txt.splitlines() if ln.strip()] if ok else []
+
+    def _insert_org_chart_prompt(self) -> None:
+        l = self._lang
+        names = self._ask_lines(
+            tr("Sơ đồ tổ chức", "Org Chart", "조직도", lang=l),
+            tr("Dòng đầu là cấp trên, mỗi dòng sau một bộ phận (nhiều nhất 5):", "First line: the head. Then one unit per line (5 at most):", "첫 줄: 상위 조직. 다음 줄마다 하위 조직 하나 (최대 5개):", lang=l),
+            tr("Ban giám đốc\nKinh doanh\nKỹ thuật\nKế toán", "Management\nSales\nEngineering\nFinance", "경영진\n영업\n기술\n회계", lang=l),
+        )
+        if len(names) >= 2:
+            self.insert_org_chart_diagram(names[0], names[1:])
+
+    def _insert_process_prompt(self) -> None:
+        l = self._lang
+        steps = self._ask_lines(
+            tr("Quy trình", "Process", "프로세스", lang=l),
+            tr("Mỗi dòng một bước (nhiều nhất 6):", "One step per line (6 at most):", "한 줄에 한 단계 (최대 6개):", lang=l),
+            tr("Bước 1\nBước 2\nBước 3", "Step 1\nStep 2\nStep 3", "1단계\n2단계\n3단계", lang=l),
+        )
+        if steps:
+            self.insert_process_diagram(steps)
+
     def _on_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "ppt.save":
             self.save_document()
         elif cmd_id == "ppt.undo":
@@ -2985,12 +3186,6 @@ class PPointMainWindow(OfficeAppMainWindow):
         elif cmd_id == "ppt.align_right" and self._selected_el and not self._read_only:
             self._push_undo_snapshot()
             self._selected_el["align"] = "right"
-            self._on_mutated()
-        elif cmd_id == "ppt.bullets" and self._selected_el and not self._read_only:
-            self._push_undo_snapshot()
-            txt = str(self._selected_el.get("text") or "")
-            lines = [ln if ln.lstrip().startswith("•") else f"• {ln}" for ln in (txt.splitlines() or ["Mục 1"])]
-            self._selected_el["text"] = "\n".join(lines)
             self._on_mutated()
         elif cmd_id == "ppt.bring_front" and self._selected_el and not self._read_only:
             els = self._cur_slide()["elements"]

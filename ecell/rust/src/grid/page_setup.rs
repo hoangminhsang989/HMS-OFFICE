@@ -963,8 +963,15 @@ pub struct HeaderFooterRun {
     pub underline: bool,
     pub double_underline: bool,
     pub strikethrough: bool,
+    #[serde(default)]
+    pub superscript: bool,
+    #[serde(default)]
+    pub subscript: bool,
     pub color_rgb: Option<u32>,
 }
+
+/// Stands for the picture of a section (`&G`) in the text of its runs.
+pub const HEADER_FOOTER_PICTURE_MARK: char = '\u{FFFC}';
 
 impl HeaderFooterRun {
     fn same_style(&self, other: &Self) -> bool {
@@ -975,6 +982,8 @@ impl HeaderFooterRun {
             && self.underline == other.underline
             && self.double_underline == other.double_underline
             && self.strikethrough == other.strikethrough
+            && self.superscript == other.superscript
+            && self.subscript == other.subscript
             && self.color_rgb == other.color_rgb
     }
 }
@@ -1299,7 +1308,26 @@ fn format_single_section(
                     i += 2;
                     continue;
                 }
-                b'X' | b'x' | b'Y' | b'y' | b'O' | b'o' | b'H' | b'h' | b'G' | b'g' => {
+                b'X' | b'x' => {
+                    flush(&mut buf, &mut runs, &style);
+                    style.superscript = !style.superscript;
+                    style.subscript = false;
+                    i += 2;
+                    continue;
+                }
+                b'Y' | b'y' => {
+                    flush(&mut buf, &mut runs, &style);
+                    style.subscript = !style.subscript;
+                    style.superscript = false;
+                    i += 2;
+                    continue;
+                }
+                b'G' | b'g' => {
+                    buf.push(HEADER_FOOTER_PICTURE_MARK);
+                    i += 2;
+                    continue;
+                }
+                b'O' | b'o' | b'H' | b'h' => {
                     i += 2;
                     continue;
                 }
@@ -1353,7 +1381,11 @@ fn format_single_section(
     }
 
     flush(&mut buf, &mut runs, &style);
-    let plain = runs.iter().map(|r| r.text.as_str()).collect();
+    let plain = runs
+        .iter()
+        .flat_map(|r| r.text.chars())
+        .filter(|c| *c != HEADER_FOOTER_PICTURE_MARK)
+        .collect();
     (plain, runs)
 }
 

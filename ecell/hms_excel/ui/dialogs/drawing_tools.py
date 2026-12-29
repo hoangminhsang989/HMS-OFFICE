@@ -140,7 +140,7 @@ def populate_shapes_gallery_menu(
             btn.setToolTip(label)
             btn.setStyleSheet(
                 "QToolButton { background: transparent; border: 1px solid transparent; border-radius: 3px; }"
-                f"QToolButton:hover {{ background: #E6F2EC; border-color: {GRID_LINE_COLOR}; }}"
+                f"QToolButton:hover {{ background: #E0F3EC; border-color: {GRID_LINE_COLOR}; }}"
             )
 
             def _triggered(_checked: bool = False, p: str = preset, lbl: str = label) -> None:

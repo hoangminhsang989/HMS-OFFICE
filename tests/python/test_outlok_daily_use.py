@@ -6,6 +6,7 @@ import base64
 import datetime as dt
 from email import message_from_bytes, policy
 from email.message import EmailMessage
+from email.utils import format_datetime
 import json
 from pathlib import Path
 import re
@@ -794,3 +795,84 @@ def test_reminder_appears_once_and_again_when_asked(win):
 def test_addresses_are_cut_at_the_right_places():
     good, bad = parse_addresses('"A; B" <a@x.vn>;b@x.vn\nHoa')
     assert [a.addr_spec for a in good] == ["a@x.vn", "b@x.vn"] and bad == ["Hoa"]
+
+
+# ── Automatic replies ───────────────────────────────────────────────────────
+
+
+def _today(minutes: int = 5) -> str:
+    return format_datetime(dt.datetime.now(dt.UTC) + dt.timedelta(minutes=minutes))
+
+
+def test_each_person_gets_one_automatic_reply(box):
+    server = Imap({1: _mail("Cũ", mid="<1@x>")})
+    out = Smtp()
+    _account(box, imap=server.port, smtp=out.port)
+    box.sync_imap()
+    box.set_ooo_settings(enabled=True, subject="Tôi nghỉ phép", body="Hẹn thứ Hai")
+    server.mails.update({2: _mail("Báo giá", mid="<2@x>", date=_today()), 3: _mail("Nhắc lại", mid="<3@x>", date=_today())})
+    assert box.sync_imap().answered == 1
+    server.mails[4] = _mail("Nữa", mid="<4@x>", date=_today())
+    assert box.sync_imap().answered == 0
+    [(to, mail)] = out.got
+    assert to == ["an@doitac.vn"] and mail["Subject"] == "Tôi nghỉ phép: Báo giá" and "Hẹn thứ Hai" in mail.get_content()
+    assert mail["Auto-Submitted"] == "auto-replied" and mail["In-Reply-To"] == "<2@x>"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"List-Unsubscribe": "<mailto:x@y.vn>"},
+        {"Auto-Submitted": "auto-replied"},
+        {"Precedence": "bulk"},
+        {"sender": "Tin <no-reply@shop.vn>"},
+        {"sender": f"Tôi <{ME}>"},
+        {"to": "tat-ca@congty.vn"},
+        {"date": "Fri, 01 Dec 2023 08:00:00 +0700"},
+    ],
+)
+def test_robots_lists_and_old_mail_get_no_automatic_reply(box, headers):
+    server = Imap({1: _mail("Cũ", mid="<1@x>")})
+    out = Smtp()
+    _account(box, imap=server.port, smtp=out.port)
+    box.sync_imap()
+    box.set_ooo_settings(enabled=True, subject="Nghỉ", body="Hẹn")
+    server.mails[2] = _mail("Mới", mid="<2@x>", **{"date": _today(), **headers})
+    got = box.sync_imap()
+    assert got.new == 1 and got.answered == 0 and out.got == []
+
+
+def test_automatic_replies_stop_after_the_last_day_and_when_switched_off(box):
+    server = Imap({1: _mail("Cũ", mid="<1@x>")})
+    out = Smtp()
+    _account(box, imap=server.port, smtp=out.port)
+    box.sync_imap()
+    box.set_ooo_settings(enabled=True, subject="Nghỉ", body="Hẹn", until=(dt.date.today() - dt.timedelta(days=1)).isoformat())
+    server.mails[2] = _mail("Mới", mid="<2@x>", date=_today())
+    box.sync_imap()
+    box.set_ooo_settings(enabled=False, subject="Nghỉ", body="Hẹn")
+    server.mails[3] = _mail("Mới nữa", mid="<3@x>", date=_today())
+    box.sync_imap()
+    assert out.got == [] and len(_all(box)) == 3
+
+
+def test_a_reply_that_fails_does_not_lose_the_mail(box):
+    server = Imap({1: _mail("Cũ", mid="<1@x>")})
+    out = Smtp(refuse=("an@doitac.vn",))
+    _account(box, imap=server.port, smtp=out.port)
+    box.sync_imap()
+    box.set_ooo_settings(enabled=True, subject="Nghỉ", body="Hẹn")
+    server.mails[2] = _mail("Mới", mid="<2@x>", date=_today())
+    got = box.sync_imap()
+    assert (got.new, got.answered) == (1, 0) and box.get_ooo_settings()["answered"] == []
+
+
+def test_a_sender_that_cannot_be_answered_does_not_stop_the_others(box):
+    server = Imap({1: _mail("Cũ", mid="<1@x>")})
+    out = Smtp()
+    _account(box, imap=server.port, smtp=out.port)
+    box.sync_imap()
+    box.set_ooo_settings(enabled=True, subject="Nghỉ", body="Hẹn")
+    server.mails.update({2: _mail("Hỏng", mid="<2@x>", sender="chi-co-ten", date=_today()), 3: _mail("Tốt", mid="<3@x>", date=_today())})
+    assert box.sync_imap().answered == 1
+    assert [to for to, _mail_sent in out.got] == [["an@doitac.vn"]]

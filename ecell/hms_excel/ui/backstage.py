@@ -920,6 +920,8 @@ class BackstageView(QWidget):
                 (tr("In các trang tính đang chọn", "Print Active Sheets", "활성 시트 인쇄", lang=l), "active"),
                 (tr("In toàn bộ sổ tính", "Print Entire Workbook", "전체 통합 문서 인쇄", lang=l), "workbook"),
                 (tr("In vùng đang chọn", "Print Selection", "선택 영역 인쇄", lang=l), "selection"),
+                (tr("In bảng đang chọn", "Print Selected Table", "선택한 표 인쇄", lang=l), "table"),
+                (tr("In biểu đồ đang chọn", "Print Selected Chart", "선택한 차트 인쇄", lang=l), "chart"),
             ],
         )
         self._reg_tr(self._reg_print_what_items)
@@ -928,6 +930,11 @@ class BackstageView(QWidget):
 
         pages_row = QHBoxLayout()
         pages_row.setSpacing(6)
+        self.print_ignore_area_chk = QCheckBox("", cfg_card)
+        self._reg_tr(lambda l: self.print_ignore_area_chk.setText(tr("Bỏ qua vùng in", "Ignore Print Area", "인쇄 영역 무시", lang=l)))
+        self.print_ignore_area_chk.toggled.connect(lambda on: self.print_preview_widget.set_ignore_print_area(on))
+        cfg_form.addRow("", self.print_ignore_area_chk)
+
         self.print_from_spin = QSpinBox(cfg_card)
         self.print_from_spin.setRange(0, 99999)
         self.print_from_spin.setFixedWidth(104)
@@ -1080,6 +1087,20 @@ class BackstageView(QWidget):
 
     def _on_printer_combo_changed(self, _idx: int) -> None:
         self._update_printer_status()
+
+    def offer_print_objects(self, chart_id: int | None) -> None:
+        """Let the table with the active cell and the chart in use be printed alone, where there are such."""
+        self.print_preview_widget.set_chart(chart_id)
+        there = {"table": self._bridge.get_table_at(*self._bridge.active_cell()) is not None, "chart": chart_id is not None}
+        model = self.print_what_combo.model()
+        for key, usable in there.items():
+            idx = self.print_what_combo.findData(key)
+            model.item(idx).setEnabled(usable)
+            if not usable and self.print_what_combo.currentIndex() == idx:
+                self.print_what_combo.setCurrentIndex(self.print_what_combo.findData("active"))
+        # Excel offers the chart first when one is selected.
+        if chart_id is not None:
+            self.print_what_combo.setCurrentIndex(self.print_what_combo.findData("chart"))
 
     def _on_print_what_changed(self, _idx: int) -> None:
         mode = str(self.print_what_combo.currentData() or "active")

@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer script for HMS-ECELL Windows x64
 #define MyAppName "HMS-ECELL"
-#define MyAppVersion "0.1.5"
+#define MyAppVersion "0.1.6"
 #define MyAppPublisher "HMS Engineering"
 #define MyAppExeName "hms-ecell.exe"
 
@@ -9,11 +9,11 @@ AppId={{8D4F62C3-2E4D-4E5A-9B01-7A42F911C0A1}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=0.1.5.0
+VersionInfoVersion=0.1.6.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=HMS-ECELL Spreadsheet Engine Setup
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=0.1.5.0
+VersionInfoProductVersion=0.1.6.0
 VersionInfoCopyright=Copyright (C) 2026 HMS Engineering
 DefaultDirName={autopf}\HMS-ECELL
 DefaultGroupName=HMS-ECELL

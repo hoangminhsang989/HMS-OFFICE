@@ -1146,6 +1146,11 @@ class ExcelMainWindow(QMainWindow):
             menu,
             (
                 (tr("Đặt vùng in", "Set Print Area", "인쇄 영역 설정", lang=l), self._cmd_layout_print_area),
+                *(
+                    ((tr("Thêm vào vùng in", "Add to Print Area", "인쇄 영역에 추가", lang=l), lambda: self._cmd_layout_print_area(add=True)),)
+                    if self.bridge.get_print_area()
+                    else ()
+                ),
                 (tr("Xóa vùng in", "Clear Print Area", "인쇄 영역 지우기", lang=l), self._cmd_clear_print_area),
             ),
         )
@@ -1596,6 +1601,7 @@ class ExcelMainWindow(QMainWindow):
             ("Ctrl+N", self.new_workbook),
             ("Ctrl+O", self.open_file_dialog),
             ("Ctrl+P", lambda: self.open_backstage("Print")),
+            ("Ctrl+F2", lambda: self.open_backstage("Print")),
             ("Ctrl+S", self._cmd_save),
             ("Ctrl+Shift+S", self.save_file_as_dialog),
             ("Ctrl+Shift+U", self.formula_bar.toggle_expanded),
@@ -2166,6 +2172,8 @@ class ExcelMainWindow(QMainWindow):
         self.backstage.set_autorecover_prefs(
             self._autorecover_enabled, self._autorecover_interval_min
         )
+        chart = self._selected_chart()
+        self.backstage.offer_print_objects(None if chart is None else int(chart["id"]))
         self.backstage.select_section(section)
         self.workspace_stack.setCurrentWidget(self.backstage)
         self.status_bar.setVisible(False)
@@ -6426,10 +6434,11 @@ class ExcelMainWindow(QMainWindow):
     def open_page_setup_dialog(self, initial_tab: str = "page") -> PageSetupDialog | None:
         self._dismiss_inline_editor()
         self._close_stale_widget("_page_setup_dialog")
-        dlg = _dialogs().PageSetupDialog(self.bridge, parent=self)
+        dlg = _dialogs().PageSetupDialog(self.bridge, parent=self, lang=self._lang)
         tab_map = {"page": 0, "margins": 1, "header": 2, "sheet": 3}
         dlg.tabs.setCurrentIndex(tab_map.get(initial_tab.lower(), 0))
         dlg.print_preview_requested.connect(self.open_print_preview_dialog)
+        dlg.print_requested.connect(lambda: self.open_backstage("Print"))
         dlg.accepted.connect(lambda: self.status_bar.set_notice("Updated page setup"))
         return self._attach_dialog("_page_setup_dialog", dlg)
 
@@ -6503,15 +6512,16 @@ class ExcelMainWindow(QMainWindow):
         nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "a4"
         self._set_page_setup_and_notify({"paper_size": nxt}, f"Paper size: {nxt.upper()}")
 
-    def _cmd_layout_print_area(self) -> None:
-        sel = self.bridge.selection_range()
-        a1 = (
-            coord_to_a1(sel[0], sel[1])
-            if (sel[0], sel[1]) == (sel[2], sel[3])
-            else f"{coord_to_a1(sel[0], sel[1])}:{coord_to_a1(sel[2], sel[3])}"
+    def _cmd_layout_print_area(self, *, add: bool = False) -> None:
+        """Print what is selected, with ``add`` besides the areas that are printed already."""
+        areas = list(self.bridge.get_print_area()) if add else []
+        areas += [tuple(sel) for sel in self.bridge.selection_ranges() if tuple(sel) not in areas]
+        a1 = ", ".join(
+            coord_to_a1(r0, c0) if (r0, c0) == (r1, c1) else f"{coord_to_a1(r0, c0)}:{coord_to_a1(r1, c1)}"
+            for r0, c0, r1, c1 in areas
         )
         try:
-            self.bridge.set_print_area(a1)
+            self.bridge.set_print_area(areas)
             self.status_bar.set_notice(f"Print Area set to {a1}")
         except ValueError as exc:
             self.status_bar.set_notice(str(exc))

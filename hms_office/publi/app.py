@@ -68,7 +68,8 @@ from hms_office.common.printing import DrawnPages, PrintJob, PrintPages, without
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path
-from hms_office.publi import pictures
+from hms_office.publi import extras, pictures
+from hms_office.publi.extras import PubliExtras
 from hms_office.publi.pictures import picture
 from hms_office.publi.text_flow import UNITS, flow_texts, frame_font, lay_out
 
@@ -567,7 +568,7 @@ def paint_publication_page(
 
         is_locked = bool(f.get("locked", False))
         if selected_id and str(f.get("id")) == selected_id:
-            sel_col = QColor("#D97706") if is_locked else QColor("#077568")
+            sel_col = QColor("#D97706") if is_locked else QColor("#5C7C0A")
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(sel_col, 0.7, Qt.PenStyle.DashLine))
             p.drawRect(r)
@@ -881,7 +882,7 @@ class PubliCanvasWidget(QWidget):
             self.update()
 
 
-class PubliMainWindow(OfficeAppMainWindow):
+class PubliMainWindow(PubliExtras, OfficeAppMainWindow):
     """HMS-EPRINT desktop publisher window with DTP canvas, templates, SVG/PDF export & LAN co-edit."""
 
     def __init__(self, runtime_paths: SuiteRuntimePaths | None = None) -> None:
@@ -928,32 +929,39 @@ class PubliMainWindow(OfficeAppMainWindow):
                 tr("Trang chủ", "Home", "홈", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Trang & Khung", "Pages & Frames", "페이지 및 개체", lang=lang),
+                        tr("Trang", "Pages", "페이지", lang=lang),
                         (
                             RibbonCommandDef("pub.add_page", tr("Thêm Trang", "Add Page", "페이지 추가", lang=lang), "new_page", large=True),
-                            RibbonCommandDef("pub.add_text", tr("Khung Chữ", "Text Frame", "텍스트 상자", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("pub.add_rect", tr("Hình Khối", "Shape", "도형", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("pub.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
+                            RibbonCommandDef("pub.dup_page", tr("Nhân đôi trang", "Duplicate Page", "페이지 복제", lang=lang), "duplicate_page", large=True),
+                            RibbonCommandDef("pub.del_page", tr("Xóa trang", "Delete Page", "페이지 삭제", lang=lang), "delete_page", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Sắp xếp & Khung", "Arrange", "정렬", lang=lang),
+                        tr("Đối tượng", "Objects", "개체", lang=lang),
                         (
-                            RibbonCommandDef("pub.bring_front", tr("Lên trên", "Bring Front", "맨 앞으로", lang=lang), "align_left"),
-                            RibbonCommandDef("pub.send_back", tr("Ra sau", "Send Back", "맨 뒤로", lang=lang), "align_right"),
-                            RibbonCommandDef("pub.master_pin", tr("Ghim Master", "Pin Master", "마스터 고정", lang=lang), "tag_star"),
-                            RibbonCommandDef("pub.link_next", tr("Nối chữ", "Link Text", "텍스트 연결", lang=lang), "reply"),
+                            RibbonCommandDef("pub.add_text", tr("Khung Chữ", "Text Frame", "텍스트 상자", lang=lang), "text_frame", large=True),
+                            RibbonCommandDef("pub.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
+                            RibbonCommandDef("pub.add_rect", tr("Hình Khối", "Shape", "도형", lang=lang), "insert_shape", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Khung chọn", "Selected Frame", "선택한 프레임", lang=lang),
+                        (
+                            RibbonCommandDef("pub.bring_front", tr("Lên trên", "Bring Front", "맨 앞으로", lang=lang), "bring_front"),
+                            RibbonCommandDef("pub.send_back", tr("Ra sau", "Send Back", "맨 뒤로", lang=lang), "send_back"),
                             RibbonCommandDef("pub.dup_frame", tr("Nhân bản", "Duplicate", "복제", lang=lang), "duplicate"),
-                            RibbonCommandDef("pub.del_frame", tr("Xóa khối", "Delete", "삭제", lang=lang), "cut"),
+                            RibbonCommandDef("pub.del_frame", tr("Xóa khối", "Delete", "삭제", lang=lang), "delete"),
+                            RibbonCommandDef("pub.link_next", tr("Nối chữ", "Link Text", "텍스트 연결", lang=lang), "link_text"),
+                            RibbonCommandDef("pub.master_pin", tr("Ghim Master", "Pin Master", "마스터 고정", lang=lang), "pin"),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Xuất bản & LAN", "Export & Share", "내보내기 및 공유", lang=lang),
                         (
-                            RibbonCommandDef("pub.export_svg", tr("Xuất SVG", "Export SVG", "SVG 내보내기", lang=lang), "export_pdf", large=True),
-                            RibbonCommandDef("pub.export_png", tr("Xuất PNG", "Export PNG", "PNG 내보내기", lang=lang), "insert_image", large=True),
                             RibbonCommandDef("pub.export_pdf", tr("Xuất PDF In", "Print PDF", "인쇄용 PDF", lang=lang), "export_pdf", large=True),
-                            RibbonCommandDef("pub.lan_share", tr("Chia sẻ LAN", "LAN Share", "LAN 공유", lang=lang), "lan_share", large=True),
+                            RibbonCommandDef("pub.export_svg", tr("Xuất SVG", "Export SVG", "SVG 내보내기", lang=lang), "file_vector"),
+                            RibbonCommandDef("pub.export_png", tr("Xuất PNG", "Export PNG", "PNG 내보내기", lang=lang), "file_image"),
+                            RibbonCommandDef("pub.lan_share", tr("Chia sẻ LAN", "LAN Share", "LAN 공유", lang=lang), "lan_share"),
                         ),
                     ),
                 ),
@@ -963,41 +971,100 @@ class PubliMainWindow(OfficeAppMainWindow):
                 tr("Chèn", "Insert", "삽입", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Trang & Hình khối", "Pages & Shapes", "페이지 및 도형", lang=lang),
+                        tr("Văn bản & Bảng", "Text & Tables", "텍스트 및 표", lang=lang),
                         (
                             RibbonCommandDef("pub.add_text", tr("Khung Chữ", "Text Frame", "텍스트 상자", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("pub.add_rect", tr("Khối Màu", "Color Box", "색상 상자", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("pub.add_ellipse", tr("Hình Tròn", "Ellipse", "원형", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("pub.add_line", tr("Đường Kẻ", "Line", "선", lang=lang), "margins", large=True),
-                            RibbonCommandDef("pub.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
-                            RibbonCommandDef("pub.add_page_num", tr("Số trang", "Page No.", "페이지 번호", lang=lang), "numbering", large=True),
+                            RibbonCommandDef("pub.add_table", tr("Bảng", "Table", "표", lang=lang), "insert_table", large=True),
+                            RibbonCommandDef("pub.add_page_num", tr("Số trang", "Page No.", "페이지 번호", lang=lang), "page_number", large=True),
                         ),
                     ),
+                    RibbonGroupDef(
+                        tr("Hình ảnh & Hình khối", "Pictures & Shapes", "그림 및 도형", lang=lang),
+                        (
+                            RibbonCommandDef("pub.add_image", tr("Chèn Ảnh", "Picture", "그림", lang=lang), "insert_image", large=True),
+                            RibbonCommandDef("pub.add_rect", tr("Hình Khối", "Shape", "도형", lang=lang), "shape_rect"),
+                            RibbonCommandDef("pub.add_ellipse", tr("Hình Tròn", "Ellipse", "원형", lang=lang), "shape_ellipse"),
+                            RibbonCommandDef("pub.add_line", tr("Đường Kẻ", "Line", "선", lang=lang), "shape_line"),
+                        ),
+                    ),
+                    extras.shape_group(lang),
+                    RibbonGroupDef(
+                        tr("Mã quét", "Codes", "코드", lang=lang),
+                        (
+                            RibbonCommandDef("pub.add_qr", tr("Mã QR", "QR Code", "QR 코드", lang=lang), "qr_code", large=True),
+                            RibbonCommandDef("pub.add_barcode", tr("Mã vạch", "Barcode", "바코드", lang=lang), "barcode", large=True),
+                        ),
+                    ),
+                    extras.parts_group(lang),
                 ),
             ),
+            extras.text_tab(lang),
             RibbonTabDef(
                 "page_design",
                 tr("Thiết kế trang", "Page Design", "페이지 디자인", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Khổ giấy & Hướng", "Size & Orientation", "크기 및 방향", lang=lang),
+                        tr("Khổ giấy", "Page Size", "페이지 크기", lang=lang),
                         (
-                            RibbonCommandDef("pub.size_a4", "A4 (210×297)", "margins", large=True),
-                            RibbonCommandDef("pub.size_a5", "A5 (148×210)", "margins", large=True),
-                            RibbonCommandDef("pub.size_card", tr("Danh thiếp", "Biz Card", "명함", lang=lang), "insert_shape", large=True),
-                            RibbonCommandDef("pub.orient_toggle", tr("Xoay Ngang/Dọc", "Orientation", "방향 전환", lang=lang), "margins", large=True),
-                            RibbonCommandDef("pub.cols_cycle", tr("Chia cột", "Columns", "단 나누기", lang=lang), "guides", large=True),
-                            RibbonCommandDef("pub.page_bg", tr("Nền trang", "Page BG", "페이지 배경", lang=lang), "highlight", large=True),
+                            RibbonCommandDef("pub.size_a4", "A4 (210×297)", "paper_a4", large=True),
+                            RibbonCommandDef("pub.size_a5", "A5 (148×210)", "paper_a5", large=True),
+                            RibbonCommandDef("pub.size_card", tr("Danh thiếp", "Biz Card", "명함", lang=lang), "business_card", large=True),
+                            RibbonCommandDef("pub.orient_toggle", tr("Xoay Ngang/Dọc", "Orientation", "방향 전환", lang=lang), "orientation", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("In ấn & Bleed", "Print & Bleed", "인쇄 및 도련", lang=lang),
+                        tr("Bố cục trang", "Page Layout", "페이지 레이아웃", lang=lang),
                         (
-                            RibbonCommandDef("pub.guides", tr("Lưới / Bleed", "Guides/Bleed", "안내선/도련", lang=lang), "guides", large=True, checkable=True),
-                            RibbonCommandDef("pub.snap_grid", tr("Bám lưới 5mm", "Snap 5mm", "5mm 맞춤", lang=lang), "insert_table", large=True, checkable=True),
-                            RibbonCommandDef("pub.crop", tr("Dấu cắt góc", "Crop Marks", "재단선", lang=lang), "bleed_marks", large=True, checkable=True),
+                            RibbonCommandDef("pub.cols_cycle", tr("Chia cột", "Columns", "단 나누기", lang=lang), "columns", large=True),
+                            RibbonCommandDef("pub.page_bg", tr("Nền trang", "Page BG", "페이지 배경", lang=lang), "fill_color", large=True),
                             RibbonCommandDef("pub.edit_master", tr("Trang Master", "Master Page", "마스터 페이지", lang=lang), "master_page", large=True, checkable=True),
-                            RibbonCommandDef("pub.preflight", tr("Kiểm tra in", "Preflight", "인쇄 점검", lang=lang), "word_count", large=True),
+                        ),
+                    ),
+                    extras.template_group(lang),
+                    extras.press_group(lang),
+                ),
+            ),
+            extras.mailings_tab(lang),
+            RibbonTabDef(
+                "arrange",
+                tr("Sắp xếp", "Arrange", "정렬", lang=lang),
+                (
+                    RibbonGroupDef(
+                        tr("Thứ tự lớp", "Order", "순서", lang=lang),
+                        (
+                            RibbonCommandDef("pub.bring_front", tr("Lên trên", "Bring Front", "맨 앞으로", lang=lang), "bring_front", large=True),
+                            RibbonCommandDef("pub.send_back", tr("Ra sau", "Send Back", "맨 뒤로", lang=lang), "send_back", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Căn trên trang", "Align to Page", "페이지에 맞춤", lang=lang),
+                        (
+                            RibbonCommandDef("pub.align_left_page", tr("Sát trái", "Left", "왼쪽", lang=lang), "obj_left"),
+                            RibbonCommandDef("pub.center_h", tr("Giữa ngang", "Center", "가로 가운데", lang=lang), "obj_hcenter"),
+                            RibbonCommandDef("pub.align_right_page", tr("Sát phải", "Right", "오른쪽", lang=lang), "obj_right"),
+                            RibbonCommandDef("pub.center_v", tr("Giữa dọc", "Middle", "세로 가운데", lang=lang), "obj_vcenter"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Lật", "Flip", "대칭", lang=lang),
+                        (
+                            RibbonCommandDef("pub.flip_h", tr("Lật ngang", "Flip Horizontal", "좌우 대칭", lang=lang), "flip_h"),
+                            RibbonCommandDef("pub.flip_v", tr("Lật dọc", "Flip Vertical", "상하 대칭", lang=lang), "flip_v"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Màu của khung", "Frame Colors", "프레임 색", lang=lang),
+                        (
+                            RibbonCommandDef("pub.frame_fill", tr("Nền", "Fill", "채우기", lang=lang), "fill_color"),
+                            RibbonCommandDef("pub.frame_gradient", tr("Chuyển sắc", "Gradient", "그라데이션", lang=lang), "gradient"),
+                            RibbonCommandDef("pub.frame_stroke", tr("Viền", "Outline", "윤곽선", lang=lang), "stroke_color"),
+                            RibbonCommandDef("pub.frame_text", tr("Chữ", "Text", "글자", lang=lang), "font_color"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Bảo vệ", "Protect", "보호", lang=lang),
+                        (
+                            RibbonCommandDef("pub.lock_frame", tr("Khóa khung", "Lock Frame", "프레임 잠금", lang=lang), "lock", tooltip=tr("Khóa vị trí và cỡ; bấm lại để mở", "Locks place and size; press again to unlock", "위치와 크기 잠금; 다시 누르면 해제", lang=lang), large=True),
                         ),
                     ),
                 ),
@@ -1007,13 +1074,27 @@ class PubliMainWindow(OfficeAppMainWindow):
                 tr("Hiển thị", "View", "보기", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Hiển thị Chế bản", "Print Guides", "안내선 보기", lang=lang),
+                        tr("Hiện", "Show", "표시", lang=lang),
                         (
-                            RibbonCommandDef("pub.guides", tr("Lưới Bleed", "Guides", "안내선", lang=lang), "guides", large=True, checkable=True),
-                            RibbonCommandDef("pub.snap_grid", tr("Bám lưới 5mm", "Snap 5mm", "5mm 맞춤", lang=lang), "insert_table", large=True, checkable=True),
+                            RibbonCommandDef("pub.guides", tr("Lưới / Bleed", "Guides/Bleed", "안내선/도련", lang=lang), "guides", large=True, checkable=True),
+                            RibbonCommandDef("pub.snap_grid", tr("Bám lưới 5mm", "Snap 5mm", "5mm 맞춤", lang=lang), "snap_grid", large=True, checkable=True),
                             RibbonCommandDef("pub.crop", tr("Dấu cắt góc", "Crop Marks", "재단선", lang=lang), "bleed_marks", large=True, checkable=True),
-                            RibbonCommandDef("pub.edit_master", tr("Sửa Master", "Edit Master", "마스터 편집", lang=lang), "master_page", large=True, checkable=True),
-                            RibbonCommandDef("pub.preflight", tr("Kiểm tra in", "Preflight", "인쇄 점검", lang=lang), "word_count", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Đường dẫn riêng", "Own Guides", "사용자 안내선", lang=lang),
+                        (
+                            RibbonCommandDef("pub.add_guide_v", tr("Dẫn dọc", "Vertical", "세로", lang=lang), "guide_v"),
+                            RibbonCommandDef("pub.add_guide_h", tr("Dẫn ngang", "Horizontal", "가로", lang=lang), "guide_h"),
+                            RibbonCommandDef("pub.clear_guides", tr("Xóa đường dẫn", "Clear", "지우기", lang=lang), "guides_clear"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thu phóng", "Zoom", "확대/축소", lang=lang),
+                        (
+                            RibbonCommandDef("pub.zoom_in", tr("Phóng to", "Zoom In", "확대", lang=lang), "zoom_in"),
+                            RibbonCommandDef("pub.zoom_out", tr("Thu nhỏ", "Zoom Out", "축소", lang=lang), "zoom_out"),
+                            RibbonCommandDef("pub.zoom_100", tr("100 %", "100 %", "100 %", lang=lang), "zoom_100"),
                         ),
                     ),
                 ),
@@ -3300,12 +3381,73 @@ class PubliMainWindow(OfficeAppMainWindow):
         self._on_mutated()
 
     def _on_mutated(self) -> None:
+        for number, page in enumerate(self._pub_doc.get("pages") or [], 1):  # Files need both, and templates make bare pages
+            page.setdefault("id", f"pg_{uuid.uuid4().hex[:8]}")
+            page.setdefault("name", tr(f"Trang {number}", f"Page {number}", f"페이지 {number}", lang=self._lang))
         self.set_dirty(True)
         self._refresh_all()
         if (self._lan_hub is not None or self._lan_client is not None) and not self._read_only:
             self.broadcast_lan_change({"type": "pub_sync", "doc": self._pub_doc})
 
+    def _ribbon_actions(self) -> dict[str, Callable[[], object]]:
+        """Buttons that call one function each; the longer ones are in the command function below."""
+        return {
+            **self._extra_actions(),
+            "pub.dup_page": self._duplicate_current_page,
+            "pub.del_page": self._delete_current_page,
+            "pub.add_table": lambda: self.insert_table_frame(3, 3),
+            "pub.add_qr": self._insert_qr_prompt,
+            "pub.add_barcode": self._insert_barcode_prompt,
+            "pub.flip_h": self.toggle_frame_flip_h,
+            "pub.flip_v": self.toggle_frame_flip_v,
+            "pub.frame_fill": self._pick_frame_fill,
+            "pub.frame_gradient": self._pick_frame_gradient,
+            "pub.frame_stroke": self._pick_frame_stroke_color,
+            "pub.frame_text": self._pick_frame_text_color,
+            "pub.lock_frame": self.toggle_frame_locked,
+            "pub.add_guide_v": lambda: self._add_guide_prompt("x"),
+            "pub.add_guide_h": lambda: self._add_guide_prompt("y"),
+            "pub.clear_guides": self.clear_custom_guides,
+            "pub.zoom_in": lambda: self.zoom_slider.setValue(self.zoom_slider.value() + 10),
+            "pub.zoom_out": lambda: self.zoom_slider.setValue(self.zoom_slider.value() - 10),
+            "pub.zoom_100": lambda: self.zoom_slider.setValue(100),
+        }
+
+    def _ask_code_text(self, title: str, label: str) -> str:
+        if self._read_only:
+            return ""
+        txt, ok = QInputDialog.getText(self, title, label)
+        return txt.strip() if ok else ""
+
+    def _insert_qr_prompt(self) -> None:
+        l = self._lang
+        data = self._ask_code_text(tr("Chèn mã QR", "Insert QR Code", "QR 코드 삽입", lang=l), tr("Nội dung hoặc địa chỉ web:", "Text or web address:", "텍스트 또는 웹 주소:", lang=l))
+        if data:
+            self.insert_qr_frame(data)
+
+    def _insert_barcode_prompt(self) -> None:
+        l = self._lang
+        data = self._ask_code_text(tr("Chèn mã vạch", "Insert Barcode", "바코드 삽입", lang=l), tr("Mã (chữ không dấu, số, - . $ / + %):", "Code (letters, digits, - . $ / + %):", "코드 (영문, 숫자, - . $ / + %):", lang=l))
+        if data:
+            self.insert_barcode_frame(data)
+
+    def _add_guide_prompt(self, axis: str) -> None:
+        if self._read_only:
+            return
+        l = self._lang
+        label, size = (
+            (tr("Vị trí đường dẫn dọc X (mm):", "Vertical guide X (mm):", "세로 안내선 X (mm):", lang=l), float(self._pub_doc.get("width_mm", 210.0)))
+            if axis == "x"
+            else (tr("Vị trí đường dẫn ngang Y (mm):", "Horizontal guide Y (mm):", "가로 안내선 Y (mm):", lang=l), float(self._pub_doc.get("height_mm", 297.0)))
+        )
+        v, ok = QInputDialog.getDouble(self, "HMS-EPRINT", label, size * 0.5, 1.0, max(1.0, size - 1.0), 1)
+        if ok:
+            self.add_custom_guide(axis, v)
+
     def _on_command(self, cmd_id: str) -> None:
+        if (action := self._ribbon_actions().get(cmd_id)) is not None:
+            action()
+            return
         if cmd_id == "pub.save":
             self.save_document()
         elif cmd_id == "pub.undo":

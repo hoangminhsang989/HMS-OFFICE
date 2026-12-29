@@ -226,7 +226,7 @@ def _tile_stylesheet(name: str, patch: dict[str, Any]) -> str:
         f"QToolButton {{ background-color: {bg_hex}; color: {fg_hex}; font-weight: {weight};"
         f"  font-style: {fstyle}; font-size: 8.5pt; border: {base_b}; border-radius: 2px;"
         f"  {border_top} {border_bot} padding: 3px 6px; text-align: left; }}"
-        "QToolButton:hover { border: 2px solid #107C41; }"
+        "QToolButton:hover { border: 2px solid #087F5B; }"
     )
 
 

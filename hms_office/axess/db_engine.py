@@ -1935,6 +1935,16 @@ class AxessDatabase:
         self.conn.commit()
         return {"table": table, "column": column, "rule_expr": expr, "error_message": msg}
 
+    def remove_validation_rule(self, table: str, column: str) -> bool:
+        """Take the rule of a column away; the values stay."""
+        self._ensure_validation_table()
+        name = "_hms_val_{}_{}_".format(*(re.sub(r"[^A-Za-z0-9_]", "_", part) for part in (table, column)))
+        for end in ("bi", "bu"):
+            self.conn.execute(f"DROP TRIGGER IF EXISTS {safe_ident(name + end)}")
+        cur = self.conn.execute("DELETE FROM _hms_validation_rules WHERE table_name = ? AND column_name = ?", (table, column))
+        self.conn.commit()
+        return cur.rowcount > 0
+
     def list_validation_rules(self, table: str | None = None) -> list[dict[str, str]]:
         """List installed Access 16 column validation rules."""
         self._ensure_validation_table()

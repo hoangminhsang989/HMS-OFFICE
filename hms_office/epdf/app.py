@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 from pathlib import Path
 from typing import Any, Callable
 
@@ -23,6 +24,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QDialog,
     QDialogButtonBox,
@@ -36,6 +38,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -363,29 +366,41 @@ class EPdfMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Tệp PDF", "PDF File", "PDF 파일", lang=lang),
                         (
-                            RibbonCommandDef("epdf.new", tr("Tạo mới", "New", "새로 만들기", lang=lang), "new_doc", large=True),
-                            RibbonCommandDef("epdf.open", tr("Mở PDF", "Open PDF", "PDF 열기", lang=lang), "open", large=True),
+                            RibbonCommandDef("epdf.open", tr("Mở", "Open", "열기", lang=lang), "open", large=True),
+                            RibbonCommandDef("epdf.new", tr("Tạo mới", "New", "새로 만들기", lang=lang), "new_doc"),
                             RibbonCommandDef("epdf.save", tr("Lưu", "Save", "저장", lang=lang), "save"),
-                            RibbonCommandDef("epdf.save_as", tr("Lưu thành", "Save As", "다른 이름", lang=lang), "export_pdf"),
+                            RibbonCommandDef("epdf.save_as", tr("Lưu thành", "Save As", "다른 이름", lang=lang), "save_as"),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Hiển thị", "View", "보기", lang=lang),
+                        tr("Công cụ", "Tools", "도구", lang=lang),
                         (
-                            RibbonCommandDef("epdf.fit_width", tr("Vừa rộng", "Fit Width", "너비 맞춤", lang=lang), "margins", large=True),
-                            RibbonCommandDef("epdf.fit_page", tr("Vừa trang", "Fit Page", "페이지 맞춤", lang=lang), "guides", large=True),
-                            RibbonCommandDef("epdf.zoom_in", tr("Phóng to", "Zoom In", "확대", lang=lang), "find"),
-                            RibbonCommandDef("epdf.zoom_out", tr("Thu nhỏ", "Zoom Out", "축소", lang=lang), "find"),
-                            RibbonCommandDef("epdf.dark_read", tr("Đọc đêm", "Dark Read", "야간 읽기", lang=lang), "highlight"),
-                            RibbonCommandDef("epdf.find", tr("Tìm kiếm", "Find", "찾기", lang=lang), "replace"),
+                            RibbonCommandDef("epdf.tool_select", tr("Con trỏ", "Select", "선택", lang=lang), "select_text", large=True),
+                            RibbonCommandDef("epdf.find", tr("Tìm", "Find", "찾기", lang=lang), "find", large=True),
+                            RibbonCommandDef("epdf.print", tr("In", "Print", "인쇄", lang=lang), "print", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Thu phóng", "Zoom", "확대/축소", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.fit_width", tr("Vừa rộng", "Fit Width", "너비 맞춤", lang=lang), "fit_width", large=True),
+                            RibbonCommandDef("epdf.fit_page", tr("Vừa trang", "Fit Page", "페이지 맞춤", lang=lang), "fit_page", large=True),
+                            RibbonCommandDef("epdf.zoom_in", tr("Phóng to", "Zoom In", "확대", lang=lang), "zoom_in"),
+                            RibbonCommandDef("epdf.zoom_out", tr("Thu nhỏ", "Zoom Out", "축소", lang=lang), "zoom_out"),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Điều hướng", "Navigate", "탐색", lang=lang),
                         (
-                            RibbonCommandDef("epdf.prev_page", tr("Trang trước", "Prev Page", "이전 페이지", lang=lang), "undo", large=True),
-                            RibbonCommandDef("epdf.next_page", tr("Trang sau", "Next Page", "다음 페이지", lang=lang), "redo", large=True),
-                            RibbonCommandDef("epdf.facing_view", tr("Xem 2 trang", "Facing", "두 페이지", lang=lang), "guides"),
+                            RibbonCommandDef("epdf.prev_page", tr("Trang trước", "Prev Page", "이전 페이지", lang=lang), "page_prev", large=True),
+                            RibbonCommandDef("epdf.next_page", tr("Trang sau", "Next Page", "다음 페이지", lang=lang), "page_next", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Chế độ đọc", "Reading", "읽기", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.facing_view", tr("Xem 2 trang", "Facing", "두 페이지", lang=lang), "facing_pages"),
+                            RibbonCommandDef("epdf.dark_read", tr("Đọc đêm", "Dark Read", "야간 읽기", lang=lang), "night_mode"),
                         ),
                     ),
                 ),
@@ -397,7 +412,6 @@ class EPdfMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Đánh dấu văn bản", "Text Markup", "텍스트 표시", lang=lang),
                         (
-                            RibbonCommandDef("epdf.tool_select", tr("Con trỏ", "Select", "선택", lang=lang), "text_frame", large=True),
                             RibbonCommandDef("epdf.tool_highlight", tr("Tô sáng", "Highlight", "강조", lang=lang), "highlight", large=True),
                             RibbonCommandDef("epdf.tool_underline", tr("Gạch chân", "Underline", "밑줄", lang=lang), "underline"),
                             RibbonCommandDef("epdf.tool_strike", tr("Gạch ngang", "Strikeout", "취소선", lang=lang), "strikethrough"),
@@ -406,19 +420,24 @@ class EPdfMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Ghi chú & Vẽ", "Notes & Draw", "메모 및 그리기", lang=lang),
                         (
-                            RibbonCommandDef("epdf.tool_note", tr("Ghi chú dán", "Sticky Note", "스티커 메모", lang=lang), "comment", large=True),
+                            RibbonCommandDef("epdf.tool_note", tr("Ghi chú dán", "Sticky Note", "스티커 메모", lang=lang), "sticky_note", large=True),
                             RibbonCommandDef("epdf.tool_freetext", tr("Hộp chữ", "Text Box", "텍스트 상자", lang=lang), "insert_textbox", large=True),
-                            RibbonCommandDef("epdf.tool_rect", tr("Khung hình", "Rectangle", "사각형", lang=lang), "insert_shape"),
-                            RibbonCommandDef("epdf.tool_ink", tr("Vẽ mực", "Ink Pen", "잉크 펜", lang=lang), "ink_pen"),
+                            RibbonCommandDef("epdf.tool_rect", tr("Khung hình", "Rectangle", "사각형", lang=lang), "shape_rect"),
+                            RibbonCommandDef("epdf.tool_ink", tr("Vẽ mực", "Ink Pen", "잉크 펜", lang=lang), "ink_draw"),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Ký duyệt", "Sign & Manage", "서명 및 관리", lang=lang),
+                        tr("Ký duyệt", "Sign", "서명", lang=lang),
                         (
                             RibbonCommandDef("epdf.tool_sign", tr("Ký / Đóng dấu", "Sign / Stamp", "서명 / 도장", lang=lang), "pdf_sign", large=True),
-                            RibbonCommandDef("epdf.del_annot", tr("Xoá chú thích", "Delete Note", "주석 삭제", lang=lang), "ink_eraser", large=True),
-                            RibbonCommandDef("epdf.export_comments", tr("Xuất ghi chú", "Summary", "주석 요약", lang=lang), "export_pdf"),
-                            RibbonCommandDef("epdf.compare_pdf", tr("So sánh PDF", "Compare", "PDF 비교", lang=lang), "replace"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Quản lý chú thích", "Manage", "관리", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.del_annot", tr("Xoá chú thích", "Delete Note", "주석 삭제", lang=lang), "delete_comment", large=True),
+                            RibbonCommandDef("epdf.export_comments", tr("Xuất ghi chú", "Summary", "주석 요약", lang=lang), "comments_export"),
+                            RibbonCommandDef("epdf.compare_pdf", tr("So sánh PDF", "Compare", "PDF 비교", lang=lang), "compare"),
                         ),
                     ),
                 ),
@@ -430,30 +449,40 @@ class EPdfMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Xoay & Thứ tự", "Rotate & Order", "회전 및 순서", lang=lang),
                         (
-                            RibbonCommandDef("epdf.rot_ccw", tr("Xoay trái", "Rotate Left", "왼쪽 회전", lang=lang), "pdf_rotate", large=True),
-                            RibbonCommandDef("epdf.rot_cw", tr("Xoay phải", "Rotate Right", "오른쪽 회전", lang=lang), "pdf_rotate", large=True),
-                            RibbonCommandDef("epdf.page_up", tr("Đưa lên", "Move Up", "위로 이동", lang=lang), "undo"),
-                            RibbonCommandDef("epdf.page_down", tr("Đưa xuống", "Move Down", "아래로 이동", lang=lang), "redo"),
+                            RibbonCommandDef("epdf.rot_ccw", tr("Xoay trái", "Rotate Left", "왼쪽 회전", lang=lang), "rotate_left", large=True),
+                            RibbonCommandDef("epdf.rot_cw", tr("Xoay phải", "Rotate Right", "오른쪽 회전", lang=lang), "rotate_right", large=True),
+                            RibbonCommandDef("epdf.page_up", tr("Đưa lên", "Move Up", "위로 이동", lang=lang), "page_up"),
+                            RibbonCommandDef("epdf.page_down", tr("Đưa xuống", "Move Down", "아래로 이동", lang=lang), "page_down"),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Chèn & Xoá", "Insert & Remove", "삽입 및 삭제", lang=lang),
                         (
                             RibbonCommandDef("epdf.add_blank", tr("Trang trắng", "Blank Page", "빈 페이지", lang=lang), "new_page", large=True),
-                            RibbonCommandDef("epdf.add_img_page", tr("Chèn ảnh", "Image Page", "이미지 페이지", lang=lang), "insert_image", large=True),
-                            RibbonCommandDef("epdf.del_page", tr("Xoá trang", "Delete Page", "페이지 삭제", lang=lang), "ink_eraser"),
-                            RibbonCommandDef("epdf.add_bookmark", tr("Đánh dấu mục", "Add Bookmark", "책갈피 추가", lang=lang), "tag_star"),
-                            RibbonCommandDef("epdf.auto_bookmarks", tr("Tự tạo mục lục", "Auto Outline", "자동 책갈피", lang=lang), "tag_star"),
+                            RibbonCommandDef("epdf.add_img_page", tr("Chèn ảnh", "Image Page", "이미지 페이지", lang=lang), "image_page", large=True),
+                            RibbonCommandDef("epdf.del_page", tr("Xoá trang", "Delete Page", "페이지 삭제", lang=lang), "delete_page", large=True),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Gộp & Tách", "Merge & Split", "병합 및 분할", lang=lang),
                         (
                             RibbonCommandDef("epdf.merge", tr("Gộp PDF", "Merge PDF", "PDF 병합", lang=lang), "pdf_merge", large=True),
-                            RibbonCommandDef("epdf.extract", tr("Trích trang", "Extract", "페이지 추출", lang=lang), "pdf_split", large=True),
-                            RibbonCommandDef("epdf.split", tr("Tách PDF", "Split PDF", "PDF 분할", lang=lang), "page_break", large=True),
-                            RibbonCommandDef("epdf.crop_page", tr("Cắt lề trang", "Crop Page", "페이지 자르기", lang=lang), "margins"),
-                            RibbonCommandDef("epdf.bates", tr("Đánh số Bates", "Bates No.", "베이츠 번호", lang=lang), "guides"),
+                            RibbonCommandDef("epdf.extract", tr("Trích trang", "Extract", "페이지 추출", lang=lang), "pdf_extract", large=True),
+                            RibbonCommandDef("epdf.split", tr("Tách PDF", "Split PDF", "PDF 분할", lang=lang), "pdf_split", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Dấu trang", "Bookmarks", "책갈피", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.add_bookmark", tr("Đánh dấu mục", "Add Bookmark", "책갈피 추가", lang=lang), "bookmark"),
+                            RibbonCommandDef("epdf.auto_bookmarks", tr("Tự tạo mục lục", "Auto Outline", "자동 책갈피", lang=lang), "bookmark_auto"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Khổ & Số trang", "Crop & Number", "자르기 및 번호", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.crop_page", tr("Cắt lề trang", "Crop Page", "페이지 자르기", lang=lang), "crop"),
+                            RibbonCommandDef("epdf.bates", tr("Đánh số Bates", "Bates No.", "베이츠 번호", lang=lang), "bates"),
                         ),
                     ),
                 ),
@@ -463,32 +492,43 @@ class EPdfMainWindow(OfficeAppMainWindow):
                 tr("Bảo vệ", "Protect", "보안", lang=lang),
                 (
                     RibbonGroupDef(
-                        tr("Dấu & Thuộc tính", "Marks & Info", "표시 및 속성", lang=lang),
+                        tr("Mã hoá", "Encrypt", "암호화", lang=lang),
                         (
-                            RibbonCommandDef("epdf.watermark", tr("Dấu nền", "Watermark", "워터마크", lang=lang), "bleed_marks", large=True),
-                            RibbonCommandDef("epdf.header_footer", tr("Đầu/Chân trang", "Header/Footer", "머리글/바닥글", lang=lang), "header_footer", large=True),
-                            RibbonCommandDef("epdf.meta", tr("Thuộc tính", "Properties", "문서 속성", lang=lang), "new_doc"),
-                            RibbonCommandDef("epdf.compress", tr("Nén tối ưu", "Optimize", "파일 압축", lang=lang), "save"),
-                            RibbonCommandDef("epdf.sanitize", tr("Làm sạch PDF", "Sanitize", "문서 정리", lang=lang), "ink_eraser"),
-                            RibbonCommandDef("epdf.preflight", tr("Kiểm lỗi in", "Preflight", "인쇄 검사", lang=lang), "word_count"),
+                            RibbonCommandDef("epdf.encrypt", tr("Đặt mật khẩu", "Encrypt AES", "암호 설정", lang=lang), "pdf_lock", large=True),
+                            RibbonCommandDef("epdf.decrypt", tr("Gỡ mật khẩu", "Unlock PDF", "암호 해제", lang=lang), "pdf_unlock", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Che mật & Mã hoá", "Redact & Encrypt", "교정 및 암호화", lang=lang),
+                        tr("Che mật", "Redact", "교정", lang=lang),
                         (
                             RibbonCommandDef("epdf.tool_redact", tr("Che mật", "Redact Area", "영역 교정", lang=lang), "pdf_redact", large=True),
-                            RibbonCommandDef("epdf.encrypt", tr("Đặt mật khẩu", "Encrypt AES", "암호 설정", lang=lang), "pdf_lock", large=True),
-                            RibbonCommandDef("epdf.decrypt", tr("Gỡ mật khẩu", "Unlock PDF", "암호 해제", lang=lang), "pdf_lock"),
-                            RibbonCommandDef("epdf.flatten", tr("Phẳng hoá", "Flatten", "병합 고정", lang=lang), "save"),
-                            RibbonCommandDef("epdf.search_redact", tr("Tìm / Che mật", "Search Redact", "검색 교정", lang=lang), "pdf_redact"),
+                            RibbonCommandDef("epdf.search_redact", tr("Tìm / Che mật", "Search Redact", "검색 교정", lang=lang), "search_redact"),
+                            RibbonCommandDef("epdf.sanitize", tr("Làm sạch PDF", "Sanitize", "문서 정리", lang=lang), "sanitize"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Dấu trên trang", "Page Marks", "페이지 표시", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.watermark", tr("Dấu nền", "Watermark", "워터마크", lang=lang), "watermark", large=True),
+                            RibbonCommandDef("epdf.header_footer", tr("Đầu/Chân trang", "Header/Footer", "머리글/바닥글", lang=lang), "header_footer", large=True),
                         ),
                     ),
                     RibbonGroupDef(
                         tr("Biểu mẫu & Ký số", "Forms & X.509", "양식 및 서명", lang=lang),
                         (
-                            RibbonCommandDef("epdf.form_fields", tr("Biểu mẫu", "Form Fields", "양식 필드", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("epdf.crypto_sign", tr("Ký số X.509", "X.509 Seal", "X.509 서명", lang=lang), "pdf_sign", large=True),
-                            RibbonCommandDef("epdf.verify_sig", tr("Kiểm tra ký", "Verify Seal", "서명 검증", lang=lang), "find"),
+                            RibbonCommandDef("epdf.form_fields", tr("Biểu mẫu", "Form Fields", "양식 필드", lang=lang), "form_fields", large=True),
+                            RibbonCommandDef("epdf.crypto_sign", tr("Ký số X.509", "X.509 Seal", "X.509 서명", lang=lang), "certificate", large=True),
+                            RibbonCommandDef("epdf.sign_pfx", tr("Ký bằng tệp .pfx", "Sign with .pfx", ".pfx로 서명", lang=lang), "pdf_sign", large=True, tooltip=tr("Ký bằng chứng thư của bạn (.pfx, .p12)", "Sign with your own certificate (.pfx, .p12)", "본인 인증서(.pfx, .p12)로 서명", lang=lang)),
+                            RibbonCommandDef("epdf.verify_sig", tr("Kiểm tra ký", "Verify Seal", "서명 검증", lang=lang), "verify", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Tài liệu", "Document", "문서", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.meta", tr("Thuộc tính", "Properties", "문서 속성", lang=lang), "properties"),
+                            RibbonCommandDef("epdf.compress", tr("Nén tối ưu", "Optimize", "파일 압축", lang=lang), "compress"),
+                            RibbonCommandDef("epdf.flatten", tr("Phẳng hoá", "Flatten", "병합 고정", lang=lang), "flatten"),
+                            RibbonCommandDef("epdf.preflight", tr("Kiểm lỗi in", "Preflight", "인쇄 검사", lang=lang), "preflight"),
                         ),
                     ),
                 ),
@@ -500,22 +540,32 @@ class EPdfMainWindow(OfficeAppMainWindow):
                     RibbonGroupDef(
                         tr("Xuất định dạng", "Export To", "내보내기", lang=lang),
                         (
-                            RibbonCommandDef("epdf.to_docx", tr("Sang Word", "To Word", "Word로 변환", lang=lang), "new_doc", large=True),
-                            RibbonCommandDef("epdf.to_png", tr("Sang Ảnh PNG", "To PNG Images", "PNG 이미지", lang=lang), "insert_image", large=True),
-                            RibbonCommandDef("epdf.to_txt", tr("Sang Văn bản", "To Plain Text", "텍스트 추출", lang=lang), "text_frame", large=True),
-                            RibbonCommandDef("epdf.extract_images", tr("Trích ảnh", "Extract Images", "이미지 추출", lang=lang), "insert_image"),
-                            RibbonCommandDef("epdf.extract_tables", tr("Trích bảng CSV", "Extract Tables", "표 CSV 추출", lang=lang), "insert_table"),
+                            RibbonCommandDef("epdf.to_docx", tr("Sang Word", "To Word", "Word로 변환", lang=lang), "file_word", large=True),
+                            RibbonCommandDef("epdf.to_png", tr("Sang Ảnh PNG", "To PNG Images", "PNG 이미지", lang=lang), "file_image", large=True),
+                            RibbonCommandDef("epdf.to_txt", tr("Sang Văn bản", "To Plain Text", "텍스트 추출", lang=lang), "file_text", large=True),
                         ),
                     ),
                     RibbonGroupDef(
-                        tr("Tạo & In ấn", "Create & Print", "생성 및 인쇄", lang=lang),
+                        tr("Trích ra", "Extract", "추출", lang=lang),
                         (
-                            RibbonCommandDef("epdf.from_images", tr("Ảnh sang PDF", "Images to PDF", "이미지 → PDF", lang=lang), "pdf_merge", large=True),
-                            RibbonCommandDef("epdf.ocr_page", tr("OCR Quét", "OCR Scan", "OCR 스캔", lang=lang), "find", large=True),
-                            RibbonCommandDef("epdf.print", tr("In tài liệu", "Print PDF", "PDF 인쇄", lang=lang), "print", large=True),
-                            RibbonCommandDef("epdf.attachments", tr("Đính kèm", "Attach", "첨부 파일", lang=lang), "open"),
-                            RibbonCommandDef("epdf.layers", tr("Lớp OCG", "Layers", "레이어", lang=lang), "guides"),
-                            RibbonCommandDef("epdf.nup", tr("Ghép N-Up", "N-Up Sheet", "모아찍기", lang=lang), "insert_table"),
+                            RibbonCommandDef("epdf.extract_images", tr("Trích ảnh", "Extract Images", "이미지 추출", lang=lang), "extract_images"),
+                            RibbonCommandDef("epdf.extract_tables", tr("Trích bảng CSV", "Extract Tables", "표 CSV 추출", lang=lang), "extract_table"),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Tạo PDF", "Create PDF", "PDF 만들기", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.from_images", tr("Ảnh sang PDF", "Images to PDF", "이미지 → PDF", lang=lang), "images_to_pdf", large=True),
+                            RibbonCommandDef("epdf.ocr_page", tr("OCR Quét", "OCR Scan", "OCR 스캔", lang=lang), "ocr", large=True),
+                            RibbonCommandDef("epdf.ocr_all", tr("OCR cả tài liệu", "OCR All Pages", "전체 OCR", lang=lang), "ocr", large=True),
+                            RibbonCommandDef("epdf.nup", tr("Ghép N-Up", "N-Up Sheet", "모아찍기", lang=lang), "nup", large=True),
+                        ),
+                    ),
+                    RibbonGroupDef(
+                        tr("Nội dung kèm", "Contents", "포함 내용", lang=lang),
+                        (
+                            RibbonCommandDef("epdf.attachments", tr("Đính kèm", "Attach", "첨부 파일", lang=lang), "attach_file"),
+                            RibbonCommandDef("epdf.layers", tr("Lớp OCG", "Layers", "레이어", lang=lang), "layers"),
                         ),
                     ),
                 ),
@@ -1555,6 +1605,43 @@ class EPdfMainWindow(OfficeAppMainWindow):
 
         self._ask_and_write("Save Signed PDF", "signed_x509.pdf", sign)
 
+    def _prompt_sign_pfx(self) -> None:
+        """Sign with a certificate file that the user got from an authority."""
+        l = self._lang
+        cert, _ = QFileDialog.getOpenFileName(self, tr("Chọn tệp chứng thư", "Choose the Certificate File", "인증서 파일 선택", lang=l), "", "PKCS#12 (*.pfx *.p12)")
+        if not cert:
+            return
+        word, ok = QInputDialog.getText(
+            self, "HMS-EPDF", tr("Mật khẩu của tệp chứng thư:", "Password of the certificate file:", "인증서 파일 암호:", lang=l), QLineEdit.EchoMode.Password
+        )
+        if not ok:
+            return
+        w_pt, h_pt = self.engine.get_page_size_pt(self.current_page)
+        rect = (max(0.0, w_pt - 235), max(0.0, h_pt - 122), w_pt - 45, h_pt - 58)
+        try:
+            from cryptography.hazmat.primitives.serialization import pkcs12
+
+            key, holder, _more = pkcs12.load_key_and_certificates(Path(cert).read_bytes(), word.encode("utf-8") or None)
+        except (ValueError, OSError):
+            QMessageBox.warning(self, "HMS-EPDF", tr("Sai mật khẩu, hoặc tệp không phải là chứng thư .pfx / .p12.", "Wrong password, or not a .pfx / .p12 certificate.", "암호가 틀렸거나 .pfx / .p12 인증서가 아닙니다.", lang=l))
+            return
+        if key is None or holder is None:
+            QMessageBox.warning(self, "HMS-EPDF", tr("Tệp này không có khóa ký.", "The file holds no key to sign with.", "서명 키가 없는 파일입니다.", lang=l))
+            return
+        if not holder.not_valid_before_utc <= _dt.datetime.now(_dt.UTC) <= holder.not_valid_after_utc:
+            QMessageBox.warning(
+                self,
+                "HMS-EPDF",
+                tr(f"Chứng thư chỉ có hạn đến {holder.not_valid_after_utc:%d/%m/%Y}, nên chưa ký.", f"The certificate is not valid now (it ends on {holder.not_valid_after_utc:%Y-%m-%d}); nothing was signed.", f"인증서 유효 기간이 아닙니다 ({holder.not_valid_after_utc:%Y-%m-%d}까지).", lang=l),
+            )
+            return
+
+        def sign(dest: str) -> None:
+            info = self.engine.sign_pdf_pades(self.current_page, rect, cert, word, dest)
+            self.status_left.setText(tr("Đã ký số", "Signed", "서명됨", lang=l) + f": {info['signer']} [{info['cert_sha256'][:10]}] -> {Path(dest).name}")
+
+        self._ask_and_write("Save Signed PDF", "signed.pdf", sign)
+
     def _prompt_verify_sig(self) -> None:
         l = self._lang
         # A signature covers the bytes of the file, so the file is checked and not what is on the screen
@@ -1626,6 +1713,36 @@ class EPdfMainWindow(OfficeAppMainWindow):
             )
         )
         return res
+
+    def _ocr_all_pages(self) -> None:
+        """Make every scanned page searchable; pages that already have text are left alone."""
+        l = self._lang
+        scans = [i for i in range(self.engine.page_count) if not self.engine.extract_page_text(i).strip()]
+        if not scans:
+            QMessageBox.information(self, "HMS-EPDF OCR", tr("Mọi trang đều đã có chữ tìm kiếm được.", "All pages already have text that can be searched.", "모든 페이지에 이미 검색 가능한 텍스트가 있습니다.", lang=l))
+            return
+        box = QProgressDialog(tr("Đang nhận diện chữ…", "Recognizing text…", "텍스트 인식 중…", lang=l), tr("Dừng", "Stop", "중지", lang=l), 0, len(scans), self)
+        box.setWindowModality(Qt.WindowModality.WindowModal)
+        box.setMinimumDuration(0)
+        words = done = 0
+        problem = ""
+        for n, page in enumerate(scans):
+            box.setValue(n)
+            QApplication.processEvents()
+            if box.wasCanceled():
+                break
+            try:
+                words += int(self.engine.ocr_page_to_searchable(page)["word_count"])
+                done += 1
+            except Exception as exc:  # the recognizer of Windows is missing, or the page is empty
+                problem = str(exc)
+                break
+        box.close()
+        if done:
+            self.set_dirty(True)
+            self._render_current_page()
+        text = tr(f"Đã nhận diện {words} từ trên {done}/{len(scans)} trang quét.", f"{words} word(s) recognized on {done} of {len(scans)} scanned page(s).", f"스캔 {len(scans)}쪽 중 {done}쪽에서 {words}개 단어 인식.", lang=l)
+        QMessageBox.information(self, "HMS-EPDF OCR", f"{text}\n\n{problem}".strip())
 
     def _prompt_ocr_page(self) -> None:
         try:
@@ -2178,6 +2295,8 @@ class EPdfMainWindow(OfficeAppMainWindow):
             "epdf.extract_tables": self._prompt_extract_tables,
             "epdf.from_images": self._prompt_from_images,
             "epdf.ocr_page": self._prompt_ocr_page,
+            "epdf.ocr_all": self._ocr_all_pages,
+            "epdf.sign_pfx": self._prompt_sign_pfx,
             "epdf.attachments": self._prompt_attachments,
             "epdf.layers": self._prompt_layers,
             "epdf.nup": self._prompt_nup_pdf,
