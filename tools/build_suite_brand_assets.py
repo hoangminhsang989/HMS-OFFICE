@@ -53,12 +53,12 @@ _GLYPHS: dict[str, str] = {
 def _motif_svg(app_key: str, accent: str, dark: str, tint: str) -> str:
     if app_key == "esuite":
         return (
-            '<rect x="76" y="42" width="144" height="172" rx="18" fill="#3F4E66"/>'
-            '<rect x="92" y="58" width="52" height="52" rx="10" fill="#3B5BDB"/>'
-            '<rect x="152" y="58" width="52" height="52" rx="10" fill="#087F5B"/>'
-            '<rect x="92" y="118" width="52" height="52" rx="10" fill="#CC4410"/>'
-            '<rect x="152" y="118" width="52" height="52" rx="10" fill="#6741D9"/>'
-            '<rect x="92" y="178" width="112" height="20" rx="6" fill="#C2255C"/>'
+            '<rect x="76" y="42" width="144" height="172" rx="18" fill="#1F2937"/>'
+            '<rect x="92" y="58" width="52" height="52" rx="10" fill="#0F766E"/>'
+            '<rect x="152" y="58" width="52" height="52" rx="10" fill="#4338CA"/>'
+            '<rect x="92" y="118" width="52" height="52" rx="10" fill="#D6246E"/>'
+            '<rect x="152" y="118" width="52" height="52" rx="10" fill="#C8480A"/>'
+            '<rect x="92" y="178" width="112" height="20" rx="6" fill="#4D7C0F"/>'
         )
     if app_key == "edoc":
         return (
@@ -213,9 +213,9 @@ def hero_banner_svg() -> str:
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 96">'
         '<defs><linearGradient id="suiteHero" x1="0" y1="0" x2="1" y2="1">'
-        '<stop offset="0%" stop-color="#2B374B"/>'
-        '<stop offset="50%" stop-color="#3F4E66"/>'
-        '<stop offset="100%" stop-color="#52647F"/>'
+        '<stop offset="0%" stop-color="#111827"/>'
+        '<stop offset="50%" stop-color="#1F2937"/>'
+        '<stop offset="100%" stop-color="#374151"/>'
         "</linearGradient></defs>"
         '<rect x="0" y="0" width="480" height="96" rx="10" fill="url(#suiteHero)"/>'
         + "".join(tiles)
@@ -226,19 +226,21 @@ def hero_banner_svg() -> str:
 def write_wizard_bmps(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     # 164x314 sidebar BMP
-    sidebar = Image.new("RGB", (164, 314), (63, 78, 102))
+    sidebar = Image.new("RGB", (164, 314), (31, 41, 55))
     for y in range(314):
-        r = int(82 - 39 * (y / 314))
-        g = int(55 + 45 * (1 - y / 314))
-        b = int(75 + 52 * (1 - y / 314))
+        r = int(55 - 38 * (y / 314))
+        g = int(24 + 41 * (1 - y / 314))
+        b = int(39 + 42 * (1 - y / 314))
         for x in range(164):
             sidebar.putpixel((x, y), (r, g, b))
     logo = render_svg_to_image(app_logo_svg(APP_SPECS[0]), 96)
-    sidebar.paste(logo.convert("RGB"), (34, 48))
+    sidebar.paste(logo, (34, 48), logo.convert("RGBA"))
     sidebar.save(out_dir / "wizard_sidebar.bmp", format="BMP")
 
     # 55x55 small wizard icon BMP
-    small = render_svg_to_image(app_logo_svg(APP_SPECS[0]), 55).convert("RGB")
+    small_logo = render_svg_to_image(app_logo_svg(APP_SPECS[0]), 55).convert("RGBA")
+    small = Image.new("RGB", (55, 55), (255, 255, 255))
+    small.paste(small_logo, (0, 0), small_logo)
     small.save(out_dir / "wizard_small.bmp", format="BMP")
 
 

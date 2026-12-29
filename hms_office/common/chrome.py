@@ -71,7 +71,7 @@ class WindowCaptionButtons(QWidget):
         parent: QWidget | None = None,
         *,
         fg_color: str = "#FFFFFF",
-        hover_bg: str = "#2B374B",
+        hover_bg: str = "#111827",
         button_height: int = 32,
         button_width: int = 42,
     ) -> None:

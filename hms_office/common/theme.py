@@ -244,7 +244,7 @@ def build_global_qss(pal: OfficeThemePalette) -> str:
             border-radius: 1px;
         }}
         QSlider::handle:horizontal {{
-            background: {pal.accent};
+            background: {pal.text_subtle if pal.is_dark else pal.accent};
             width: 10px;
             height: 10px;
             margin: -4px 0;

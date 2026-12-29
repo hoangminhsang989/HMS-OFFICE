@@ -760,12 +760,12 @@ class GridCanvas(QWidget):
                 if self._drag_mode == "drag_row_break" and self._drag_break_new_idx >= 1:
                     yb = self._row_y_for_break_drag(self._drag_break_new_idx)
                     if yb is not None:
-                        painter.setPen(QPen(QColor("#087F5B"), 2.2, Qt.PenStyle.DashLine))
+                        painter.setPen(QPen(QColor("#4338CA"), 2.2, Qt.PenStyle.DashLine))
                         painter.drawLine(QPointF(x_start, yb), QPointF(x_end, yb))
                 elif self._drag_mode == "drag_col_break" and self._drag_break_new_idx >= 1:
                     xb = self._col_x_for_break_drag(self._drag_break_new_idx)
                     if xb is not None:
-                        painter.setPen(QPen(QColor("#107C41"), 2.2, Qt.PenStyle.DashLine))
+                        painter.setPen(QPen(QColor("#4338CA"), 2.2, Qt.PenStyle.DashLine))
                         painter.drawLine(QPointF(xb, y_start), QPointF(xb, y_end))
         elif self._view_mode == "page_layout":
             if draw_underlay:
@@ -845,7 +845,7 @@ class GridCanvas(QWidget):
                         and self._page_layout_margin_drag is not None
                         and self._page_layout_margin_drag[0] == side
                     )
-                    col = QColor("#087F5B" if active_drag else "#0F5499")
+                    col = QColor("#4338CA" if active_drag else "#0F5499")
                     painter.setPen(QPen(col, 1.6 if active_drag else 1.0, Qt.PenStyle.DashLine))
                     painter.drawLine(p1, p2)
                     mid = QPointF((p1.x() + p2.x()) * 0.5, (p1.y() + p2.y()) * 0.5)
@@ -8493,7 +8493,7 @@ class GridCanvas(QWidget):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.fillRect(card_rect, QColor("#FFFFFF"))
-        border_color = QColor("#217346") if selected else QColor("#B4C0CC")
+        border_color = QColor("#4338CA") if selected else QColor("#B4C0CC")
         painter.setPen(QPen(border_color, 1.5 if selected else 1.0))
         painter.drawRect(card_rect)
 
@@ -8524,8 +8524,8 @@ class GridCanvas(QWidget):
         painter.setFont(f_pill)
         for g_key, g_lbl, gr in gran_rects:
             is_active = cur_gran == g_key
-            painter.fillRect(gr, QColor("#217346") if is_active else QColor("#E5ECF3"))
-            painter.setPen(QPen(QColor("#1B5E39") if is_active else QColor("#C2CDD9"), 0.8))
+            painter.fillRect(gr, QColor("#4338CA") if is_active else QColor("#E5ECF3"))
+            painter.setPen(QPen(QColor("#3529A0") if is_active else QColor("#C2CDD9"), 0.8))
             painter.drawRect(gr)
             painter.setPen(QColor("#FFFFFF") if is_active else QColor("#334E68"))
             painter.drawText(gr, Qt.AlignmentFlag.AlignCenter, g_lbl)
@@ -8542,7 +8542,7 @@ class GridCanvas(QWidget):
         range_lbl = f"{sd} .. {ed}" if sd and ed else (str(sd or ed) if (sd or ed) else "All Periods")
         f_sub = QFont("Calibri", max(7, int(round(9 * z))))
         painter.setFont(f_sub)
-        painter.setPen(QColor("#217346") if filtered else QColor("#52606D"))
+        painter.setPen(QColor("#4338CA") if filtered else QColor("#52606D"))
         painter.drawText(
             sub_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
@@ -8791,8 +8791,8 @@ class GridCanvas(QWidget):
             by = rect.center().y() - box_sz / 2.0
             ind = QRectF(bx, by, box_sz, box_sz)
             if ck == "checkbox":
-                painter.setBrush(QColor("#188038") if checked else QColor("#FFFFFF"))
-                painter.setPen(QPen(QColor("#188038" if checked else "#4B5563"), 1.25))
+                painter.setBrush(QColor("#4338CA") if checked else QColor("#FFFFFF"))
+                painter.setPen(QPen(QColor("#4338CA" if checked else "#4B5563"), 1.25))
                 painter.drawRoundedRect(ind, 2.0, 2.0)
                 if checked:
                     painter.setPen(QPen(QColor("#FFFFFF"), 1.75, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
@@ -8807,10 +8807,10 @@ class GridCanvas(QWidget):
                     )
             else:
                 painter.setBrush(QColor("#FFFFFF"))
-                painter.setPen(QPen(QColor("#188038" if checked else "#4B5563"), 1.35))
+                painter.setPen(QPen(QColor("#4338CA" if checked else "#4B5563"), 1.35))
                 painter.drawEllipse(ind)
                 if checked:
-                    painter.setBrush(QColor("#188038"))
+                    painter.setBrush(QColor("#4338CA"))
                     painter.setPen(Qt.PenStyle.NoPen)
                     inset = box_sz * 0.27
                     painter.drawEllipse(ind.adjusted(inset, inset, -inset, -inset))
@@ -8879,7 +8879,7 @@ class GridCanvas(QWidget):
                 ir = QRectF(rect.left() + 2.0, iy, text_w + 4.0, row_h)
                 selected_item = (idx + 1) == value
                 if selected_item:
-                    painter.fillRect(ir, QColor("#087F5B"))
+                    painter.fillRect(ir, QColor("#4338CA"))
                     painter.setPen(QColor("#FFFFFF"))
                 else:
                     painter.setPen(QColor("#111827"))
@@ -8979,7 +8979,7 @@ class GridCanvas(QWidget):
         sid = int(slicer["id"])
 
         painter.setBrush(QColor("#FFFFFF"))
-        painter.setPen(QPen(QColor("#1F6B48" if selected else "#93A9C8"), 1.5 if selected else 1.0))
+        painter.setPen(QPen(QColor("#4338CA" if selected else "#93A9C8"), 1.5 if selected else 1.0))
         painter.drawRoundedRect(card_rect, 4.0, 4.0)
 
         clear_rect, item_pairs = self._slicer_item_rects_for(slicer, card_rect)
@@ -9043,10 +9043,10 @@ class GridCanvas(QWidget):
 
     def _paint_selection_handles(self, painter: QPainter, rect: QRectF) -> None:
         painter.save()
-        painter.setPen(QPen(QColor("#1F6B48"), 1.5, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(QColor("#4338CA"), 1.5, Qt.PenStyle.DashLine))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(rect)
-        painter.setPen(QPen(QColor("#1F6B48"), 1.0))
+        painter.setPen(QPen(QColor("#4338CA"), 1.0))
         painter.setBrush(QColor("#FFFFFF"))
         for hr in self._handles_for_rect(rect).values():
             painter.drawRect(hr)

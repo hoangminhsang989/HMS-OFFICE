@@ -1900,7 +1900,7 @@ def _paint_treemap(
         col = _rgb_to_qcolor(None, order_idx)
         is_hov = hovered is not None and hovered.series_index == 0 and hovered.point_index == pt_idx
         painter.setBrush(col.lighter(115) if is_hov else col)
-        painter.setPen(QPen(QColor("#1F6B48" if is_hov else "#FFFFFF"), 2.0 if is_hov else 1.5))
+        painter.setPen(QPen(QColor("#4338CA" if is_hov else "#FFFFFF"), 2.0 if is_hov else 1.5))
         draw_r = r.adjusted(1.0, 1.0, -1.0, -1.0)
         painter.drawRect(draw_r)
         pct = (val / total * 100.0) if total > 0 else 0.0
@@ -1989,7 +1989,7 @@ def _paint_sunburst(
         path.arcTo(inner_r, start_deg - span_deg, span_deg)
         path.closeSubpath()
         painter.setBrush(fill.lighter(115) if hl else fill)
-        painter.setPen(QPen(QColor("#1F6B48" if hl else "#FFFFFF"), 1.6 if hl else 1.2))
+        painter.setPen(QPen(QColor("#4338CA" if hl else "#FFFFFF"), 1.6 if hl else 1.2))
         painter.drawPath(path)
         return path
 
@@ -2382,7 +2382,7 @@ def _paint_funnel(
         col = _rgb_to_qcolor(None, i)
         is_hov = hovered is not None and hovered.series_index == 0 and hovered.point_index == pt_idx
         painter.setBrush(col.lighter(115) if is_hov else col)
-        painter.setPen(QPen(QColor("#1F6B48" if is_hov else "#FFFFFF"), 1.5))
+        painter.setPen(QPen(QColor("#4338CA" if is_hov else "#FFFFFF"), 1.5))
         painter.drawPolygon(poly)
         brect = poly.boundingRect()
         painter.setPen(QColor("#FFFFFF") if brect.width() >= 70.0 else QColor("#222222"))
@@ -2975,7 +2975,7 @@ def paint_chart(
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setBrush(QColor("#FFFFFF"))
-    border_pen = QPen(QColor("#1F6B48" if selected else "#D4D4D4"), 1.5 if selected else 1.0)
+    border_pen = QPen(QColor("#4338CA" if selected else "#D4D4D4"), 1.5 if selected else 1.0)
     painter.setPen(border_pen)
     painter.drawRect(rect)
 

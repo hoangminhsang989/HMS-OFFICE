@@ -568,7 +568,7 @@ def paint_publication_page(
 
         is_locked = bool(f.get("locked", False))
         if selected_id and str(f.get("id")) == selected_id:
-            sel_col = QColor("#D97706") if is_locked else QColor("#5C7C0A")
+            sel_col = QColor("#D97706") if is_locked else QColor("#0369A1")
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(sel_col, 0.7, Qt.PenStyle.DashLine))
             p.drawRect(r)
@@ -1626,8 +1626,8 @@ class PubliMainWindow(PubliExtras, OfficeAppMainWindow):
             return
         strip_bg = pal.ribbon_body_bg if pal.is_dark else "#F3F2F1"
         card_bg = pal.page_bg if pal.is_dark else "#FFFFFF"
-        sel_bg = "#1D3B37" if pal.is_dark else "#E4F4F2"
-        sel_bdr = "#2DD4BF" if pal.is_dark else "#077568"
+        sel_bg = pal.accent_tint
+        sel_bdr = pal.accent_hover if pal.is_dark else pal.accent
         self.page_list.setStyleSheet(
             f"QListWidget {{ background: {strip_bg}; border-right: 1px solid {pal.control_border}; padding: 6px; }}"
             f"QListWidget::item {{ background: {card_bg}; border: 1px solid {pal.control_border}; border-radius: 4px; padding: 5px; color: {pal.text_primary}; }}"

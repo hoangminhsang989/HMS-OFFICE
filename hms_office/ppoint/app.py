@@ -104,7 +104,7 @@ class _DeckTextEdit(QPlainTextEdit):
 
 def _new_slide(layout: str = "content", bg_color: str = "#FFFFFF") -> dict[str, Any]:
     fg = _text_color(bg_color)
-    accent = "#FB923C" if _is_dark(bg_color) else "#C43E1C"
+    accent = "#F9A8D4" if _is_dark(bg_color) else "#D6246E"
     if layout == "title":
         return {
             "bg_color": bg_color,
@@ -1167,8 +1167,8 @@ class PPointMainWindow(PPointExtras, OfficeAppMainWindow):
             return
         strip_bg = pal.ribbon_body_bg if pal.is_dark else "#F3F2F1"
         card_bg = pal.page_bg if pal.is_dark else "#FFFFFF"
-        sel_bg = "#3D2620" if pal.is_dark else "#FFF5F2"
-        sel_bdr = "#FB923C" if pal.is_dark else "#C43E1C"
+        sel_bg = pal.accent_tint
+        sel_bdr = pal.accent_hover if pal.is_dark else pal.accent
         self.slide_list.setStyleSheet(
             f"QListWidget {{ background: {strip_bg}; border-right: 1px solid {pal.control_border}; padding: 6px; }}"
             f"QListWidget::item {{ background: {card_bg}; border: 1px solid {pal.control_border}; border-radius: 4px; padding: 5px; margin-bottom: 4px; color: {pal.text_primary}; }}"

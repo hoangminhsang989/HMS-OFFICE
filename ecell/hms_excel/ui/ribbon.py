@@ -512,7 +512,7 @@ class ExcelRibbon(QWidget):
             "  border: none; border-top-left-radius: 3px; border-top-right-radius: 3px;"
             "  padding: 4px 14px; font-weight: 600;"
             "}"
-            "QToolButton:hover { background-color: #084725; }"
+            "QToolButton:hover { background-color: #2A2080; }"
         )
         self.file_button.clicked.connect(self.file_clicked.emit)
         layout.addWidget(self.file_button)
@@ -546,8 +546,8 @@ class ExcelRibbon(QWidget):
 
         ctx_style = (
             "QToolButton {"
-            f"  background-color: {EXCEL_GREEN_DARK}; color: #D7F5E3; border: none;"
-            "  border-top: 2px solid #7FD19E; border-top-left-radius: 3px; border-top-right-radius: 3px;"
+            f"  background-color: {EXCEL_GREEN_DARK}; color: #E0E7FF; border: none;"
+            "  border-top: 2px solid #A5B4FC; border-top-left-radius: 3px; border-top-right-radius: 3px;"
             "  padding: 4px 12px; font-weight: 600;"
             "}"
             "QToolButton:checked {"
@@ -933,11 +933,11 @@ class ExcelRibbon(QWidget):
         self._tab_strip.setStyleSheet(f"background-color: {pal.ribbon_header_bg}; {strip_border}")
         self.file_button.setStyleSheet(
             "QToolButton {"
-            f"  background-color: {pal.accent}; color: #FFFFFF;"
+            f"  background-color: {pal.accent_dark}; color: #FFFFFF;"
             "  border: none; border-top-left-radius: 3px; border-top-right-radius: 3px;"
             "  padding: 4px 14px; font-weight: 600;"
             "}"
-            f"QToolButton:hover {{ background-color: {pal.accent_dark}; }}"
+            f"QToolButton:hover {{ background-color: {pal.accent_hover}; }}"
         )
         tab_style = (
             "QToolButton {"
@@ -954,11 +954,11 @@ class ExcelRibbon(QWidget):
             tbtn.setStyleSheet(tab_style)
 
         ctx_bg = pal.accent_dark if pal.is_dark else pal.ribbon_header_hover
-        ctx_fg = "#D7F5E3" if hdr_light_icons else pal.accent
+        ctx_fg = "#E0E7FF" if hdr_light_icons else pal.accent
         ctx_style = (
             "QToolButton {"
             f"  background-color: {ctx_bg}; color: {ctx_fg}; border: none;"
-            "  border-top: 2px solid #7FD19E; border-top-left-radius: 3px; border-top-right-radius: 3px;"
+            "  border-top: 2px solid #A5B4FC; border-top-left-radius: 3px; border-top-right-radius: 3px;"
             "  padding: 4px 12px; font-weight: 600;"
             "}"
             "QToolButton:checked {"

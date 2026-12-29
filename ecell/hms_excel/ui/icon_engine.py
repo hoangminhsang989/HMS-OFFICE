@@ -92,12 +92,12 @@ def _resolve_tokens(
         tokens = {
             "{{FG}}": "#F1F5F9",
             "{{MUTED}}": "#94A3B8",
-            "{{ACCENT}}": "#34D399",
+            "{{ACCENT}}": "#A5B4FC",
             "{{BLUE}}": "#60A5FA",
             "{{GOLD}}": "#FBBF24",
             "{{DANGER}}": "#F87171",
             "{{SURFACE}}": "#1E293B",
-            "{{TINT}}": "#064E3B",
+            "{{TINT}}": "#312E81",
             "{{BLUE_TINT}}": "#1E3A8A",
             "{{GOLD_TINT}}": "#78350F",
             "{{DANGER_TINT}}": "#7F1D1D",
@@ -105,13 +105,13 @@ def _resolve_tokens(
     elif light:
         tokens = {
             "{{FG}}": "#FFFFFF",
-            "{{MUTED}}": "#D1FAE5",
-            "{{ACCENT}}": "#A7F3D0",
+            "{{MUTED}}": "#E2E8F0",
+            "{{ACCENT}}": "#C7D2FE",
             "{{BLUE}}": "#BAE6FD",
             "{{GOLD}}": "#FDE68A",
             "{{DANGER}}": "#FECACA",
-            "{{SURFACE}}": "#065F44",
-            "{{TINT}}": "#188A4B",
+            "{{SURFACE}}": "#3529A0",
+            "{{TINT}}": "#4338CA",
             "{{BLUE_TINT}}": "#1D4ED8",
             "{{GOLD_TINT}}": "#B45309",
             "{{DANGER_TINT}}": "#B91C1C",
@@ -120,12 +120,12 @@ def _resolve_tokens(
         tokens = {
             "{{FG}}": "#24292F",
             "{{MUTED}}": "#64748B",
-            "{{ACCENT}}": "#087F5B",
+            "{{ACCENT}}": "#4338CA",
             "{{BLUE}}": "#185ABD",
             "{{GOLD}}": "#D97706",
             "{{DANGER}}": "#C42B1C",
             "{{SURFACE}}": "#FFFFFF",
-            "{{TINT}}": "#D1FAE5",
+            "{{TINT}}": "#E0E7FF",
             "{{BLUE_TINT}}": "#DBEAFE",
             "{{GOLD_TINT}}": "#FEF3C7",
             "{{DANGER_TINT}}": "#FEE2E2",
@@ -279,7 +279,7 @@ def create_hero_banner(
         f"color: #FFFFFF; font-size: {title_pt:g}pt; font-weight: 700; background: transparent;"
     )
     s_lbl = QLabel(subtitle, banner)
-    s_lbl.setStyleSheet("color: #D1FAE5; font-size: 8.5pt; background: transparent;")
+    s_lbl.setStyleSheet("color: #C7D2FE; font-size: 8.5pt; background: transparent;")
     txt_col.addWidget(t_lbl)
     txt_col.addWidget(s_lbl)
     overlay.addLayout(txt_col, 1)

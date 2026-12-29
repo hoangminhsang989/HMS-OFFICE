@@ -59,7 +59,7 @@ Excel.run(async (context) => {
 
 _DEFAULT_HTML = (
     "<html><body style='font-family:Segoe UI, sans-serif; padding:10px; color:#1F1F1F;'>"
-    "<h3 style='color:#107C41;margin-top:0;'>HMS-ECELL Web Add-In Runtime</h3>"
+    "<h3 style='color:#4338CA;margin-top:0;'>HMS-ECELL Web Add-In Runtime</h3>"
     "<p>Supports <code>Office.onReady</code>, <code>Excel.run(async (context) =&gt; ...)</code>, "
     "<code>context.workbook.worksheets</code>, <code>Range.values/formulas/format</code>, "
     "<code>tables.add</code>, and <code>manifest.xml</code>.</p></body></html>"
@@ -254,7 +254,7 @@ class OfficeJsTaskPane(QDialog):
         )
         preview_html = info.local_html or (
             f"<html><body style='font-family:Segoe UI, sans-serif; padding:8px;'>"
-            f"<h3 style='color:#217346;margin-top:0;'>{info.display_name}</h3>"
+            f"<h3 style='color:#4338CA;margin-top:0;'>{info.display_name}</h3>"
             f"<p>{info.description}</p>"
             f"<p><b>Source:</b> {info.source_location}</p></body></html>"
         )

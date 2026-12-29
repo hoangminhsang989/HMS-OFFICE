@@ -180,7 +180,7 @@ class PdfDocumentEngine:
         self._doc = fitz.open()
         page = self._doc.new_page(width=595.28, height=841.89)  # A4
         # Top accent banner
-        page.draw_rect(fitz.Rect(0, 0, 595.28, 76), color=None, fill=(0.725, 0.11, 0.11))
+        page.draw_rect(fitz.Rect(0, 0, 595.28, 76), color=None, fill=(0.42, 0.204, 0.063))
         self._insert_unicode_text(page, (44, 46), title, fontsize=17, color=(1.0, 1.0, 1.0))
         lines = body_lines or [
             "HMS-EPDF tích hợp đầy đủ trong bộ HMS-ESUITE:",
@@ -202,8 +202,8 @@ class PdfDocumentEngine:
             y += 28.0 if idx == 0 else 22.0
         page.draw_rect(
             fitz.Rect(44, y + 12, 551, y + 92),
-            color=(0.725, 0.11, 0.11),
-            fill=(0.996, 0.949, 0.949),
+            color=(0.42, 0.204, 0.063),
+            fill=(0.965, 0.918, 0.875),
             width=1.0,
         )
         self._insert_unicode_textbox(
@@ -211,7 +211,7 @@ class PdfDocumentEngine:
             fitz.Rect(56, y + 24, 538, y + 82),
             "Mẹo nhanh: Dùng tab Chú thích để kéo chọn vùng tô sáng / ký tên, tab Quản lý trang để gộp/tách/xoay, hoặc tab Bảo vệ để che mật và đặt mật khẩu AES-256.",
             fontsize=10.0,
-            color=(0.53, 0.075, 0.075),
+            color=(0.306, 0.145, 0.039),
         )
         self._doc.set_metadata({"title": title, "author": "HMS-EPDF", "creator": "HMS-ESUITE"})
         self._doc.set_toc([[1, "Trang 1 — Giới thiệu HMS-EPDF", 1]])

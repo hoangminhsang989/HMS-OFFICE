@@ -64,7 +64,7 @@ class AutoFilterPopup(QDialog):
         self.setStyleSheet(
             f"QDialog {{ background-color: {GRID_BG_COLOR}; border: 1px solid #A0A0A0; color: {CELL_TEXT_COLOR}; }}"
             f"QPushButton {{ padding: 4px 10px; border: 1px solid {GRID_LINE_COLOR}; border-radius: 2px; background: {HEADER_BG_COLOR}; text-align: left; }}"
-            f"QPushButton:hover {{ background: #E9F3EC; border-color: {EXCEL_GREEN}; }}"
+            f"QPushButton:hover {{ background: #E8E7FB; border-color: {EXCEL_GREEN}; }}"
             f"QPushButton#okBtn {{ background: {EXCEL_GREEN}; color: #FFFFFF; border-color: {EXCEL_GREEN_DARK}; font-weight: 600; text-align: center; }}"
             f"QPushButton#cancelBtn {{ text-align: center; }}"
             f"QLineEdit, QComboBox, QSpinBox {{ border: 1px solid {GRID_LINE_COLOR}; padding: 2px 5px; background: #FFFFFF; }}"

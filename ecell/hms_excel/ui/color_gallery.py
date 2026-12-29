@@ -117,7 +117,7 @@ def _swatch_icon(rgb: int, selected: bool) -> QIcon:
     try:
         col = QColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)
         p.fillRect(1, 1, 14, 14, col)
-        border = QColor("#217346") if selected else QColor("#B4B4B4")
+        border = QColor("#4338CA") if selected else QColor("#B4B4B4")
         p.setPen(QPen(border, 2.0 if selected else 1.0))
         p.drawRect(1, 1, 13, 13)
     finally:

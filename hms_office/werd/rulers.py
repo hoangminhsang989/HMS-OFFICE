@@ -18,7 +18,7 @@ class WerdHorizontalRuler(QWidget):
         self._bg_col = QColor("#E8E8E8")
         self._margin_col = QColor("#D8DDE6")
         self._tick_col = QColor("#64748B")
-        self._accent_col = QColor("#3B5BDB")
+        self._accent_col = QColor("#0F766E")
 
     def set_metrics(self, page_w: int, margin_px: int) -> None:
         self._page_w = max(320, int(page_w))

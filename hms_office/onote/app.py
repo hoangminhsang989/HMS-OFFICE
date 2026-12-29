@@ -230,14 +230,14 @@ class _InkOverlayCanvas(QFrame):
         d_mode = self._is_dark
         custom_bg = str(blk.get("bg_color") or "").strip()
         use_light_tint = bool(custom_bg)
-        box_bg = custom_bg if use_light_tint else ("#2E2438" if d_mode else "#FAF5FF")
-        box_bdr = "#A78BFA" if use_light_tint else ("#7E22CE" if d_mode else "#D8B4FE")
+        box_bg = custom_bg if use_light_tint else ("#263019" if d_mode else "#F7FEE7")
+        box_bdr = "#A3E635" if use_light_tint else ("#4D7C0F" if d_mode else "#BEF264")
         title_fg = "#1F1F1F" if use_light_tint else ("#F1F5F9" if d_mode else "#1F1F1F")
         body_bg = "#FFFFFF" if use_light_tint else ("#1E2024" if d_mode else "#FFFFFF")
-        tag_fg = "#5B21B6" if use_light_tint else ("#D8B4FE" if d_mode else "#6741D9")
-        btn_bg = "#FFFFFF" if use_light_tint else ("#3B2D4A" if d_mode else "#FFFFFF")
-        btn_fg = "#5B21B6" if use_light_tint else ("#E9D5FF" if d_mode else "#5B21B6")
-        btn_hov = "#EDE9FE" if use_light_tint else ("#4C3575" if d_mode else "#EDE9FE")
+        tag_fg = "#3F6212" if use_light_tint else ("#BEF264" if d_mode else "#4D7C0F")
+        btn_bg = "#FFFFFF" if use_light_tint else ("#2F3B1E" if d_mode else "#FFFFFF")
+        btn_fg = "#3F6212" if use_light_tint else ("#D9F99D" if d_mode else "#3F6212")
+        btn_hov = "#ECFCCB" if use_light_tint else ("#3F5222" if d_mode else "#ECFCCB")
         box.setStyleSheet(f"QFrame {{ background: {box_bg}; border: 1px solid {box_bdr}; border-radius: 5px; }}")
         vl = QVBoxLayout(box)
         vl.setContentsMargins(6, 4, 6, 6)
@@ -433,7 +433,7 @@ class _InkOverlayCanvas(QFrame):
             link_btn = QPushButton(f"{'↪' if is_internal else '🔗'} {link_url}", box)
             link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             link_btn.setStyleSheet(
-                f"QPushButton {{ text-align: left; border: none; color: {'#C084FC' if is_internal and d_mode else ('#6741D9' if is_internal else ('#93C5FD' if d_mode else '#0F6CBD'))}; "
+                f"QPushButton {{ text-align: left; border: none; color: {'#A3E635' if is_internal and d_mode else ('#4D7C0F' if is_internal else ('#93C5FD' if d_mode else '#0F6CBD'))}; "
                 f"text-decoration: underline; background: transparent; padding: 2px 4px; font-size: 8.5pt; }}"
             )
             if is_internal:
@@ -451,7 +451,7 @@ class _InkOverlayCanvas(QFrame):
             att_btn.setToolTip("Bấm để lưu tệp đính kèm ra đĩa")
             att_btn.setStyleSheet(
                 f"QPushButton {{ text-align: left; border: 1px solid {box_bdr}; border-radius: 4px; "
-                f"background: {'#2D2640' if d_mode else '#F5F3FF'}; color: {'#E9D5FF' if d_mode else '#5B21B6'}; "
+                f"background: {'#2A3318' if d_mode else '#F7FEE7'}; color: {'#D9F99D' if d_mode else '#3F6212'}; "
                 f"padding: 4px 8px; font-weight: 600; font-size: 8.5pt; }}"
             )
             att_btn.clicked.connect(lambda _c=False, an=att_name: self.attachment_extract_requested.emit(an))
@@ -463,7 +463,7 @@ class _InkOverlayCanvas(QFrame):
             aud_lbl = QLabel(f"🎙️ {audio_name} ({dur}s)", box)
             aud_lbl.setStyleSheet(
                 f"QLabel {{ border: 1px solid {box_bdr}; border-radius: 4px; "
-                f"background: {'#2E1E3F' if d_mode else '#FAF5FF'}; color: {'#E9D5FF' if d_mode else '#6B21A8'}; "
+                f"background: {'#263019' if d_mode else '#F7FEE7'}; color: {'#D9F99D' if d_mode else '#3F6212'}; "
                 f"padding: 4px 8px; font-weight: 600; font-size: 8.5pt; }}"
             )
             vl.addWidget(aud_lbl)
@@ -507,7 +507,7 @@ class _InkOverlayCanvas(QFrame):
         self.page_mutated.emit()
 
     def _cycle_block_bg_color(self, blk: dict[str, Any]) -> None:
-        palette = ("", "#FEF9C3", "#DCFCE7", "#DBEAFE", "#FCE7F3")
+        palette = ("", "#FEF9C3", "#ECFCCB", "#DBEAFE", "#FCE7F3")
         cur = str(blk.get("bg_color") or "").upper()
         nxt = palette[(palette.index(cur) + 1) % len(palette)] if cur in palette else palette[1]
         blk["bg_color"] = nxt
@@ -538,7 +538,7 @@ class _InkOverlayCanvas(QFrame):
         step_map = {"narrow": 20, "college": 28, "ruled": 28, "wide": 36, "grid_sm": 20, "grid_lg": 28, "grid": 28}
         if rs in step_map:
             step = step_map[rs]
-            p.setPen(QPen(QColor("#3E3256" if self._is_dark else "#E9D5FF"), 1.0))
+            p.setPen(QPen(QColor("#3E3256" if self._is_dark else "#D9F99D"), 1.0))
             for y in range(40, self.height(), step):
                 p.drawLine(24, y, self.width() - 24, y)
             if rs in ("grid", "grid_sm", "grid_lg"):
@@ -654,7 +654,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                 {
                     "id": "sec1",
                     "title": "Ghi chú nhanh",
-                    "color": "#7719AA",
+                    "color": "#4D7C0F",
                     "pages": [
                         {
                             "id": "pg1",
@@ -930,20 +930,20 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         # Colored horizontal OneNote Section Tab Strip
         self.sec_tabs_bar = QFrame(right)
         self.sec_tabs_bar.setFixedHeight(32)
-        self.sec_tabs_bar.setStyleSheet("QFrame { background: #F3F2F1; border-bottom: 2px solid #6741D9; }")
+        self.sec_tabs_bar.setStyleSheet("QFrame { background: #F3F2F1; border-bottom: 2px solid #4D7C0F; }")
         self._sec_tabs_lay = QHBoxLayout(self.sec_tabs_bar)
         self._sec_tabs_lay.setContentsMargins(6, 4, 6, 0)
         self._sec_tabs_lay.setSpacing(4)
         self._add_sec_tab_btn = QPushButton("+", self.sec_tabs_bar)
         self._add_sec_tab_btn.setFixedSize(26, 24)
-        self._add_sec_tab_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: 700; color: #6741D9; border: 1px dashed #C084FC; border-radius: 4px; background: #FFFFFF; }")
+        self._add_sec_tab_btn.setStyleSheet("QPushButton { padding: 0px; font-weight: 700; color: #4D7C0F; border: 1px dashed #A3E635; border-radius: 4px; background: #FFFFFF; }")
         self._add_sec_tab_btn.clicked.connect(lambda: self._on_command("note.add_sec"))
         self._sec_tabs_lay.addWidget(self._add_sec_tab_btn)
         self._sec_tabs_lay.addStretch(1)
         rl.addWidget(self.sec_tabs_bar)
 
         self.page_title_in = QLineEdit(right)
-        self.page_title_in.setStyleSheet("font-size: 14pt; font-weight: 700; border: none; border-bottom: 2px solid #6741D9; background: transparent;")
+        self.page_title_in.setStyleSheet("font-size: 14pt; font-weight: 700; border: none; border-bottom: 2px solid #4D7C0F; background: transparent;")
         self.page_title_in.textChanged.connect(self._on_page_title_changed)
         rl.addWidget(self.page_title_in)
 
@@ -1005,21 +1005,21 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         if not hasattr(self, "sec_tabs_bar"):
             return
         btn_bg = pal.control_bg if pal.is_dark else "#FFFFFF"
-        btn_fg = "#D8B4FE" if pal.is_dark else "#6741D9"
+        btn_fg = "#BEF264" if pal.is_dark else "#4D7C0F"
         self._add_sec_tab_btn.setStyleSheet(
-            f"QPushButton {{ padding: 0px; font-weight: 700; color: {btn_fg}; border: 1px dashed #C084FC; border-radius: 4px; background: {btn_bg}; }}"
+            f"QPushButton {{ padding: 0px; font-weight: 700; color: {btn_fg}; border: 1px dashed #A3E635; border-radius: 4px; background: {btn_bg}; }}"
         )
         self.page_title_in.setStyleSheet(
-            f"font-size: 14pt; font-weight: 700; color: {pal.text_primary}; border: none; border-bottom: 2px solid #6741D9; background: transparent;"
+            f"font-size: 14pt; font-weight: 700; color: {pal.text_primary}; border: none; border-bottom: 2px solid #4D7C0F; background: transparent;"
         )
         if hasattr(self, "page_created_lbl"):
             self.page_created_lbl.setStyleSheet(f"color: {pal.text_subtle}; font-size: 8.5pt; padding-left: 2px;")
         if hasattr(self, "tags_pane"):
             self.tags_pane.setStyleSheet(f"QFrame {{ background: {pal.ribbon_body_bg}; border-left: 1px solid {pal.control_border}; }}")
         if hasattr(self, "search_results_list"):
-            sr_bg = "#2E2438" if pal.is_dark else "#FAF5FF"
+            sr_bg = "#263019" if pal.is_dark else "#F7FEE7"
             self.search_results_list.setStyleSheet(
-                f"QListWidget {{ background: {sr_bg}; color: {pal.text_primary}; border: 1px solid #C084FC; border-radius: 4px; font-size: 8.5pt; }}"
+                f"QListWidget {{ background: {sr_bg}; color: {pal.text_primary}; border: 1px solid #A3E635; border-radius: 4px; font-size: 8.5pt; }}"
                 "QListWidget::item { padding: 3px 5px; }"
             )
         self.canvas.set_theme_dark(pal.is_dark)
@@ -1032,7 +1032,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
     def _cur_section(self) -> dict[str, Any]:
         secs = self._nb["sections"]
         if not secs:
-            secs.append({"id": "sec1", "title": "Mục 1", "color": "#7719AA", "pages": []})
+            secs.append({"id": "sec1", "title": "Mục 1", "color": "#4D7C0F", "pages": []})
         self._sec_idx = max(0, min(self._sec_idx, len(secs) - 1))
         return secs[self._sec_idx]
 
@@ -1062,7 +1062,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         pal = self._palette
         bar_bg = pal.ribbon_body_bg if pal.is_dark else "#F3F2F1"
         active_bg = pal.page_bg if pal.is_dark else "#FFFFFF"
-        palette_cols = ("#7719AA", "#0F6CBD", "#107C41", "#CA5010", "#C4314B")
+        palette_cols = ("#4D7C0F", "#0F6CBD", "#7719AA", "#CA5010", "#C4314B")
         for idx, sec in enumerate(self._nb["sections"]):
             col = str(sec.get("color") or palette_cols[idx % len(palette_cols)])
             sec_lock_pref = "🔒 " if self.is_section_locked(idx) else ""
@@ -1074,7 +1074,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             btn.customContextMenuRequested.connect(lambda pos, si=idx, b=btn: self._sec_tab_menu(b, si, pos))
             active = idx == self._sec_idx
             if active:
-                active_fg = "#E9D5FF" if pal.is_dark and col == "#7719AA" else (pal.text_primary if pal.is_dark else col)
+                active_fg = "#D9F99D" if pal.is_dark and col == "#4D7C0F" else (pal.text_primary if pal.is_dark else col)
                 btn.setStyleSheet(
                     f"QPushButton {{ background: {active_bg}; color: {active_fg}; border: 1px solid {col}; border-top: 3px solid {col}; border-bottom: none; border-top-left-radius: 4px; border-top-right-radius: 4px; padding: 2px 12px; font-weight: 700; }}"
                 )
@@ -1144,7 +1144,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                 self._refresh_nav()
                 self._on_mutated()
         elif chosen == act_color:
-            c = QColorDialog.getColor(QColor(str(self._nb["sections"][sec_idx].get("color") or "#7719AA")), self)
+            c = QColorDialog.getColor(QColor(str(self._nb["sections"][sec_idx].get("color") or "#4D7C0F")), self)
             if c.isValid():
                 self._push_nb_undo()
                 self._nb["sections"][sec_idx]["color"] = c.name()
@@ -1407,14 +1407,14 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         bg_css = f"background-color:{html.escape(pg_bg)};"
         if pg_rl in ("ruled", "narrow", "college", "wide"):
             stp = 20 if pg_rl == "narrow" else (36 if pg_rl == "wide" else 28)
-            bg_css += f"background-image:repeating-linear-gradient(transparent,transparent {stp-1}px,#E9D5FF {stp}px);"
+            bg_css += f"background-image:repeating-linear-gradient(transparent,transparent {stp-1}px,#D9F99D {stp}px);"
         elif pg_rl in ("grid", "grid_sm", "grid_lg"):
             stp = 20 if pg_rl == "grid_sm" else 28
-            bg_css += f"background-image:linear-gradient(#E9D5FF 1px,transparent 1px),linear-gradient(90deg,#E9D5FF 1px,transparent 1px);background-size:{stp}px {stp}px;"
+            bg_css += f"background-image:linear-gradient(#D9F99D 1px,transparent 1px),linear-gradient(90deg,#D9F99D 1px,transparent 1px);background-size:{stp}px {stp}px;"
         parts = [
             "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'>",
             f"<title>{html.escape(str(pg.get('title') or 'HMS-ENOTE'))}</title>",
-            f"<style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:860px;margin:24px auto;padding:18px;color:#1F1F1F;{bg_css}}}h1{{color:#7719AA;border-bottom:2px solid #7719AA;padding-bottom:6px}}.meta{{color:#605E5C;font-size:12px;margin-bottom:18px}}.blk{{background:#FAF5FF;border:1px solid #D8B4FE;border-radius:6px;padding:12px 14px;margin-bottom:12px}}.tag{{color:#7719AA;font-weight:700;font-size:12px}}</style></head><body>",
+            f"<style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:860px;margin:24px auto;padding:18px;color:#1F1F1F;{bg_css}}}h1{{color:#4D7C0F;border-bottom:2px solid #4D7C0F;padding-bottom:6px}}.meta{{color:#605E5C;font-size:12px;margin-bottom:18px}}.blk{{background:#F7FEE7;border:1px solid #BEF264;border-radius:6px;padding:12px 14px;margin-bottom:12px}}.tag{{color:#4D7C0F;font-weight:700;font-size:12px}}</style></head><body>",
             f"<h1>{html.escape(str(pg.get('title') or ''))}</h1>",
             f"<div class='meta'>{html.escape(str(pg.get('created_at') or ''))}</div>",
         ]
@@ -1425,7 +1425,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             trows = blk.get("table_rows") or []
             if trows:
                 rows_html = "".join(
-                    "<tr>" + "".join(f"<{'th' if ri == 0 else 'td'} style='border:1px solid #D8B4FE;padding:4px 8px'>{html.escape(str(c))}</{'th' if ri == 0 else 'td'}>" for c in row) + "</tr>"
+                    "<tr>" + "".join(f"<{'th' if ri == 0 else 'td'} style='border:1px solid #BEF264;padding:4px 8px'>{html.escape(str(c))}</{'th' if ri == 0 else 'td'}>" for c in row) + "</tr>"
                     for ri, row in enumerate(trows)
                 )
                 b_html = f"<table style='border-collapse:collapse;width:100%'>{rows_html}</table>"
@@ -1670,7 +1670,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         total_pages = 0
         for si, sec in enumerate(self._nb.get("sections") or [], start=1):
             sec_title = str(sec.get("title") or f"Section {si}")
-            sec_col = str(sec.get("color") or "#7719AA")
+            sec_col = str(sec.get("color") or "#4D7C0F")
             toc_items.append(f"<li><strong style='color:{html.escape(sec_col)}'>{html.escape(sec_title)}</strong><ul>")
             body_sections.append(f"<section class='sec'><h2 style='color:{html.escape(sec_col)};border-bottom:2px solid {html.escape(sec_col)}'>{html.escape(sec_title)}</h2>")
             for pi, pg in enumerate(sec.get("pages") or [], start=1):
@@ -1702,7 +1702,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         doc_html = "\n".join([
             "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'>",
             f"<title>{html.escape(nb_title)}</title>",
-            "<style>body{font-family:Segoe UI,Arial,sans-serif;max-width:920px;margin:24px auto;color:#1F1F1F;line-height:1.5}h1{color:#7719AA}nav.toc{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 18px;margin-bottom:22px}.page{margin:18px 0 26px}.meta{color:#605E5C;font-size:12px;margin-bottom:10px}.blk{border:1px solid #D8B4FE;border-radius:6px;padding:10px 14px;margin-bottom:10px}.tag{color:#7719AA;font-weight:700;font-size:11px}table{border-collapse:collapse;width:100%;margin-top:6px}th,td{border:1px solid #D8B4FE;padding:4px 8px;text-align:left}</style></head><body>",
+            "<style>body{font-family:Segoe UI,Arial,sans-serif;max-width:920px;margin:24px auto;color:#1F1F1F;line-height:1.5}h1{color:#4D7C0F}nav.toc{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:12px 18px;margin-bottom:22px}.page{margin:18px 0 26px}.meta{color:#605E5C;font-size:12px;margin-bottom:10px}.blk{border:1px solid #BEF264;border-radius:6px;padding:10px 14px;margin-bottom:10px}.tag{color:#4D7C0F;font-weight:700;font-size:11px}table{border-collapse:collapse;width:100%;margin-top:6px}th,td{border:1px solid #BEF264;padding:4px 8px;text-align:left}</style></head><body>",
             f"<h1>{html.escape(nb_title)}</h1>",
             f"<nav class='toc'><strong>Mục lục Sổ tay ({total_pages} trang)</strong><ul>{''.join(toc_items)}</ul></nav>",
             "".join(body_sections),
@@ -1966,7 +1966,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             )
             if ok and name.strip():
                 self._push_nb_undo()
-                self._nb["sections"].append({"id": uuid.uuid4().hex[:6], "title": name.strip(), "color": "#7719AA", "pages": []})
+                self._nb["sections"].append({"id": uuid.uuid4().hex[:6], "title": name.strip(), "color": "#4D7C0F", "pages": []})
                 self._sec_idx = len(self._nb["sections"]) - 1
                 self._page_idx = 0
                 self._refresh_nav()
@@ -2280,7 +2280,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                     {
                         "id": uuid.uuid4().hex[:6],
                         "title": tr("Ghi chú nhanh", "Quick Notes", "빠른 메모", lang=self._lang),
-                        "color": "#7719AA",
+                        "color": "#4D7C0F",
                         "pages": [
                             {
                                 "id": uuid.uuid4().hex[:6],
@@ -2488,7 +2488,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                 "kind": "paragraph",
                 "style_id": "Title",
                 "page_break_before": bool(page_break),
-                "runs": [{"text": str(pg.get("title") or "Ghi chú"), "bold": True, "font_size_pt": 20.0, "color": "#7719AA"}],
+                "runs": [{"text": str(pg.get("title") or "Ghi chú"), "bold": True, "font_size_pt": 20.0, "color": "#4D7C0F"}],
             }
         ]
         for blk in pg.get("blocks") or []:
@@ -2501,14 +2501,14 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                         "kind": "paragraph",
                         "style_id": "Heading2",
                         "keep_with_next": True,
-                        "runs": [{"text": f"{prefix}{t}", "bold": True, "font_size_pt": 13.0, "color": "#5B21B6"}],
+                        "runs": [{"text": f"{prefix}{t}", "bold": True, "font_size_pt": 13.0, "color": "#3F6212"}],
                     }
                 )
             trows = blk.get("table_rows") or []
             if isinstance(trows, list) and trows:
                 wrows = [
                     [
-                        {"text": str(c), "bold": (ri == 0), "shading": "#F3E8FF" if ri == 0 else ""}
+                        {"text": str(c), "bold": (ri == 0), "shading": "#ECFCCB" if ri == 0 else ""}
                         for c in row
                     ]
                     for ri, row in enumerate(trows)
@@ -2587,7 +2587,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                     "kind": "paragraph",
                     "style_id": "Title",
                     "page_break_before": si > 0,
-                    "runs": [{"text": sec_title, "bold": True, "font_size_pt": 20.0, "color": "#7719AA"}],
+                    "runs": [{"text": sec_title, "bold": True, "font_size_pt": 20.0, "color": "#4D7C0F"}],
                 }
             )
             for pi, pg in enumerate(sec.get("pages") or []):
@@ -2731,7 +2731,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                     f_sec = QFont("Segoe UI", 9)
                     f_sec.setBold(True)
                     p.setFont(f_sec)
-                    p.setPen(QColor("#7719AA"))
+                    p.setPen(QColor("#4D7C0F"))
                     p.drawText(QRectF(pr.left() + margin, y, content_w, pr.height() * 0.025), Qt.AlignmentFlag.AlignLeft, f"{self._nb.get('title', 'HMS-ENOTE')}  ›  {sec_title}")
                     y += pr.height() * 0.028
                     f_title = QFont("Segoe UI", 16)
@@ -2740,7 +2740,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                     p.setPen(QColor("#111827"))
                     p.drawText(QRectF(pr.left() + margin, y, content_w, pr.height() * 0.045), Qt.AlignmentFlag.AlignLeft, str(pg.get("title") or "Untitled"))
                     y += pr.height() * 0.052
-                    p.setPen(QPen(QColor("#7719AA"), max(1.0, pr.width() * 0.002)))
+                    p.setPen(QPen(QColor("#4D7C0F"), max(1.0, pr.width() * 0.002)))
                     p.drawLine(QPointF(pr.left() + margin, y), QPointF(pr.right() - margin, y))
                     y += pr.height() * 0.02
 
@@ -2768,7 +2768,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                             y += est_h + pr.height() * 0.012
                         if blk.get("audio_name"):
                             p.setFont(f_body)
-                            p.setPen(QColor("#6B21A8"))
+                            p.setPen(QColor("#3F6212"))
                             p.drawText(QRectF(pr.left() + margin, y, content_w, pr.height() * 0.026), Qt.AlignmentFlag.AlignLeft, f"Audio: {blk['audio_name']} ({blk.get('audio_duration_sec', 0)}s)")
                             y += pr.height() * 0.028
                         trows = blk.get("table_rows") or []
@@ -3970,7 +3970,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         page_entries: list[tuple[str, str, dict[str, Any], str]] = []
         for si, sec in enumerate(secs):
             sec_title = str(sec.get("title") or f"Section {si + 1}")
-            sec_col = str(sec.get("color") or "#7719AA")
+            sec_col = str(sec.get("color") or "#4D7C0F")
             for pi, pg in enumerate(sec.get("pages") or []):
                 pid = re.sub(r"[^A-Za-z0-9_-]+", "_", str(pg.get("id") or f"s{si}_p{pi}"))
                 fname = f"page_{pid}.html"
@@ -4000,16 +4000,16 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         css = (
             "body{margin:0;font-family:'Segoe UI',sans-serif;display:flex;min-height:100vh;background:#F8FAFC;color:#0F172A;}"
             "aside{width:250px;background:#FFFFFF;border-right:1px solid #E2E8F0;padding:16px;box-sizing:border-box;}"
-            "aside h2{color:#7719AA;font-size:16px;margin:0 0 12px;}"
+            "aside h2{color:#4D7C0F;font-size:16px;margin:0 0 12px;}"
             "aside .sec{font-weight:700;font-size:13px;padding:4px 8px;margin-top:12px;color:#334155;}"
             "aside a.pg{display:block;padding:5px 10px;color:#1E293B;text-decoration:none;border-radius:4px;font-size:13px;}"
-            "aside a.pg:hover{background:#F3E8FF;color:#7719AA;}"
+            "aside a.pg:hover{background:#ECFCCB;color:#4D7C0F;}"
             "main{flex:1;padding:28px 36px;max-width:880px;}"
-            "h1{color:#7719AA;margin-top:0;border-bottom:2px solid #E9D5FF;padding-bottom:8px;}"
+            "h1{color:#4D7C0F;margin-top:0;border-bottom:2px solid #D9F99D;padding-bottom:8px;}"
             ".card{background:#FFF;border:1px solid #E2E8F0;border-radius:8px;padding:14px 18px;margin-bottom:14px;}"
             ".card h3{margin:0 0 6px;font-size:15px;color:#1E293B;}"
-            "a.wiki{color:#7719AA;font-weight:600;text-decoration:underline;}"
-            ".tags{margin-bottom:12px;}.tag{display:inline-block;background:#F3E8FF;color:#6B21A8;padding:2px 8px;border-radius:10px;font-size:12px;margin-right:6px;}"
+            "a.wiki{color:#4D7C0F;font-weight:600;text-decoration:underline;}"
+            ".tags{margin-bottom:12px;}.tag{display:inline-block;background:#ECFCCB;color:#3F6212;padding:2px 8px;border-radius:10px;font-size:12px;margin-right:6px;}"
         )
         nb_title = str(self._nb.get("title") or "HMS-ENOTE Notebook")
         for sec_title, _col, pg, fname in page_entries:
@@ -5479,7 +5479,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         out = []
         for n, pg in enumerate(pages):
             new_page = "page-break-before:always;" if n else ""
-            out.append(f"<h2 style='color:#7719AA;{new_page}'>{html.escape(str(pg.get('title') or ''))}</h2>")
+            out.append(f"<h2 style='color:#4D7C0F;{new_page}'>{html.escape(str(pg.get('title') or ''))}</h2>")
             out.append(f"<p style='color:#605E5C;font-size:8pt'>{html.escape(str(pg.get('created_at') or ''))}</p>")
             for blk in sorted(pg.get("blocks") or [], key=lambda b: (float(b.get("y", 0) or 0), float(b.get("x", 0) or 0))):
                 title = glyphs.get(str(blk.get("tag") or ""), "") + str(blk.get("title") or "")
@@ -5597,7 +5597,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         pid = f"pg_kb_{len(sec.get('pages') or []) + 1}"
         blocks = []
         for idx, cname in enumerate(cols):
-            bg = ["#FEF3C7", "#DBEAFE", "#DCFCE7"][idx % 3]
+            bg = ["#FEF3C7", "#DBEAFE", "#ECFCCB"][idx % 3]
             blocks.append(
                 {
                     "id": f"kb_col_{idx + 1}",
@@ -6243,7 +6243,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         entries: list[tuple[str, str, dict[str, Any], str]] = []
         for si, sec in enumerate(secs):
             stitle = str(sec.get("title") or f"Section {si + 1}")
-            scol = str(sec.get("color") or "#7719AA")
+            scol = str(sec.get("color") or "#4D7C0F")
             for pi, pg in enumerate(sec.get("pages") or []):
                 pid = str(pg.get("id") or f"s{si}_p{pi}")
                 fname = f"doc_{re.sub(r'[^A-Za-z0-9_-]+', '_', pid)}.html"
@@ -6258,8 +6258,8 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         search_docs: list[dict[str, str]] = []
         nb_title = str(self._nb.get("title") or "HMS-ENOTE Docs")
         css = (
-            ":root{--bg:#f8fafc;--card:#fff;--fg:#0f172a;--border:#e2e8f0;--accent:#7719aa}"
-            "body.dark{--bg:#0f172a;--card:#1e293b;--fg:#f1f5f9;--border:#334155;--accent:#c084fc}"
+            ":root{--bg:#f8fafc;--card:#fff;--fg:#0f172a;--border:#e2e8f0;--accent:#4D7C0F}"
+            "body.dark{--bg:#0f172a;--card:#1e293b;--fg:#f1f5f9;--border:#334155;--accent:#A3E635}"
             "body{margin:0;font-family:'Segoe UI',sans-serif;background:var(--bg);color:var(--fg);display:flex;min-height:100vh}"
             "aside{width:270px;background:var(--card);border-right:1px solid var(--border);padding:16px;box-sizing:border-box}"
             "aside input{width:100%;padding:7px 10px;border:1px solid var(--border);border-radius:6px;margin-bottom:10px;box-sizing:border-box}"
@@ -6490,7 +6490,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
 
         secs = self._nb.get("sections") or []
         nb_title = str(root_title or self._nb.get("title") or "HMS Notebook").strip() or "HMS Notebook"
-        palette = ("#7719AA", "#185ABD", "#0F766E", "#C43E1C", "#D97706", "#2563EB")
+        palette = ("#4D7C0F", "#185ABD", "#0F766E", "#C43E1C", "#D97706", "#2563EB")
 
         # Count vertical leaf slots
         leaf_rows: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
@@ -8391,7 +8391,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         """Create a structured OKR quarterly tracker page with weighted Key Result progress bars and status rollup."""
         sections = self._nb.get("sections") or []
         if not sections:
-            sections.append({"title": "General", "color": "#7719AA", "pages": []})
+            sections.append({"title": "General", "color": "#4D7C0F", "pages": []})
             self._nb["sections"] = sections
         s_i = self._sec_idx if section_idx is None else max(0, min(len(sections) - 1, int(section_idx)))
         sec = sections[s_i]
@@ -8580,13 +8580,13 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             f"<title>{_html.escape(nb_title)}</title>"
             f"<style>body{{margin:0;display:flex;font-family:'Segoe UI',system-ui,sans-serif;background:{bg_c};color:{fg_c};}}"
             f".sidebar{{width:260px;min-height:100vh;padding:18px;border-right:1px solid {bdr_c};background:{card_c};box-sizing:border-box;}}"
-            f".sidebar h1{{font-size:16px;margin:0 0 12px;color:#7719AA;}}"
+            f".sidebar h1{{font-size:16px;margin:0 0 12px;color:#4D7C0F;}}"
             f".sidebar input{{width:100%;padding:7px 9px;border:1px solid {bdr_c};border-radius:6px;margin-bottom:12px;box-sizing:border-box;}}"
             f".sec-hdr{{font-size:11px;font-weight:700;text-transform:uppercase;color:{mut_c};margin-top:12px;}}"
             f".sidebar ul{{list-style:none;padding-left:8px;margin:4px 0 8px;}}.sidebar a{{color:{fg_c};text-decoration:none;font-size:13px;}}"
             f"main{{flex:1;padding:24px 32px;max-width:920px;}}"
             f".wiki-page{{background:{card_c};border:1px solid {bdr_c};border-radius:10px;padding:18px 22px;margin-bottom:18px;}}"
-            f".crumb{{font-size:11px;color:#7719AA;font-weight:600;}}.wiki-page pre{{white-space:pre-wrap;font-family:inherit;line-height:1.5;}}"
+            f".crumb{{font-size:11px;color:#4D7C0F;font-weight:600;}}.wiki-page pre{{white-space:pre-wrap;font-family:inherit;line-height:1.5;}}"
             f".muted{{color:{mut_c};}}</style></head><body>{sidebar_html}<main>{''.join(art_parts)}</main>"
             "<script>function filterWiki(){var v=(document.getElementById('q')||{}).value||'';v=v.toLowerCase();"
             "document.querySelectorAll('.wiki-page').forEach(function(el){el.style.display=el.innerText.toLowerCase().indexOf(v)>=0?'':'none';});}</script>"
@@ -9427,10 +9427,10 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             "body{font-family:'Segoe UI',sans-serif;margin:0;background:#F8FAFC;color:#0F172A;display:flex;min-height:100vh}"
             "nav{width:250px;background:#FFFFFF;border-right:1px solid #E2E8F0;padding:18px;box-sizing:border-box}"
             "nav a{display:block;padding:6px 8px;color:#1E293B;text-decoration:none;border-radius:5px;font-size:13px}"
-            "nav a:hover{background:#F3E8FF;color:#6B21A8}"
+            "nav a:hover{background:#ECFCCB;color:#3F6212}"
             "main{flex:1;padding:28px 36px;max-width:860px}.blk{background:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;padding:16px;margin-bottom:14px}"
-            "a.wl{color:#7719AA;font-weight:600;text-decoration:none;border-bottom:1px dashed #7719AA}"
-            ".backlinks{margin-top:24px;padding:14px;background:#FAF5FF;border:1px solid #E9D5FF;border-radius:8px}"
+            "a.wl{color:#4D7C0F;font-weight:600;text-decoration:none;border-bottom:1px dashed #4D7C0F}"
+            ".backlinks{margin-top:24px;padding:14px;background:#F7FEE7;border:1px solid #D9F99D;border-radius:8px}"
         )
         nav_links = "".join(
             f'<a href="{_html.escape(fn)}">{_html.escape(str(pg.get("title") or "Untitled"))}</a>'
@@ -9612,7 +9612,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
                 "w": 620.0,
                 "title": "Decision",
                 "body": str(decision),
-                "bg_color": "#DCFCE7",
+                "bg_color": "#ECFCCB",
             },
             {
                 "id": f"adr_cons_{num}",
@@ -10028,13 +10028,13 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
         parts: list[str] = [
             "<html><head><meta charset='utf-8'/><style>"
             "body{font-family:'Segoe UI',Calibri,sans-serif;color:#0F172A;font-size:10.5pt;}"
-            "h1{color:#5B21B6;border-bottom:2px solid #7C3AED;padding-bottom:6px;margin-bottom:4px;}"
+            "h1{color:#3F6212;border-bottom:2px solid #7C3AED;padding-bottom:6px;margin-bottom:4px;}"
             ".meta{color:#475569;font-size:9pt;margin-bottom:14px;}"
             ".card{border:1px solid #CBD5E1;border-radius:6px;padding:10px 12px;margin-bottom:12px;background:#F8FAFC;}"
             ".card h3{margin:0 0 6px 0;color:#0F2B5B;font-size:11pt;}"
             "table{border-collapse:collapse;width:100%;margin-top:8px;}"
             "th,td{border:1px solid #CBD5E1;padding:5px 8px;font-size:9.5pt;text-align:left;}"
-            "th{background:#EDE9FE;color:#4C1D95;}"
+            "th{background:#ECFCCB;color:#4C1D95;}"
             "</style></head><body>"
             f"<h1>{_html.escape(ptitle)}</h1>"
         ]
@@ -10404,7 +10404,7 @@ class ONoteMainWindow(ONoteExtras, OfficeAppMainWindow):
             ".card h3{margin:0 0 6px 0;color:#0F2B5B;}"
             "a.wikilink{color:#4F46E5;font-weight:600;}"
             "table{border-collapse:collapse;width:100%;margin-top:8px;}th,td{border:1px solid #CBD5E1;padding:6px 8px;font-size:13px;}"
-            "th{background:#EDE9FE;color:#4C1D95;text-align:left;}"
+            "th{background:#ECFCCB;color:#4C1D95;text-align:left;}"
         )
         js = (
             "<script>function filterNav(q){q=q.toLowerCase();document.querySelectorAll('nav a.pitem').forEach(a=>{"

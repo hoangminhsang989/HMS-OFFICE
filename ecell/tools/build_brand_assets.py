@@ -16,14 +16,14 @@ APP_ICO_SIZES: tuple[int, ...] = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 FILETYPE_ICO_SIZES: tuple[int, ...] = (16, 24, 32, 48, 64, 128, 256)
 
 FILETYPE_SPECS: tuple[tuple[str, str, str, str, str], ...] = (
-    ("hms_xlsx.ico", "XLSX", "#087F5B", "#065F44", "grid"),
-    ("hms_xlsm.ico", "XLSM", "#087F5B", "#D97706", "macro"),
-    ("hms_xltx.ico", "XLTX", "#0F766E", "#14B8A6", "template"),
-    ("hms_xltm.ico", "XLTM", "#0F766E", "#D97706", "template_macro"),
-    ("hms_xlsb.ico", "XLSB", "#065F46", "#059669", "binary"),
-    ("hms_xls.ico", "XLS", "#2E6F4E", "#1F5137", "legacy"),
+    ("hms_xlsx.ico", "XLSX", "#4338CA", "#3529A0", "grid"),
+    ("hms_xlsm.ico", "XLSM", "#4338CA", "#D97706", "macro"),
+    ("hms_xltx.ico", "XLTX", "#4F46E5", "#818CF8", "template"),
+    ("hms_xltm.ico", "XLTM", "#4F46E5", "#D97706", "template_macro"),
+    ("hms_xlsb.ico", "XLSB", "#3730A3", "#6366F1", "binary"),
+    ("hms_xls.ico", "XLS", "#5B5F97", "#3E4173", "legacy"),
     ("hms_ods.ico", "ODS", "#185ABD", "#0E4296", "grid"),
-    ("hms_csv.ico", "CSV", "#475569", "#087F5B", "csv"),
+    ("hms_csv.ico", "CSV", "#475569", "#4338CA", "csv"),
 )
 
 # Normalized 10x14 geometric vector strokes (pure path glyphs, zero system font dependency)

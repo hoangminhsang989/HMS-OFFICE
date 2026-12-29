@@ -781,10 +781,10 @@ class OutlokMainWindow(OutlokExtras, OfficeAppMainWindow):
         pal = self._palette
         if not hasattr(self, "_module_rail"):
             return
-        rail_bg = "#202124" if pal.is_dark else "#EFF6FC"
-        rail_hov = "#323438" if pal.is_dark else "#CFE4FA"
+        rail_bg = "#202124" if pal.is_dark else pal.ribbon_body_bg
+        rail_hov = "#323438" if pal.is_dark else pal.accent_tint
         rail_chk = "#2B2D31" if pal.is_dark else "#FFFFFF"
-        acc_fg = "#60A5FA" if pal.is_dark else pal.accent
+        acc_fg = "#FDBA74" if pal.is_dark else pal.accent
         self._module_rail.setStyleSheet(
             f"QFrame {{ background: {rail_bg}; border-right: 1px solid {pal.control_border}; }}"
             "QToolButton { border: none; border-radius: 4px; background: transparent; margin: 2px; }"
@@ -792,7 +792,7 @@ class OutlokMainWindow(OutlokExtras, OfficeAppMainWindow):
             f"QToolButton:checked {{ background: {rail_chk}; border-left: 3px solid {acc_fg}; }}"
         )
         fld_bg = pal.ribbon_body_bg if pal.is_dark else "#F8FAFC"
-        fld_sel = "#2D3B4E" if pal.is_dark else "#CFE4FA"
+        fld_sel = pal.accent_tint
         self.folder_list.setStyleSheet(
             f"QListWidget {{ background: {fld_bg}; color: {pal.text_primary}; border-right: 1px solid {pal.control_border}; padding: 6px; }}"
             "QListWidget::item { padding: 6px 8px; border-radius: 3px; }"

@@ -166,7 +166,7 @@ class BackstageView(QWidget):
         self._brand_title_lbl = QLabel("HMS-ECELL", brand_row)
         self._brand_title_lbl.setStyleSheet("color: #FFFFFF; font-weight: 700; font-size: 10.5pt; background: transparent;")
         self._brand_sub_lbl = QLabel(t("bs.subtitle", lang=self._lang), brand_row)
-        self._brand_sub_lbl.setStyleSheet("color: #D1FAE5; font-size: 7.5pt; background: transparent;")
+        self._brand_sub_lbl.setStyleSheet("color: #C7D2FE; font-size: 7.5pt; background: transparent;")
         brand_text_col.addWidget(self._brand_title_lbl)
         brand_text_col.addWidget(self._brand_sub_lbl)
         brand_lay.addLayout(brand_text_col, 1)

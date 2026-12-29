@@ -1573,10 +1573,10 @@ class AxessDatabase:
             "<!DOCTYPE html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n"
             f"<title>{_html.escape(rep_title)}</title>\n"
             "<style>body{font-family:'Segoe UI',sans-serif;margin:24px;color:#0F172A;background:#F8FAFC;}"
-            "h1{color:#A4373A;font-size:20px;margin-bottom:6px;}"
+            "h1{color:#8B1A87;font-size:20px;margin-bottom:6px;}"
             "p.meta{color:#475569;font-size:13px;margin-top:0;}"
             "table{border-collapse:collapse;width:100%;background:#FFF;box-shadow:0 1px 3px rgba(0,0,0,.08);}"
-            "th{background:#A4373A;color:#FFF;text-align:left;padding:8px 10px;font-size:13px;}"
+            "th{background:#8B1A87;color:#FFF;text-align:left;padding:8px 10px;font-size:13px;}"
             "td{border-bottom:1px solid #E2E8F0;padding:7px 10px;font-size:13px;}"
             "tr:nth-child(even) td{background:#F8FAFC;}</style>\n</head>\n<body>\n"
             f"<h1>{_html.escape(rep_title)}</h1>\n"
@@ -2171,7 +2171,7 @@ class AxessDatabase:
         if is_html:
             parts = [
                 "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'><title>Data Dictionary — HMS-EDATA</title>"
-                "<style>body{font-family:'Segoe UI',sans-serif;margin:24px;color:#0F172A;}h1,h2{color:#A4373A;}table{border-collapse:collapse;width:100%;margin-bottom:18px;}th,td{border:1px solid #CBD5E1;padding:6px 8px;text-align:left;font-size:13px;}th{background:#F8FAFC;}</style></head><body>",
+                "<style>body{font-family:'Segoe UI',sans-serif;margin:24px;color:#0F172A;}h1,h2{color:#8B1A87;}table{border-collapse:collapse;width:100%;margin-bottom:18px;}th,td{border:1px solid #CBD5E1;padding:6px 8px;text-align:left;font-size:13px;}th{background:#F8FAFC;}</style></head><body>",
                 f"<h1>Database Data Dictionary ({len(tables)} tables, {len(views)} views)</h1>",
             ]
             for tbl in tables:
@@ -3807,7 +3807,7 @@ class AxessDatabase:
         svg_h = max(260, y_acc + pad)
         svg_parts = [
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{svg_w}" height="{svg_h}" viewBox="0 0 {svg_w} {svg_h}">',
-            '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#A4373A"/></marker></defs>',
+            '<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#8B1A87"/></marker></defs>',
             f'<rect width="{svg_w}" height="{svg_h}" fill="#F8FAFC"/>',
         ]
         for idx, t in enumerate(tables):
@@ -3817,7 +3817,7 @@ class AxessDatabase:
             h = 34 + max(1, len(tbl_cols[t])) * 20 + 10
             positions[t] = (x, y, card_w, h)
             svg_parts.append(f'<rect x="{x}" y="{y}" width="{card_w}" height="{h}" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>')
-            svg_parts.append(f'<rect x="{x}" y="{y}" width="{card_w}" height="28" rx="6" fill="#A4373A"/>')
+            svg_parts.append(f'<rect x="{x}" y="{y}" width="{card_w}" height="28" rx="6" fill="#8B1A87"/>')
             svg_parts.append(f'<text x="{x + 10}" y="{y + 19}" fill="#FFFFFF" font-family="Segoe UI,sans-serif" font-size="13" font-weight="bold">{_html.escape(t)}</text>')
             for ci, col in enumerate(tbl_cols[t]):
                 cy = y + 46 + ci * 20
@@ -3830,7 +3830,7 @@ class AxessDatabase:
             if p1 and p2:
                 x1, y1 = p1[0] + p1[2] // 2, p1[1] + p1[3] // 2
                 x2, y2 = p2[0] + p2[2] // 2, p2[1] + p2[3] // 2
-                svg_parts.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#A4373A" stroke-width="1.8" marker-end="url(#arr)"/>')
+                svg_parts.append(f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#8B1A87" stroke-width="1.8" marker-end="url(#arr)"/>')
         svg_parts.append("</svg>")
         svg_txt = "\n".join(svg_parts)
         svg_path = ""

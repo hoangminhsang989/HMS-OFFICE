@@ -68,7 +68,7 @@ class _DiagramConnectorItem(QGraphicsLineItem):
 
     def apply_style(self, *, selected: bool) -> None:
         active = bool(self.rel.get("active", True))
-        color = QColor("#217346" if selected else ("#2F5597" if active else "#7A7A7A"))
+        color = QColor("#4338CA" if selected else ("#2F5597" if active else "#7A7A7A"))
         pen = QPen(color, 2.5 if selected else 1.8)
         pen.setStyle(Qt.PenStyle.SolidLine if active else Qt.PenStyle.DashLine)
         self.setPen(pen)
@@ -145,7 +145,7 @@ class _DiagramTableCard(QGraphicsRectItem):
             prefix = "fx " if kind == "calc" else ("Σ " if kind == "measure" else "")
             lbl = QGraphicsSimpleTextItem(f"{prefix}{ename}", rr)
             lbl.setFont(rf)
-            lbl.setBrush(QBrush(QColor("#217346" if kind == "calc" else ("#2F5597" if kind == "measure" else "#222222"))))
+            lbl.setBrush(QBrush(QColor("#4338CA" if kind == "calc" else ("#2F5597" if kind == "measure" else "#222222"))))
             lbl.setPos(8.0, y + 3.0)
             self._row_rects.append((kind, ename, rr))
 

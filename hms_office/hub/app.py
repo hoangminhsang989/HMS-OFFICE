@@ -308,6 +308,7 @@ class HubMainWindow(OfficeAppMainWindow):
         ext_lbl = QLabel(exts, card)
         ext_lbl.setFont(ui_font(8))
         ext_lbl.setStyleSheet(f"border: none; color: {spec.accent}; font-weight: 600;")
+        card.ext_label = ext_lbl
         vl.addWidget(ext_lbl)
 
         btn = QPushButton(tr(f"Mở {spec.name}", f"Open {spec.name}", f"{spec.name} 열기", lang=self._lang), card)
@@ -477,6 +478,9 @@ class HubMainWindow(OfficeAppMainWindow):
             for card, spec in self._cards:
                 card.setStyleSheet(
                     f"QFrame {{ background: {pal.page_bg}; border: 1px solid {pal.control_border}; border-radius: 6px; border-left: 5px solid {spec.accent}; }}"
+                )
+                card.ext_label.setStyleSheet(
+                    f"border: none; color: {pal.text_subtle if pal.is_dark else spec.accent}; font-weight: 600;"
                 )
                 w = self._card_widgets.get(spec.key)
                 if w is not None:

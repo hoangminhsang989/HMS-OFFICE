@@ -1,13 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314" width="164" height="314">
   <defs>
     <linearGradient id="wizBg" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0%" stop-color="#0B4F2A"/>
-      <stop offset="52%" stop-color="#087F5B"/>
-      <stop offset="100%" stop-color="#0F5257"/>
+      <stop offset="0%" stop-color="#151149"/>
+      <stop offset="52%" stop-color="#4338CA"/>
+      <stop offset="100%" stop-color="#181353"/>
     </linearGradient>
     <linearGradient id="wizGlow" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#3FE08E" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#3FE08E" stop-opacity="0.0"/>
+      <stop offset="0%" stop-color="#544AD5" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#544AD5" stop-opacity="0.0"/>
     </linearGradient>
   </defs>
   <rect x="0" y="0" width="164" height="314" fill="url(#wizBg)"/>
@@ -25,21 +25,21 @@
     <line x1="134" y1="164" x2="134" y2="314"/>
   </g>
   <!-- Highlighted matrix tiles -->
-  <rect x="66" y="210" width="34" height="24" fill="#6EE7B7" fill-opacity="0.24" stroke="#6EE7B7" stroke-opacity="0.55" stroke-width="1.2"/>
+  <rect x="66" y="210" width="34" height="24" fill="#7D76DF" fill-opacity="0.24" stroke="#7D76DF" stroke-opacity="0.55" stroke-width="1.2"/>
   <rect x="100" y="234" width="34" height="24" fill="#FFFFFF" fill-opacity="0.14"/>
   <!-- Mini chart bars -->
-  <rect x="24" y="264" width="10" height="28" rx="2" fill="#6EE7B7" fill-opacity="0.45"/>
+  <rect x="24" y="264" width="10" height="28" rx="2" fill="#7D76DF" fill-opacity="0.45"/>
   <rect x="40" y="252" width="10" height="40" rx="2" fill="#FFFFFF" fill-opacity="0.45"/>
   <rect x="56" y="242" width="10" height="50" rx="2" fill="#FDE68A" fill-opacity="0.72"/>
 
   <!-- Centered HMS-ECELL emblem in upper card zone -->
   <g transform="translate(34, 42) scale(0.375)">
-    <rect x="64" y="24" width="168" height="208" rx="22" fill="#083B1F"/>
-    <path d="M148 24 H210 A22 22 0 0 1 232 46 V94 H148 Z" fill="#3FE08E"/>
-    <rect x="76" y="94" width="72" height="68" fill="#146B3B"/>
-    <rect x="148" y="94" width="84" height="68" fill="#0A9A6E"/>
-    <path d="M148 162 H232 V210 A22 22 0 0 1 210 232 H148 Z" fill="#188A4B"/>
+    <rect x="64" y="24" width="168" height="208" rx="22" fill="#0F0D36"/>
+    <path d="M148 24 H210 A22 22 0 0 1 232 46 V94 H148 Z" fill="#544AD5"/>
+    <rect x="76" y="94" width="72" height="68" fill="#1D1867"/>
+    <rect x="148" y="94" width="84" height="68" fill="#261F85"/>
+    <path d="M148 162 H232 V210 A22 22 0 0 1 210 232 H148 Z" fill="#251F83"/>
     <rect x="22" y="62" width="128" height="128" rx="24" fill="#FFFFFF"/>
-    <path fill="#087F5B" d="M51 88 A5 5 0 0 1 56 83 H71 A5 5 0 0 1 76 88 V117 H98 V88 A5 5 0 0 1 103 83 H118 A5 5 0 0 1 123 88 V164 A5 5 0 0 1 118 169 H103 A5 5 0 0 1 98 164 V136 H76 V164 A5 5 0 0 1 71 169 H56 A5 5 0 0 1 51 164 Z"/>
+    <path fill="#4338CA" d="M51 88 A5 5 0 0 1 56 83 H71 A5 5 0 0 1 76 88 V117 H98 V88 A5 5 0 0 1 103 83 H118 A5 5 0 0 1 123 88 V164 A5 5 0 0 1 118 169 H103 A5 5 0 0 1 98 164 V136 H76 V164 A5 5 0 0 1 71 169 H56 A5 5 0 0 1 51 164 Z"/>
   </g>
 </svg>

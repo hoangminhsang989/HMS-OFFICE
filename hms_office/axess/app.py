@@ -82,7 +82,7 @@ class _RelationshipsCanvas(QWidget):
         self._bg_col = QColor("#F8FAFC")
         self._card_col = QColor("#FFFFFF")
         self._fg_col = QColor("#1F1F1F")
-        self._accent_col = QColor("#8F5A00")
+        self._accent_col = QColor("#8B1A87")
         self.setMinimumSize(640, 420)
 
     def set_palette_colors(self, bg_hex: str, card_hex: str, fg_hex: str, accent_hex: str) -> None:
@@ -439,7 +439,7 @@ class AxessMainWindow(AxessExtras, OfficeAppMainWindow):
         ll.setContentsMargins(0, 0, 0, 6)
         ll.setSpacing(4)
         self._nav_title = QLabel(tr("Tất cả đối tượng Access", "All Access Objects", "모든 Access 개체", lang=self._lang), left)
-        self._nav_title.setStyleSheet("background: #8F5A00; color: #FFFFFF; font-weight: 600; padding: 6px 10px; border: none;")
+        self._nav_title.setStyleSheet("background: #8B1A87; color: #FFFFFF; font-weight: 600; padding: 6px 10px; border: none;")
         ll.addWidget(self._nav_title)
 
         inner_nav = QVBoxLayout()
@@ -921,7 +921,7 @@ class AxessMainWindow(AxessExtras, OfficeAppMainWindow):
 
     def _apply_edata_styles(self) -> None:
         pal = self._palette
-        hdr_col = "#FCD34D" if pal.is_dark else "#8F5A00"
+        hdr_col = "#F0ABFC" if pal.is_dark else "#8B1A87"
         nav_bg = pal.ribbon_body_bg if pal.is_dark else "#F8F9FA"
         if hasattr(self, "_nav_pane"):
             self._nav_pane.setStyleSheet(f"QFrame {{ background: {nav_bg}; border-right: 1px solid {pal.control_border}; }}")
@@ -938,7 +938,7 @@ class AxessMainWindow(AxessExtras, OfficeAppMainWindow):
             self.ds_table.setStyleSheet(tbl_qss)
             self.sql_result.setStyleSheet(tbl_qss)
             self.design_table.setStyleSheet(tbl_qss)
-            self.rel_canvas.set_palette_colors(pal.canvas_bg, card_bg, pal.text_primary, "#D08A1E" if pal.is_dark else "#8F5A00")
+            self.rel_canvas.set_palette_colors(pal.canvas_bg, card_bg, pal.text_primary, "#D946EF" if pal.is_dark else "#8B1A87")
 
     def apply_office_theme(self, theme_name: str) -> None:
         super().apply_office_theme(theme_name)
@@ -2375,12 +2375,12 @@ class AxessMainWindow(AxessExtras, OfficeAppMainWindow):
             trs.append(f"<tr style='background:{row_bg}'>{''.join(tds)}</tr>")
         return (
             f"<html><body style='background:{bg};color:{fg};font-family:Segoe UI,Arial,sans-serif;margin:18px'>"
-            f"<div style='background:#8F5A00;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
+            f"<div style='background:#8B1A87;color:#FFFFFF;padding:12px 16px;border-radius:4px'>"
             f"<div style='font-size:15pt;font-weight:700'>{_html.escape(title)}</div>"
             f"<div style='font-size:9pt;opacity:0.9;margin-top:2px'>{self._report_note(len(rows))}</div>"
             f"</div>"
             f"<table width='100%' cellspacing='0' cellpadding='{2 if wide else 6}' style='font-size:{7 if wide else 10}pt;border-collapse:collapse;margin-top:14px;border:1px solid {bdr}'>"
-            f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #8F5A00'>{ths}</tr></thead>"
+            f"<thead><tr style='background:{th_bg};color:{th_fg};text-align:left;border-bottom:2px solid #8B1A87'>{ths}</tr></thead>"
             f"{''.join(trs)}"
             f"</table>"
             f"<div style='margin-top:12px;font-size:8.5pt;color:{sub};text-align:right'>HMS-EDATA Report Engine</div>"

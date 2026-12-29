@@ -3767,10 +3767,10 @@ def paint_slide(
 
         if selected_id and str(el.get("id")) == selected_id:
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor("#CC4410"), 1.6, Qt.PenStyle.DashLine))
+            p.setPen(QPen(QColor("#D6246E"), 1.6, Qt.PenStyle.DashLine))
             p.drawRect(rect.adjusted(-2, -2, 2, 2))
             p.setBrush(QColor("#FFFFFF"))
-            p.setPen(QPen(QColor("#CC4410"), 1.5))
+            p.setPen(QPen(QColor("#D6246E"), 1.5))
             for pt_h in _element_handle_points(x, y, w, h).values():
                 p.drawRect(QRectF(pt_h.x() - 4.5, pt_h.y() - 4.5, 9.0, 9.0))
         # Signs that tell the author of links and animations; the audience and the paper do not get them.
