@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from hms_excel.bridge import WorkbookBridge
 from hms_excel.i18n import get_language, localized_mode_label, normalize_language, t, tr
+from hms_excel.ui.localize import say
 from hms_excel.ui.theme import (
     EXCEL_GREEN,
     EXCEL_GREEN_TINT,
@@ -581,7 +582,7 @@ class ExcelStatusBar(QStatusBar):
 
     def set_notice(self, text: str) -> None:
         """Update the non-modal status notice text without overwriting mode or aggregates."""
-        self.notice_label.setText(str(text))
+        self.notice_label.setText(say(str(text)))
 
     def zoom_percent(self) -> int:
         """Return the current zoom percentage (``10..400``)."""

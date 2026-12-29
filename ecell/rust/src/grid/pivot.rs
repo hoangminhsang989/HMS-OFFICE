@@ -5330,6 +5330,7 @@ pub fn refresh_pivot_table(
                 value: stored,
                 formula: None,
                 style_id,
+                array: Default::default(),
             })
         };
         wb.sheet_by_index_mut(dest_sheet_idx).set_record(coord, rec);

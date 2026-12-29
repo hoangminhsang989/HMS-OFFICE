@@ -1649,6 +1649,7 @@ pub(crate) fn eval_data_table_on_workbook(
                 value: val,
                 formula: None,
                 style_id,
+                array: Default::default(),
             };
             if rec.is_empty() {
                 wb_ref.sheet_by_index_mut(sheet_idx).set_record(coord, None);

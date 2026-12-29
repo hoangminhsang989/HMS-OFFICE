@@ -819,6 +819,7 @@ impl Command for CreateChartCommand {
         let prev_drawings = wb.sheet(&canonical)?.drawings().to_vec();
         let mut next_drawings = prev_drawings.clone();
         let drawing_obj = DrawingObject {
+            source: None,
             id: drawing_id,
             name: dname,
             anchor: self.anchor.clone(),

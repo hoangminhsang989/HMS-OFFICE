@@ -8,8 +8,8 @@ use zip::ZipArchive;
 
 use crate::format::date_to_serial;
 use crate::formula::shift_formula;
-use crate::grid::default_cell_size;
 use crate::grid::sheet::DEFAULT_COL_WIDTH;
+use crate::grid::{default_cell_size, screen_digit_px};
 use crate::grid::{
     normalize_custom_view_guid, parse_legacy_password_hash, parse_sqref_str, rect_to_anchor,
     resolve_parent_style, AnchorKind, AnchorPlacement, AnchorPoint, AutoFilterState, CalcMode,
@@ -22,7 +22,7 @@ use crate::grid::{
     PasswordVerifier, PersonRecord, PivotCache, PivotSlicer, PivotTable, PivotTimeline,
     PrintCommentsMode, PrintErrorsMode, PrintOrder, ProtectedRange, RichTextRun, SheetProtection,
     SheetVisibility, SortKey, SortOn, SortOrder, SortSpec, SparklineColors, SparklineGroup,
-    SparklineItem, SparklineScale, SparklineType, StoredValue, StringId, TableColumn,
+    SparklineItem, SparklineScale, SparklineType, StoredValue, StringId, TableColumn, TextExtras,
     ThreadedComment, ThreadedMention, TotalsCalculation, ValidationAlertStyle, ValidationRule,
     ValidationType, WindowViewMode, Workbook, WorkbookProtection, Worksheet, DEFAULT_ROW_HEIGHT,
     EMU_PER_PX,
@@ -176,6 +176,7 @@ struct SheetLoadOutput {
     custom_prop_targets: Vec<(String, String)>,
     background_image_target: Option<String>,
     legacy_drawing_hf_target: Option<String>,
+    inline_rich: Vec<(CellCoord, Vec<RichTextRun>)>,
 }
 
 /// Reads an unencrypted workbook container or `.xlsx`/`.xlsm` workbook from an in-memory byte slice.
@@ -444,14 +445,14 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
         })
         .collect();
 
-    let (sst_ids, sst_rich, sst_phonetics) = match shared_strings_path
+    let sst_ids = match shared_strings_path
         .as_deref()
         .and_then(|p| tmp_cache.get_part(p))
     {
         Some(sst_bytes) => {
             parse_shared_strings(sst_bytes, &mut wb, &theme_palette, &indexed_palette)?
         }
-        None => (Vec::new(), Vec::new(), Vec::new()),
+        None => Vec::new(),
     };
 
     let mut loaded_sheets = Vec::with_capacity(wb_meta.sheets.len());
@@ -623,20 +624,24 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
             .map(|r| normalize_zip_path(&r.target))
             .collect();
 
+        let normal_font = &wb
+            .styles()
+            .get(xf_style_ids.first().copied().unwrap_or(0))
+            .font;
+        let normal_digit_px = screen_digit_px(&normal_font.name, normal_font.size);
         let mut loaded = parse_worksheet_xml(
             &sref.name,
             sref.state,
             sheet_bytes,
             &sheet_rels,
             &sst_ids,
-            &sst_rich,
-            &sst_phonetics,
             &xf_style_ids,
             &theme_palette,
             &indexed_palette,
             &dxf_colors,
             &dxf_id_map,
             wb_meta.date_1904,
+            normal_digit_px,
         )?;
 
         if let Some(c_path) = comments_path.as_deref() {
@@ -654,6 +659,20 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
                     merged.extend(items);
                     loaded.sheet.set_threaded_comments(merged);
                 }
+            }
+        }
+
+        for (coord, runs) in std::mem::take(&mut loaded.inline_rich) {
+            if let Some(mut rec) = loaded.sheet.get_record(coord).cloned() {
+                let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+                let extras = TextExtras {
+                    runs,
+                    phonetic: None,
+                };
+                rec.value = StoredValue::SharedText(
+                    wb.shared_strings_mut().intern_with_extras(&text, extras),
+                );
+                loaded.sheet.set_record(coord, Some(rec));
             }
         }
 
@@ -904,14 +923,17 @@ pub(crate) fn read_xlsx_bytes_plain(zip_bytes: &[u8]) -> Result<Workbook, GridEr
         let mut sheet = loaded.sheet;
         let normal_sid = xf_style_ids.first().copied().unwrap_or(0);
         let font = &wb.styles().get(normal_sid).font;
+        let digit_px = screen_digit_px(&font.name, font.size);
         let (col_px, row_px) = default_cell_size(
             &font.name,
             font.size,
-            loaded.default_col_width_chars.map(ooxml_col_width_to_px),
+            loaded
+                .default_col_width_chars
+                .map(|w| ooxml_col_width_to_px(w, digit_px)),
             loaded.default_row_height_pt.map(row_height_pt_to_px),
             sheet.base_col_width(),
         );
-        sheet.set_normal_cell(normal_sid, col_px, row_px);
+        sheet.set_normal_cell(normal_sid, digit_px, col_px, row_px);
         loaded_sheets.push(sheet);
     }
 
@@ -1906,25 +1928,60 @@ fn parse_pivot_table_cache_id_attr(bytes: &[u8]) -> Option<u32> {
     found
 }
 
-type ParsedSharedStrings = (
-    Vec<StringId>,
-    Vec<Option<Vec<RichTextRun>>>,
-    Vec<Option<String>>,
-);
+/// One child of `<rPr>` in a formatted run of a cell text.
+fn apply_run_property(
+    run: &mut RichTextRun,
+    name: &str,
+    e: &quick_xml::events::BytesStart<'_>,
+    theme: &ThemePalette,
+    indexed: &IndexedPalette,
+) {
+    match name {
+        "b" => run.bold = get_attr_bool(e, "val").unwrap_or(true),
+        "i" => run.italic = get_attr_bool(e, "val").unwrap_or(true),
+        "u" => {
+            run.underline = get_attr(e, "val")
+                .map(|v| !v.eq_ignore_ascii_case("none"))
+                .unwrap_or(true);
+        }
+        "strike" => run.strike = get_attr_bool(e, "val").unwrap_or(true),
+        "rFont" => {
+            if let Some(f) = get_attr(e, "val").filter(|s| !s.is_empty()) {
+                run.font_name = Some(f);
+            }
+        }
+        "sz" => {
+            if let Some(sz) = get_attr_f64(e, "val").filter(|&v| v > 0.0 && v <= 4096.0) {
+                run.font_size_tenth_pt = Some((sz * 10.0).round() as u16);
+            }
+        }
+        "color" => {
+            if let Some(rgb) = get_attr(e, "rgb").filter(|s| !s.is_empty()) {
+                run.color_argb = Some(rgb);
+            } else if let Some(rgb) = parse_color_element(e).and_then(|c| c.resolve(theme, indexed))
+            {
+                run.color_argb = Some(format!("FF{:06X}", rgb & 0xFF_FFFF));
+            }
+        }
+        "vertAlign" => {
+            run.vert_align = get_attr(e, "val")
+                .and_then(|v| crate::grid::FontVertAlign::parse_str(&v))
+                .unwrap_or_default();
+        }
+        _ => {}
+    }
+}
 
 fn parse_shared_strings(
     bytes: &[u8],
     wb: &mut Workbook,
     theme: &ThemePalette,
     indexed: &IndexedPalette,
-) -> Result<ParsedSharedStrings, GridError> {
+) -> Result<Vec<StringId>, GridError> {
     let mut ids = Vec::new();
-    let mut rich_entries: Vec<Option<Vec<RichTextRun>>> = Vec::new();
-    let mut phonetic_entries: Vec<Option<String>> = Vec::new();
     let mut in_si = false;
     let mut in_r = false;
     let mut in_rpr = false;
-    let mut has_r = false;
     let mut rph_depth = 0usize;
     let mut in_rph_t = false;
     let mut in_t = false;
@@ -1941,7 +1998,6 @@ fn parse_shared_strings(
                     in_si = true;
                     in_r = false;
                     in_rpr = false;
-                    has_r = false;
                     rph_depth = 0;
                     in_rph_t = false;
                     in_t = false;
@@ -1956,51 +2012,13 @@ fn parse_shared_strings(
                 "r" if in_si && rph_depth == 0 => {
                     in_r = true;
                     in_rpr = false;
-                    has_r = true;
                     cur_run = RichTextRun::default();
                     run_t.clear();
                 }
                 "rPr" if in_r && rph_depth == 0 => {
                     in_rpr = true;
                 }
-                "b" if in_rpr => {
-                    cur_run.bold = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "i" if in_rpr => {
-                    cur_run.italic = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "u" if in_rpr => {
-                    cur_run.underline = get_attr(&e, "val")
-                        .map(|v| !v.eq_ignore_ascii_case("none"))
-                        .unwrap_or(true);
-                }
-                "strike" if in_rpr => {
-                    cur_run.strike = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "rFont" if in_rpr => {
-                    if let Some(f) = get_attr(&e, "val").filter(|s| !s.is_empty()) {
-                        cur_run.font_name = Some(f);
-                    }
-                }
-                "sz" if in_rpr => {
-                    if let Some(sz) = get_attr_f64(&e, "val").filter(|&v| v > 0.0 && v <= 4096.0) {
-                        cur_run.font_size_tenth_pt = Some((sz * 10.0).round() as u16);
-                    }
-                }
-                "color" if in_rpr => {
-                    if let Some(rgb) = get_attr(&e, "rgb").filter(|s| !s.is_empty()) {
-                        cur_run.color_argb = Some(rgb);
-                    } else if let Some(rgb) =
-                        parse_color_element(&e).and_then(|c| c.resolve(theme, indexed))
-                    {
-                        cur_run.color_argb = Some(format!("FF{:06X}", rgb & 0xFF_FFFF));
-                    }
-                }
-                "vertAlign" if in_rpr => {
-                    cur_run.vert_align = get_attr(&e, "val")
-                        .and_then(|v| crate::grid::FontVertAlign::parse_str(&v))
-                        .unwrap_or_default();
-                }
+                name if in_rpr => apply_run_property(&mut cur_run, name, &e, theme, indexed),
                 "t" if in_si && rph_depth == 0 => {
                     in_t = true;
                     if in_r {
@@ -2015,47 +2033,8 @@ fn parse_shared_strings(
             Event::Empty(e) => match e.name().local_name().as_ref() {
                 "si" => {
                     ids.push(wb.shared_strings_mut().intern(""));
-                    rich_entries.push(None);
-                    phonetic_entries.push(None);
                 }
-                "b" if in_rpr => {
-                    cur_run.bold = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "i" if in_rpr => {
-                    cur_run.italic = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "u" if in_rpr => {
-                    cur_run.underline = get_attr(&e, "val")
-                        .map(|v| !v.eq_ignore_ascii_case("none"))
-                        .unwrap_or(true);
-                }
-                "strike" if in_rpr => {
-                    cur_run.strike = get_attr_bool(&e, "val").unwrap_or(true);
-                }
-                "rFont" if in_rpr => {
-                    if let Some(f) = get_attr(&e, "val").filter(|s| !s.is_empty()) {
-                        cur_run.font_name = Some(f);
-                    }
-                }
-                "sz" if in_rpr => {
-                    if let Some(sz) = get_attr_f64(&e, "val").filter(|&v| v > 0.0 && v <= 4096.0) {
-                        cur_run.font_size_tenth_pt = Some((sz * 10.0).round() as u16);
-                    }
-                }
-                "color" if in_rpr => {
-                    if let Some(rgb) = get_attr(&e, "rgb").filter(|s| !s.is_empty()) {
-                        cur_run.color_argb = Some(rgb);
-                    } else if let Some(rgb) =
-                        parse_color_element(&e).and_then(|c| c.resolve(theme, indexed))
-                    {
-                        cur_run.color_argb = Some(format!("FF{:06X}", rgb & 0xFF_FFFF));
-                    }
-                }
-                "vertAlign" if in_rpr => {
-                    cur_run.vert_align = get_attr(&e, "val")
-                        .and_then(|v| crate::grid::FontVertAlign::parse_str(&v))
-                        .unwrap_or_default();
-                }
+                name if in_rpr => apply_run_property(&mut cur_run, name, &e, theme, indexed),
                 _ => {}
             },
             Event::End(e) => match e.name().local_name().as_ref() {
@@ -2086,17 +2065,11 @@ fn parse_shared_strings(
                 "si" if in_si => {
                     in_si = false;
                     let decoded = unescape_ooxml_text(&cur);
-                    ids.push(wb.shared_strings_mut().intern(&decoded));
-                    if has_r && !cur_runs.is_empty() {
-                        rich_entries.push(Some(std::mem::take(&mut cur_runs)));
-                    } else {
-                        rich_entries.push(None);
-                    }
-                    if cur_phonetic.is_empty() {
-                        phonetic_entries.push(None);
-                    } else {
-                        phonetic_entries.push(Some(unescape_ooxml_text(&cur_phonetic)));
-                    }
+                    let extras = TextExtras {
+                        runs: std::mem::take(&mut cur_runs),
+                        phonetic: Some(unescape_ooxml_text(&cur_phonetic)),
+                    };
+                    ids.push(wb.shared_strings_mut().intern_with_extras(&decoded, extras));
                 }
                 _ => {}
             },
@@ -2114,7 +2087,7 @@ fn parse_shared_strings(
         Ok(())
     })?;
 
-    Ok((ids, rich_entries, phonetic_entries))
+    Ok(ids)
 }
 
 fn parse_comments_xml(bytes: &[u8], ws: &mut Worksheet) -> Result<(), GridError> {
@@ -2356,6 +2329,8 @@ fn parse_threaded_comments_xml(bytes: &[u8]) -> Result<Vec<ThreadedComment>, Gri
 struct PendingCell {
     coord: Option<CellCoord>,
     raw_s: Option<u32>,
+    /// `cm`: the array formula is a dynamic one, not entered with Ctrl+Shift+Enter.
+    has_cell_meta: bool,
     cell_type: String,
     f_type: Option<String>,
     f_ref: Option<String>,
@@ -2372,6 +2347,20 @@ struct PendingCell {
     has_v_tag: bool,
     is_text: String,
     has_is_tag: bool,
+    is_runs: Vec<RichTextRun>,
+    /// Inside `<rPr>` of the last of `is_runs`.
+    in_run_props: bool,
+}
+
+impl PendingCell {
+    /// The text run being read when it is inside `<rPr>`.
+    fn run_with_props(&mut self) -> Option<&mut RichTextRun> {
+        if self.in_run_props {
+            self.is_runs.last_mut()
+        } else {
+            None
+        }
+    }
 }
 
 fn apply_f_tag_attrs(cell: &mut PendingCell, e: &quick_xml::events::BytesStart<'_>) {
@@ -3815,14 +3804,13 @@ fn parse_worksheet_xml(
     bytes: &[u8],
     sheet_rels: &[RelationshipEntry],
     sst_ids: &[StringId],
-    sst_rich: &[Option<Vec<RichTextRun>>],
-    sst_phonetics: &[Option<String>],
     xf_style_ids: &[u32],
     theme: &ThemePalette,
     indexed: &IndexedPalette,
     dxf_colors: &[DxfColorEntry],
     dxf_id_map: &[u32],
     date_1904: bool,
+    digit_px: f64,
 ) -> Result<SheetLoadOutput, GridError> {
     let mut ws = Worksheet::new(name);
     ws.set_visibility(visibility);
@@ -3834,6 +3822,7 @@ fn parse_worksheet_xml(
     let rel_map: HashMap<&str, &RelationshipEntry> =
         sheet_rels.iter().map(|r| (r.id.as_str(), r)).collect();
 
+    let mut inline_rich: Vec<(CellCoord, Vec<RichTextRun>)> = Vec::new();
     let mut default_row_height_pt: Option<f64> = None;
     let mut default_col_width_chars: Option<f64> = None;
     let mut show_grid_lines: Option<bool> = None;
@@ -4337,7 +4326,21 @@ fn parse_worksheet_xml(
                     hf_buf.clear();
                     return Ok(());
                 }
+                if let Some(run) = cur_cell.as_mut().and_then(PendingCell::run_with_props) {
+                    apply_run_property(run, local.as_ref(), &e, theme, indexed);
+                    return Ok(());
+                }
                 match local.as_ref() {
+                    "r" if cell_child == CellChildState::InlineStr && rph_depth == 0 => {
+                        if let Some(cell) = cur_cell.as_mut() {
+                            cell.is_runs.push(RichTextRun::default());
+                        }
+                    }
+                    "rPr" if cell_child == CellChildState::InlineStr && rph_depth == 0 => {
+                        if let Some(cell) = cur_cell.as_mut() {
+                            cell.in_run_props = true;
+                        }
+                    }
                     "sheetPr" => {
                         in_sheet_pr = true;
                         if let Some(cn) = get_attr(&e, "codeName") {
@@ -4497,7 +4500,7 @@ fn parse_worksheet_xml(
                     }
                     "col" => {
                         if let Some(raw_col) =
-                            parse_col_attr(&e, xf_style_ids, default_col_width_chars)
+                            parse_col_attr(&e, xf_style_ids, default_col_width_chars, digit_px)
                         {
                             pending_cols.push(raw_col);
                         }
@@ -4527,6 +4530,7 @@ fn parse_worksheet_xml(
                         cur_cell = Some(PendingCell {
                             coord: Some(coord),
                             raw_s: get_attr_u32(&e, "s"),
+                            has_cell_meta: get_attr_u32(&e, "cm").is_some_and(|cm| cm > 0),
                             cell_type: get_attr(&e, "t").unwrap_or_else(|| "n".to_string()),
                             ..PendingCell::default()
                         });
@@ -4771,6 +4775,10 @@ fn parse_worksheet_xml(
                     }
                     return Ok(());
                 }
+                if let Some(run) = cur_cell.as_mut().and_then(PendingCell::run_with_props) {
+                    apply_run_property(run, local.as_ref(), &e, theme, indexed);
+                    return Ok(());
+                }
                 match local.as_ref() {
                     "sheetPr" => {
                         if let Some(cn) = get_attr(&e, "codeName") {
@@ -4929,7 +4937,7 @@ fn parse_worksheet_xml(
                     }
                     "col" => {
                         if let Some(raw_col) =
-                            parse_col_attr(&e, xf_style_ids, default_col_width_chars)
+                            parse_col_attr(&e, xf_style_ids, default_col_width_chars, digit_px)
                         {
                             pending_cols.push(raw_col);
                         }
@@ -4958,6 +4966,7 @@ fn parse_worksheet_xml(
                         let cell = PendingCell {
                             coord: Some(coord),
                             raw_s: get_attr_u32(&e, "s"),
+                            has_cell_meta: get_attr_u32(&e, "cm").is_some_and(|cm| cm > 0),
                             cell_type: get_attr(&e, "t").unwrap_or_else(|| "n".to_string()),
                             ..PendingCell::default()
                         };
@@ -4965,8 +4974,6 @@ fn parse_worksheet_xml(
                             cell,
                             &mut ws,
                             sst_ids,
-                            sst_rich,
-                            sst_phonetics,
                             xf_style_ids,
                             normal_sid,
                             date_1904,
@@ -5213,6 +5220,11 @@ fn parse_worksheet_xml(
                     "t" if cell_child == CellChildState::InlineStrText => {
                         cell_child = CellChildState::InlineStr;
                     }
+                    "rPr" if cell_child == CellChildState::InlineStr => {
+                        if let Some(cell) = cur_cell.as_mut() {
+                            cell.in_run_props = false;
+                        }
+                    }
                     "rPh" if rph_depth > 0 => {
                         rph_depth -= 1;
                     }
@@ -5220,13 +5232,18 @@ fn parse_worksheet_xml(
                         cell_child = CellChildState::None;
                     }
                     "c" => {
-                        if let Some(cell) = cur_cell.take() {
+                        if let Some(mut cell) = cur_cell.take() {
+                            if let (false, Some(coord)) = (cell.is_runs.is_empty(), cell.coord) {
+                                let mut runs = std::mem::take(&mut cell.is_runs);
+                                for run in &mut runs {
+                                    run.text = unescape_ooxml_text(&run.text);
+                                }
+                                inline_rich.push((coord, runs));
+                            }
                             finalize_cell(
                                 cell,
                                 &mut ws,
                                 sst_ids,
-                                sst_rich,
-                                sst_phonetics,
                                 xf_style_ids,
                                 normal_sid,
                                 date_1904,
@@ -5259,6 +5276,9 @@ fn parse_worksheet_xml(
                 CellChildState::InlineStrText if rph_depth == 0 => {
                     if let Some(cell) = cur_cell.as_mut() {
                         push_xml_text_or_ref(&mut cell.is_text, other)?;
+                        if let Some(run) = cell.is_runs.last_mut() {
+                            push_xml_text_or_ref(&mut run.text, other)?;
+                        }
                     }
                 }
                 _ => {}
@@ -5388,6 +5408,7 @@ fn parse_worksheet_xml(
         custom_prop_targets,
         background_image_target,
         legacy_drawing_hf_target,
+        inline_rich,
     })
 }
 
@@ -6003,6 +6024,7 @@ fn parse_col_attr(
     e: &quick_xml::events::BytesStart<'_>,
     xf_style_ids: &[u32],
     default_col_width_chars: Option<f64>,
+    digit_px: f64,
 ) -> Option<RawColAttr> {
     let min_1 = get_attr_u32(e, "min")?;
     let max_1 = get_attr_u32(e, "max")?;
@@ -6015,7 +6037,7 @@ fn parse_col_attr(
     let hidden = get_attr_bool(e, "hidden").unwrap_or(false);
     let custom_width = get_attr_bool(e, "customWidth");
     let width_chars = get_attr_f64(e, "width");
-    let width_px = width_chars.map(ooxml_col_width_to_px);
+    let width_px = width_chars.map(|w| ooxml_col_width_to_px(w, digit_px));
     let range_len = end_1based - start_1based + 1;
     let is_excel_default_width = width_chars.is_some_and(|w| {
         (w - 9.140625).abs() < 0.05
@@ -6254,8 +6276,6 @@ fn finalize_cell(
     cell: PendingCell,
     ws: &mut Worksheet,
     sst_ids: &[StringId],
-    sst_rich: &[Option<Vec<RichTextRun>>],
-    sst_phonetics: &[Option<String>],
     xf_style_ids: &[u32],
     normal_sid: u32,
     date_1904: bool,
@@ -6330,18 +6350,9 @@ fn finalize_cell(
     };
 
     let value = parse_cell_stored_value(&cell, sst_ids, date_1904)?;
-    if cell.cell_type == "s" && cell.has_v_tag {
-        if let Ok(idx) = cell.v_text.trim().parse::<usize>() {
-            if let Some(Some(runs)) = sst_rich.get(idx) {
-                ws.set_cell_rich_text(coord, runs.clone());
-            }
-            if let Some(Some(phonetic)) = sst_phonetics.get(idx) {
-                ws.set_cell_phonetic(coord, Some(phonetic.clone()));
-            }
-        }
-    }
     let has_cached_value = cell.has_v_tag && !matches!(value, StoredValue::Empty);
 
+    let mut array = crate::grid::ArrayExtent::default();
     let is_array_formula = cell
         .f_type
         .as_deref()
@@ -6354,6 +6365,9 @@ fn finalize_cell(
                     let cols = br.col - tl.col + 1;
                     if rows >= 1 && cols >= 1 && (rows as u64) * (cols as u64) <= 262_144 {
                         ws.register_spill_metadata(tl, rows, cols);
+                        if !cell.has_cell_meta {
+                            array = crate::grid::ArrayExtent::new(rows, cols).unwrap_or_default();
+                        }
                     }
                 }
             }
@@ -6397,6 +6411,7 @@ fn finalize_cell(
         value,
         formula: formula.clone(),
         style_id,
+        array,
     };
     if !rec.is_empty() || deferred_shared_si.is_some() {
         ws.set_record(coord, Some(rec));
@@ -6992,6 +7007,7 @@ fn parse_vml_form_controls(bytes: &[u8], ws: &Worksheet, out: &mut Vec<DrawingOb
                                 };
                                 let z_order = out.len() as u32;
                                 out.push(DrawingObject {
+                                    source: None,
                                     id: next_id,
                                     name,
                                     anchor,

@@ -641,6 +641,51 @@ def _build_ribbon_spec(excel_tokens: list[str], common_tokens: list[str]) -> dic
                 },
             ],
         },
+        {
+            "id": "TabObjectFormat",
+            "label": "Shape Format",
+            "groups": [
+                {
+                    "id": "GroupObjectStyles",
+                    "label": "Shape Styles",
+                    "commands": [
+                        cmd("object.fill", "Shape Fill", "object.fill", "shape_fill", "", "Fill the selected shape with a color", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.outline", "Shape Outline", "object.outline", "shape_outline", "", "Color, weight, dashes and arrows of the outline", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.effects", "Effects", "object.effects", "shape_effects", "", "Shadow, reflection, glow and soft edges", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.change_shape", "Change Shape", "object.change_shape", "shapes", "", "Give the shape or picture another outline", ["FormatObjectGroupBox", "StandardItems"]),
+                    ],
+                },
+                {
+                    "id": "GroupObjectPicture",
+                    "label": "Picture",
+                    "commands": [
+                        cmd("object.corrections", "Corrections", "object.corrections", "pic_corrections", "", "Brightness and contrast of the picture", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.recolor", "Color", "object.recolor", "pic_recolor", "", "Recolor the picture or make one color transparent", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.transparency", "Transparency", "object.transparency", "pic_transparency", "", "Let the cells show through the picture", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.crop", "Crop", "object.crop", "pic_crop", "", "Cut off the edges of the picture", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.reset", "Reset Picture", "object.reset", "pic_reset", "", "Undo every change made to the picture", ["FormatObjectGroupBox", "StandardItems"]),
+                    ],
+                },
+                {
+                    "id": "GroupObjectArrange",
+                    "label": "Arrange",
+                    "commands": [
+                        cmd("object.front", "Bring Front", "object.front", "bring_front", "", "Bring the object to the front", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.back", "Send Back", "object.back", "send_back", "", "Send the object to the back", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.rotate", "Rotate", "object.rotate", "rotate_obj", "", "Rotate or flip the object", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.snap", "Snap", "object.snap", "snap_obj", "", "Guides, connection points and cell edges that catch while dragging", ["FormatObjectGroupBox", "StandardItems"]),
+                    ],
+                },
+                {
+                    "id": "GroupObjectSize",
+                    "label": "Size",
+                    "commands": [
+                        cmd("object.format", "Format Object", "object.format", "format_obj", "", "Exact size, rotation and text of the object", ["FormatObjectGroupBox", "StandardItems"]),
+                        cmd("object.delete", "Delete", "object.delete", "delete_obj", "", "Delete the object", ["FormatObjectGroupBox", "StandardItems"]),
+                    ],
+                },
+            ],
+        },
     ]
 
     return {

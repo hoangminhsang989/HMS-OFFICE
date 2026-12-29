@@ -254,6 +254,11 @@ _CYCLE_ORDER: tuple[tuple[bool, bool], ...] = (
 _POINT_BEFORE_RE = re.compile(r"(?:^=|[=(,;+\-*/^&<>])\s*$")
 
 
+def without_array_braces(text: str) -> str:
+    """The formula itself of the ``{=…}`` the formula bar shows for an array formula."""
+    return text[1:-1] if text.startswith("{=") and text.endswith("}") else text
+
+
 def _parse_single_ref(token: str) -> tuple[bool, int, bool, int] | None:
     m = re.fullmatch(r"(\$?)([A-Za-z]{1,3})(\$?)([1-9][0-9]*)", token)
     if not m:

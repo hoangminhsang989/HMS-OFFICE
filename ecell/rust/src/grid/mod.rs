@@ -16,13 +16,14 @@ pub use hms_shared::office_chart_engine;
 pub mod page_setup;
 pub mod pivot;
 pub mod protection;
+mod screen_font;
 pub mod sheet;
 pub mod sparkline;
 pub mod table;
 pub mod validation;
 pub mod workbook;
 
-pub use cell::{CellRecord, CellValue, ExcelError, StoredValue, StringId};
+pub use cell::{ArrayExtent, CellRecord, CellValue, ExcelError, StoredValue, StringId};
 pub use cf::{
     evaluate_cf_viewport, format_sqref_str, normalize_sqref, parse_sqref_str, parse_sqref_token,
     subtract_rect_from_sqref, validate_cf_rule, CfCellVisual, CfIconSetType, CfOperator,
@@ -56,8 +57,8 @@ pub use drawing::{
     detect_media_format, normalize_drawing_z_orders, px_to_anchor_point, rect_to_anchor,
     reorder_drawings, resolve_drawing_rect, row_y_px, send_backward, send_to_back,
     sheet_scroll_geometry, AnchorKind, AnchorPlacement, AnchorPoint, DrawingKind, DrawingObject,
-    DrawingReorderOp, DrawingUpdate, FormControlKind, MediaAsset, ShapePreset, ShapeStyle,
-    ShapeTextAnchor, EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
+    DrawingReorderOp, DrawingSource, DrawingSourceRel, DrawingUpdate, FormControlKind, MediaAsset,
+    ShapePreset, ShapeStyle, ShapeTextAnchor, EMU_PER_PT, EMU_PER_PX, EMU_ROT_PER_DEG,
 };
 pub use filter_sort::{
     detect_current_region, AutoFilterOperator, AutoFilterState, ColumnFilterOptions,
@@ -70,7 +71,7 @@ pub use page_setup::{
     default_cell_size, format_header_footer_sections, format_header_footer_sections_with_sequence,
     format_print_area_formula, format_print_titles_formula, generate_custom_view_guid,
     normalize_custom_view_guid, parse_header_footer_sections, parse_print_area_for_sheet,
-    parse_print_area_formula, parse_print_titles_formula, CustomSheetViewSpec,
+    parse_print_area_formula, parse_print_titles_formula, screen_digit_px, CustomSheetViewSpec,
     CustomWorkbookViewSpec, FormattedHeaderFooter, FormattedHeaderFooterLine, HeaderFooterPatch,
     HeaderFooterRun, HeaderFooterSpec, HeaderFooterTimestamp, ManualPageBreak, PageMarginsPatch,
     PageMarginsSpec, PageOrientation, PageSetupPatch, PageSetupSpec, PaperSize, PrintCommentsMode,
@@ -95,6 +96,7 @@ pub use protection::{
     SheetProtection, WorkbookProtection, DEFAULT_PROTECT_SPIN_COUNT,
 };
 pub use search::{FindLookIn, FindMatch, FindOptions, XlCellType};
+pub(crate) use sheet::PART_OF_ARRAY;
 pub use sheet::{
     ranges_overlap, resolve_parent_style, CellComment, CellHyperlink, DataConsolidateRef,
     DataConsolidateSpec, EndDirection, HeaderFooterPictureSpec, IgnoredErrorEntry, InkPenKind,
@@ -126,7 +128,7 @@ pub use validation::{
 pub use workbook::{
     is_valid_webservice_url, validate_defined_name, validate_sheet_name, CalcMode, DefinedName,
     NonEmptyCellEntry, SharedStringTable, ShowObjectsMode, SmartTagShowMode, StyledCellEntry,
-    TargetScreenSize, UpdateLinksMode, WebFetchFn, Workbook, WorkbookOptions,
+    TargetScreenSize, TextExtras, UpdateLinksMode, WebFetchFn, Workbook, WorkbookOptions,
     WorkbookWindowVisibility, MAX_WEBSERVICE_RESPONSE_CHARS,
 };
 pub use workbook::{

@@ -7,8 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea, QWidget
 import pytest
 
@@ -491,6 +492,12 @@ def test_insert_shapes_gallery_memory_and_new_presets_parity(qapp) -> None:
         star_btn.click()
         qapp.processEvents()
         assert win._last_shape_preset == "star5"
+        # The shape is drawn with the mouse; a click alone gives it one inch
+        assert win.grid_canvas.object_drag.pending == "star5"
+        win.show()
+        qapp.processEvents()
+        spot = QPoint(400, 300)
+        QTest.mouseClick(win.grid_canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, spot)
         drawings = win.bridge.list_drawings()
         assert len(drawings) == 1
         assert drawings[0]["preset"] == "star5"

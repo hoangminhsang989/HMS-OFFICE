@@ -39,6 +39,9 @@ const DEFAULT_OFFICE_SCHEME: [u32; 12] = [
 pub struct ThemePalette {
     /// Stored in XML `clrScheme` order: `[dk1, lt1, dk2, lt2, accent1..6, hlink, folHlink]`.
     pub colors: [u32; 12],
+    /// Latin fonts of headings and of the body.
+    pub major_font: Option<String>,
+    pub minor_font: Option<String>,
 }
 
 impl Default for ThemePalette {
@@ -51,6 +54,8 @@ impl ThemePalette {
     pub const fn default_office() -> Self {
         Self {
             colors: DEFAULT_OFFICE_SCHEME,
+            major_font: None,
+            minor_font: None,
         }
     }
 
@@ -59,6 +64,8 @@ impl ThemePalette {
         let mut palette = Self::default_office();
         let mut in_clr_scheme = false;
         let mut current_slot: Option<usize> = None;
+        // Inside `majorFont` (true) or `minorFont` (false).
+        let mut in_font: Option<bool> = None;
 
         for_each_xml_event(bytes, "theme1.xml", |ev| {
             match ev {
@@ -66,6 +73,9 @@ impl ThemePalette {
                     let local = e.name().local_name();
                     match local.as_ref() {
                         "clrScheme" => in_clr_scheme = true,
+                        "majorFont" => in_font = Some(true),
+                        "minorFont" => in_font = Some(false),
+                        "latin" if in_font.is_some() => palette.set_font(in_font, &e),
                         name if in_clr_scheme && current_slot.is_none() => {
                             current_slot = theme_slot_index(name);
                         }
@@ -81,6 +91,11 @@ impl ThemePalette {
                         }
                         _ => {}
                     }
+                }
+                Event::Empty(e)
+                    if in_font.is_some() && e.name().local_name().as_ref() == "latin" =>
+                {
+                    palette.set_font(in_font, &e);
                 }
                 Event::Empty(e) if in_clr_scheme && current_slot.is_some() => {
                     let local = e.name().local_name();
@@ -100,7 +115,9 @@ impl ThemePalette {
                 }
                 Event::End(e) => {
                     let local = e.name().local_name();
-                    if local.as_ref() == "clrScheme" {
+                    if matches!(local.as_ref(), "majorFont" | "minorFont") {
+                        in_font = None;
+                    } else if local.as_ref() == "clrScheme" {
                         in_clr_scheme = false;
                         current_slot = None;
                     } else if in_clr_scheme && theme_slot_index(local.as_ref()).is_some() {
@@ -113,6 +130,15 @@ impl ThemePalette {
         })?;
 
         Ok(palette)
+    }
+
+    fn set_font(&mut self, major: Option<bool>, e: &BytesStart<'_>) {
+        let name = get_attr(e, "typeface").filter(|n| !n.trim().is_empty());
+        match major {
+            Some(true) => self.major_font = name,
+            Some(false) => self.minor_font = name,
+            None => {}
+        }
     }
 
     /// Resolves SpreadsheetML `theme="N"` index (`0..=11`) with optional ECMA-376 `tint`.

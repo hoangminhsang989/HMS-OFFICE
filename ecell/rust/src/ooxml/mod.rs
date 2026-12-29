@@ -1,5 +1,8 @@
 pub(crate) mod chartex_xml;
 mod charts_xml;
+mod drawing_source;
+pub(crate) use drawing_source::lies_on_side;
+pub(crate) use drawings_xml::REL_IMAGE;
 pub mod csv;
 pub(crate) mod drawings_xml;
 pub mod ods;
@@ -26,6 +29,7 @@ pub use reader::{
     read_xlsx_bytes, read_xlsx_bytes_with_password, read_xlsx_path, read_xlsx_path_with_password,
 };
 use theme::{IndexedPalette, ThemePalette};
+pub(crate) use writer::write_default_theme_xml;
 pub use writer::{
     write_xlsx_bytes, write_xlsx_bytes_with_password, write_xlsx_path,
     write_xlsx_path_with_password,
@@ -57,22 +61,23 @@ pub fn col_width_px_to_chars(px: f64) -> f64 {
     }
 }
 
-/// ECMA-376 §18.3.1.13 OOXML `<col width>` (already includes 5px padding) -> pixel width.
+/// ECMA-376 §18.3.1.13 OOXML `<col width>` (already includes the padding) -> pixel width.
+/// `digit_px` is the digit of the Normal font, [`crate::grid::Worksheet::digit_px`].
 #[inline]
-pub fn ooxml_col_width_to_px(width: f64) -> f64 {
+pub fn ooxml_col_width_to_px(width: f64, digit_px: f64) -> f64 {
     if !width.is_finite() || width <= 0.0 {
         return 0.0;
     }
-    (width * 7.0 + 0.5).floor()
+    (width * digit_px + 0.5).floor()
 }
 
 /// Pixel width -> ECMA-376 §18.3.1.13 OOXML `<col width>` quantized to 1/256th char units.
 #[inline]
-pub fn px_to_ooxml_col_width(px: f64) -> f64 {
+pub fn px_to_ooxml_col_width(px: f64, digit_px: f64) -> f64 {
     if !px.is_finite() || px <= 0.0 {
         return 0.0;
     }
-    ((px / 7.0) * 256.0).floor() / 256.0
+    ((px / digit_px) * 256.0).floor() / 256.0
 }
 
 /// Converts OOXML row height in points (`1 pt = 1/72 in`) to 96-DPI pixels.

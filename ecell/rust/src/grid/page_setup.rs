@@ -4,11 +4,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::coord::CellCoord;
-use super::drawing::AnchorKind;
+use super::drawing::{px_to_anchor_point, resolve_drawing_rect, AnchorKind};
 use super::filter_sort::AutoFilterState;
+use super::screen_font::digit_widths;
 use super::sheet::{SheetHiddenSnapshot, Worksheet};
 use super::workbook::Workbook;
-use super::GridError;
+use super::{GridError, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT};
 use crate::{MAX_COLS, MAX_ROWS};
 
 const MM_PER_INCH: f64 = 25.4;
@@ -16,7 +17,7 @@ const PTS_PER_INCH: f64 = 72.0;
 const PX_PER_INCH: f64 = 96.0;
 const PTS_PER_PX: f64 = PTS_PER_INCH / PX_PER_INCH;
 
-/// Digit width on the screen that the stored column widths (pixels) are based on.
+/// Digit of Calibri 11 on the screen, for a Normal font that is not known.
 const SCREEN_DIGIT_PX: f64 = 7.0;
 /// Printer dots per screen pixel at the 600 dpi that [`PAPER_METRICS`] was measured with.
 const PRINTER_DOTS_PER_PX: f64 = 600.0 / PX_PER_INCH;
@@ -58,6 +59,19 @@ const PAPER_METRICS: &[(&str, [FontMetrics; 7])] = &[
     ("trebuchet ms", [(35, 818, 18, 6), (39, 824, 20, 6), (44, 904, 20, 7), (48, 902, 22, 8), (52, 887, 24, 8), (57, 947, 24, 9), (61, 986, 25, 10)]),
     ("verdana", [(43, 1006, 14, 7), (48, 1067, 15, 8), (53, 1016, 17, 8), (58, 1027, 19, 10), (64, 1032, 20, 10), (69, 1074, 21, 11), (74, 1000, 24, 12)]),
     ("vni-times", [(34, 951, 17, 6), (38, 987, 18, 6), (42, 1027, 19, 7), (47, 989, 22, 8), (51, 1009, 23, 8), (55, 1047, 24, 9), (60, 1034, 26, 10)]),
+    ("바탕", [(40, 960, 14, 6), (45, 1000, 15, 6), (49, 1024, 16, 7), (55, 1000, 18, 8), (60, 1024, 19, 9), (64, 952, 22, 9), (70, 912, 25, 10)]),
+    ("굴림", [(38, 960, 14, 6), (43, 1000, 15, 6), (48, 1024, 16, 7), (53, 1000, 18, 8), (57, 1024, 19, 9), (62, 952, 22, 9), (67, 912, 25, 10)]),
+    ("굴림체", [(34, 960, 14, 6), (38, 1000, 15, 6), (42, 1024, 16, 7), (46, 1000, 18, 8), (50, 1024, 19, 8), (54, 952, 22, 9), (59, 912, 25, 10)]),
+    ("돋움", [(39, 960, 14, 6), (44, 1000, 15, 6), (48, 1024, 16, 6), (54, 1000, 18, 9), (58, 1024, 19, 8), (63, 952, 22, 8), (68, 912, 25, 10)]),
+];
+
+/// Names a Korean font has in a file written by Excel in another language.
+const FONT_ALIASES: &[(&str, &str)] = &[
+    ("맑은 고딕", "malgun gothic"),
+    ("batang", "바탕"),
+    ("gulim", "굴림"),
+    ("gulimche", "굴림체"),
+    ("dotum", "돋움"),
 ];
 
 /// Digit in 600 dpi dots, row height on paper per mille, row height and digit in screen pixels.
@@ -68,25 +82,44 @@ fn font_metrics(font_name: &str, font_size_pt: f64) -> Option<FontMetrics> {
     if !(8.0..=14.0).contains(&size) {
         return None;
     }
+    let asked = font_name.trim();
+    let name = FONT_ALIASES
+        .iter()
+        .find(|(alias, _)| alias.eq_ignore_ascii_case(asked))
+        .map_or(asked, |(_, name)| name);
     PAPER_METRICS
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(font_name.trim()))
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
         .map(|(_, sizes)| sizes[size as usize - 8])
+}
+
+/// Pixels of the widest digit of the Normal font, the unit of column widths in a file.
+pub fn screen_digit_px(font_name: &str, font_size_pt: f64) -> f64 {
+    font_metrics(font_name, font_size_pt)
+        .map(|(_, _, _, digit)| digit)
+        .or_else(|| digit_widths(font_name, font_size_pt).map(|(digit, _)| digit))
+        .map_or(SCREEN_DIGIT_PX, f64::from)
 }
 
 /// Factors `(x, y)` from the nominal size of columns and rows to their size on paper.
 pub fn paper_cell_factors(font_name: &str, font_size_pt: f64) -> (f64, f64) {
     match font_metrics(font_name, font_size_pt) {
-        Some((digit, row, _, _)) => (
-            f64::from(digit) / (SCREEN_DIGIT_PX * PRINTER_DOTS_PER_PX),
+        Some((digit, row, _, screen)) => (
+            f64::from(digit) / (f64::from(screen) * PRINTER_DOTS_PER_PX),
             f64::from(row) / 1000.0,
         ),
-        None => (1.0, 1.0),
+        None => match digit_widths(font_name, font_size_pt) {
+            Some((screen, paper)) => (
+                f64::from(paper) / (f64::from(screen) * PRINTER_DOTS_PER_PX),
+                1.0,
+            ),
+            None => (1.0, 1.0),
+        },
     }
 }
 
 /// Size `(column, row)` in pixels of the cells of a sheet that have none of their own, from its
-/// Normal font and from what its file says. Columns count in digits of 7 pixels, as everywhere.
+/// Normal font and from what its file says.
 pub fn default_cell_size(
     font_name: &str,
     font_size_pt: f64,
@@ -96,11 +129,11 @@ pub fn default_cell_size(
 ) -> (f64, f64) {
     let known = font_metrics(font_name, font_size_pt);
     let col = file_col_px.filter(|&w| w > 0.0).unwrap_or_else(|| {
-        let digit = known.map_or(SCREEN_DIGIT_PX, |(_, _, _, digit)| f64::from(digit));
+        let digit = screen_digit_px(font_name, font_size_pt);
         let padding = 2.0 * (digit / 4.0).ceil() + 1.0;
         let pixels = f64::from(base_col_chars.unwrap_or(8)) * digit + padding;
         // Excel rounds this width up to a multiple of 8 pixels.
-        (pixels / 8.0).ceil() * 8.0 / digit * SCREEN_DIGIT_PX
+        (pixels / 8.0).ceil() * 8.0
     });
     // A file made on a screen of another density has another height; Excel follows the font.
     let row = known
@@ -1525,11 +1558,19 @@ fn sheet_content_extent(ws: &Worksheet) -> Option<((u32, u16), (u32, u16))> {
                 expand(from.row, from.col);
                 expand(to.row, to.col);
             }
-            AnchorKind::OneCell { from, .. } => {
-                expand(from.row, from.col);
+            _ => {
+                let (x, y, w, h) =
+                    resolve_drawing_rect(ws, d, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT);
+                for (px, py) in [(x, y), (x + w, y + h)] {
+                    let at = px_to_anchor_point(ws, px, py, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT);
+                    expand(at.row, at.col);
+                }
             }
-            AnchorKind::Absolute { .. } => {}
         }
+    }
+    for &(x, y) in ws.ink_strokes().iter().flat_map(|s| &s.points) {
+        let at = px_to_anchor_point(ws, x, y, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT);
+        expand(at.row, at.col);
     }
     bounds
 }
@@ -1858,7 +1899,7 @@ pub fn compute_print_pages_with_areas(
         let last_row = areas.iter().map(|&(_, (r1, _))| r1 + 1).max().unwrap_or(1);
         let digits = last_row.to_string().len().max(3) as f64;
         (
-            (digits * SCREEN_DIGIT_PX * PTS_PER_PX + 3.6) * col_factor,
+            (digits * ws.digit_px() * PTS_PER_PX + 3.6) * col_factor,
             ws.default_row_px() * PTS_PER_PX * row_factor,
         )
     } else {

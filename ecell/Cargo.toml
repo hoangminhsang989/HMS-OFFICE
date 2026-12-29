@@ -1,6 +1,6 @@
 [package]
 name = "hms_excel_core"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 
 [lib]
@@ -131,7 +131,7 @@ path = "rust/tests/excel_formula_xll_calc_golden.rs"
 [dependencies]
 hms_shared = { path = "../crates/hms_shared" }
 pyo3 = { version = "0.24", features = ["extension-module", "abi3-py310"] }
-serde = { version = "1.0", features = ["derive"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 thiserror = "2.0"
 zip = { version = "2.6", default-features = false, features = ["deflate"] }

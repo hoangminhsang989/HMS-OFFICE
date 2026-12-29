@@ -98,12 +98,33 @@ pub enum StoredValue {
     Error(ExcelError),
 }
 
+/// Size of an array formula entered with Ctrl+Shift+Enter, kept with its first cell. Empty for
+/// every other cell, dynamic arrays included. Fits the space a record has left over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArrayExtent(u32);
+
+impl ArrayExtent {
+    /// `None` when the block is larger than an array formula can be here.
+    pub fn new(rows: u32, cols: u16) -> Option<Self> {
+        let fits = (1..=crate::MAX_ROWS.min((1 << 20) - 1)).contains(&rows)
+            && (1..=4095).contains(&cols)
+            && u64::from(rows) * u64::from(cols) <= 262_144;
+        fits.then_some(Self(rows | u32::from(cols) << 20))
+    }
+
+    pub fn get(self) -> Option<(u32, u16)> {
+        (self.0 != 0).then_some((self.0 & ((1 << 20) - 1), (self.0 >> 20) as u16))
+    }
+}
+
 /// Per-cell record stored inside sparse sheet tiles.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CellRecord {
     pub value: StoredValue,
     pub formula: Option<String>,
     pub style_id: u32,
+    #[serde(default)]
+    pub array: ArrayExtent,
 }
 
 impl CellRecord {
@@ -112,6 +133,7 @@ impl CellRecord {
             value,
             formula: None,
             style_id: 0,
+            array: ArrayExtent::default(),
         }
     }
 
@@ -120,6 +142,7 @@ impl CellRecord {
             value: StoredValue::Empty,
             formula: Some(formula),
             style_id: 0,
+            array: ArrayExtent::default(),
         }
     }
 
@@ -128,6 +151,7 @@ impl CellRecord {
             value: StoredValue::Empty,
             formula: None,
             style_id,
+            array: ArrayExtent::default(),
         }
     }
 

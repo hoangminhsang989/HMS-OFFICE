@@ -2082,6 +2082,14 @@ fn apply_top_level_result(
 ) {
     let origin = key.1;
     let sheet_low = &key.0;
+    let res = match wb
+        .sheet_by_index(s_idx)
+        .get_record(origin)
+        .and_then(|rec| rec.array.get())
+    {
+        Some((rows, cols)) => fit_to_block(res, rows as usize, cols as usize),
+        None => res,
+    };
 
     match res {
         TopLevelResult::Scalar(val) => {
@@ -2145,6 +2153,9 @@ fn apply_top_level_result(
             let blockers = {
                 let ws = wb.sheet_by_index(s_idx);
                 let mut found: Vec<CellKey> = Vec::new();
+                let own = ws
+                    .get_record(origin)
+                    .is_some_and(|rec| rec.array.get().is_some());
                 for &(m_tl, m_br) in ws.merged_ranges() {
                     if ranges_overlap((origin, end_coord), (m_tl, m_br)) {
                         found.push((sheet_low.clone(), m_tl));
@@ -2163,7 +2174,10 @@ fn apply_top_level_result(
                     origin.col,
                     end_coord.col,
                     |coord, _rec| {
-                        if coord != origin && ws.spill_targets().get(&coord) != Some(&origin) {
+                        if !own
+                            && coord != origin
+                            && ws.spill_targets().get(&coord) != Some(&origin)
+                        {
                             found.push((sheet_low.clone(), coord));
                             if let Some(&other_origin) = ws.spill_targets().get(&coord) {
                                 found.push((sheet_low.clone(), other_origin));
@@ -2228,6 +2242,32 @@ fn apply_top_level_result(
             }
         }
     }
+}
+
+/// The result of an array formula in the cells it was entered in: a single value, row or column
+/// is repeated, what does not fit is left out and cells without a value show `#N/A`.
+fn fit_to_block(res: TopLevelResult, rows: usize, cols: usize) -> TopLevelResult {
+    let grid = match res {
+        TopLevelResult::Scalar(CellValue::Error(ExcelError::Spill)) => return res,
+        TopLevelResult::Scalar(v) => vec![vec![v]],
+        TopLevelResult::Array(grid) => grid,
+    };
+    let (r_cnt, c_cnt) = (grid.len(), grid.first().map_or(0, Vec::len));
+    let at = |i: usize, count: usize| if count == 1 { 0 } else { i };
+    TopLevelResult::Array(
+        (0..rows)
+            .map(|r| {
+                (0..cols)
+                    .map(|c| {
+                        grid.get(at(r, r_cnt))
+                            .and_then(|row| row.get(at(c, c_cnt)))
+                            .cloned()
+                            .unwrap_or(CellValue::Error(ExcelError::Na))
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 fn eval_root_expr(expr: &Expr, ctx: &EvalContext<'_>) -> EvalValue {

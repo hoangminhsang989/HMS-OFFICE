@@ -226,6 +226,14 @@ def draw_border_edge_parity(
         painter.drawLine(p1, p2)
 
 
+_HYPHEN_BEFORE_DIGIT = re.compile(r"(?<=[^\W_]-)(?=\d)|(?<=--)(?=\d)")
+
+
+def with_line_breaks(text: str) -> str:
+    """Text to be wrapped as Excel does it: a line may also end at a hyphen before a digit."""
+    return _HYPHEN_BEFORE_DIGIT.sub("\u200b", text) if "-" in text else text
+
+
 def draw_rich_text(
     painter: QPainter,
     rect: QRectF,
@@ -247,8 +255,11 @@ def draw_rich_text(
     base_pt = max(0.01, base_font.pointSizeF())
     option = QTextOption()
     option.setAlignment(h_flag)
-    option.setWrapMode(QTextOption.WrapMode.WordWrap if wrap else QTextOption.WrapMode.NoWrap)
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere if wrap else QTextOption.WrapMode.NoWrap)
     formats: list[QTextLayout.FormatRange] = []
+    if wrap:
+        runs = [{**run, "text": with_line_breaks(str(run.get("text") or ""))} for run in runs]
+        display = "".join(run["text"] for run in runs)
     pos = 0
     for run in runs:
         text = str(run.get("text") or "")
@@ -338,7 +349,8 @@ def draw_cell_text_with_parity(
     align_cfg = style.get("alignment", {})
     h_name = str(align_cfg.get("horizontal", "general"))
     v_name = str(align_cfg.get("vertical", "bottom"))
-    wrap_text = bool(align_cfg.get("wrap_text", False))
+    # Excel wraps text only, never numbers.
+    wrap_text = bool(align_cfg.get("wrap_text", False)) and value_kind != "number"
     shrink = bool(align_cfg.get("shrink_to_fit", False))
     indent = int(align_cfg.get("indent", 0) or 0)
     rot = int(align_cfg.get("text_rotation", 0) or 0)
@@ -490,8 +502,11 @@ def draw_cell_text_with_parity(
         painter.drawText(draw_rect, int(Qt.AlignmentFlag.AlignLeft | v_flag | Qt.TextFlag.TextSingleLine), sym)
         painter.drawText(draw_rect, int(Qt.AlignmentFlag.AlignRight | v_flag | Qt.TextFlag.TextSingleLine), num_txt)
     else:
-        line_flag = Qt.TextFlag.TextWordWrap if (wrap_text or "\n" in display) else Qt.TextFlag.TextSingleLine
-        painter.drawText(draw_rect, int(h_flag | v_flag | line_flag), display)
+        if wrap_text or "\n" in display:
+            line_flag = Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere
+            painter.drawText(draw_rect, int(h_flag | v_flag | line_flag), with_line_breaks(display))
+        else:
+            painter.drawText(draw_rect, int(h_flag | v_flag | Qt.TextFlag.TextSingleLine), display)
 
     if underline_kind in ("double", "single_accounting", "double_accounting"):
         draw_underline_parity(

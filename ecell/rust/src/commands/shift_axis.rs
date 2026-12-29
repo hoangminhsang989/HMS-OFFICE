@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
-use crate::formula::shift_formula_structural;
+use crate::formula::{shift_formula_structural, ShiftScope};
 use crate::grid::cf::{normalize_sqref, shift_rule_formulas_structural, ConditionalFormatRule};
 use crate::grid::drawing::{AnchorKind, AnchorPlacement, AnchorPoint, DrawingKind, DrawingObject};
 use crate::grid::pivot::{PivotCache, PivotTable};
@@ -50,6 +50,27 @@ impl ShiftAxis {
         }
     }
 
+    /// Index on the other axis.
+    const fn cross_idx(self, c: CellCoord) -> u32 {
+        match self {
+            Self::Row => c.col as u32,
+            Self::Col => c.row,
+        }
+    }
+
+    const fn with_cross_idx(self, c: CellCoord, idx: u32) -> CellCoord {
+        match self {
+            Self::Row => CellCoord {
+                row: c.row,
+                col: idx as u16,
+            },
+            Self::Col => CellCoord {
+                row: idx,
+                col: c.col,
+            },
+        }
+    }
+
     const fn oob_err(self, v: u32) -> GridError {
         match self {
             Self::Row => GridError::RowOutOfBounds {
@@ -93,6 +114,85 @@ impl ShiftAxis {
     }
 }
 
+/// The columns (rows, when cells go sideways) that are shifted; `None` for all of them.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    axis: ShiftAxis,
+    lines: Option<(u32, u32)>,
+}
+
+impl Band {
+    fn holds(self, c: CellCoord) -> bool {
+        self.lines
+            .is_none_or(|(lo, hi)| (lo..=hi).contains(&self.axis.cross_idx(c)))
+    }
+
+    fn holds_rect(self, rect: (CellCoord, CellCoord)) -> bool {
+        self.holds(rect.0) && self.holds(rect.1)
+    }
+
+    fn touches(self, rect: (CellCoord, CellCoord)) -> bool {
+        self.lines.is_none_or(|(lo, hi)| {
+            self.axis.cross_idx(rect.0) <= hi && self.axis.cross_idx(rect.1) >= lo
+        })
+    }
+
+    /// Only shapes that lie wholly over shifted cells go with them.
+    fn holds_drawing(self, d: &DrawingObject) -> bool {
+        let line = |pt: AnchorPoint| match self.axis {
+            ShiftAxis::Row => pt.col as u32,
+            ShiftAxis::Col => pt.row,
+        };
+        self.lines.is_none_or(|(lo, hi)| match &d.anchor {
+            AnchorKind::Absolute { .. } => false,
+            AnchorKind::OneCell { from, .. } => (lo..=hi).contains(&line(*from)),
+            AnchorKind::TwoCell { from, to, .. } => line(*from) >= lo && line(*to) <= hi,
+        })
+    }
+
+    /// Like `shift_sqref_axis`; the parts beside the band stay where they are.
+    fn shift_sqref(
+        self,
+        sqref: &[(CellCoord, CellCoord)],
+        start: u32,
+        delta: i32,
+        del_start: Option<u32>,
+    ) -> Result<Vec<(CellCoord, CellCoord)>, GridError> {
+        let axis = self.axis;
+        let Some((lo, hi)) = self.lines else {
+            return shift_sqref_axis(sqref, axis, start, delta, del_start, true);
+        };
+        let first = del_start.unwrap_or(start);
+        let mut out = Vec::with_capacity(sqref.len());
+        for &(tl, br) in sqref {
+            if !self.touches((tl, br)) || axis.coord_idx(br) < first {
+                out.push((tl, br));
+                continue;
+            }
+            let (a, b) = (axis.cross_idx(tl), axis.cross_idx(br));
+            if a < lo {
+                out.push((tl, axis.with_cross_idx(br, lo - 1)));
+            }
+            if b > hi {
+                out.push((axis.with_cross_idx(tl, hi + 1), br));
+            }
+            let inside = (
+                axis.with_cross_idx(tl, a.max(lo)),
+                axis.with_cross_idx(br, b.min(hi)),
+            );
+            out.extend(shift_sqref_axis(
+                &[inside],
+                axis,
+                start,
+                delta,
+                del_start,
+                true,
+            )?);
+        }
+        Ok(out)
+    }
+}
+
 fn shift_expr_preserving_eq(
     raw: &str,
     formula_sheet: &str,
@@ -100,7 +200,7 @@ fn shift_expr_preserving_eq(
     axis: ShiftAxis,
     start: u32,
     delta: i32,
-    del_start: Option<u32>,
+    scope: ShiftScope,
 ) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() || delta == 0 {
@@ -123,7 +223,7 @@ fn shift_expr_preserving_eq(
         min_row,
         min_col,
         delta,
-        del_start,
+        scope,
     );
     if has_eq {
         shifted
@@ -585,6 +685,7 @@ struct ShiftAxisState {
     sheet: String,
     start: u32,
     delta: i32,
+    band: Band,
     record_changes: Vec<(CellCoord, Option<CellRecord>, Option<CellRecord>)>,
     override_changes: Vec<(CellCoord, bool, bool)>,
     comment_changes: Vec<(CellCoord, Option<CellComment>, Option<CellComment>)>,
@@ -660,6 +761,7 @@ impl ShiftAxisState {
             sheet: sheet.into(),
             start,
             delta,
+            band: Band { axis, lines: None },
             record_changes: Vec::new(),
             override_changes: Vec::new(),
             comment_changes: Vec::new(),
@@ -722,6 +824,18 @@ impl ShiftAxisState {
             cross_sheet_dirty: Vec::new(),
             pivots_dirty: false,
             executed_once: false,
+        }
+    }
+
+    fn ensure_allowed(&self, wb: &Workbook, sheet: &str) -> Result<(), GridError> {
+        if self.band.lines.is_some() {
+            wb.ensure_sheet_contents_unlocked(sheet)
+        } else if self.delta > 0 {
+            wb.ensure_sheet_permission(sheet, self.axis.insert_perm())
+        } else if self.delta < 0 {
+            wb.ensure_sheet_permission(sheet, self.axis.delete_perm())
+        } else {
+            Ok(())
         }
     }
 
@@ -1055,7 +1169,7 @@ impl ShiftAxisState {
             if let Some(prev) = &self.prev_filter_hidden {
                 hidden = prev.clone();
             }
-        } else if self.axis == ShiftAxis::Row && self.delta > 0 {
+        } else if self.axis == ShiftAxis::Row && self.delta > 0 && self.band.lines.is_none() {
             let new_rows = self.start..self.start.saturating_add(self.delta as u32);
             hidden.retain(|r| !new_rows.contains(r));
         }
@@ -1076,11 +1190,7 @@ impl ShiftAxisState {
 
     fn execute(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
         let canonical = wb.sheet(&self.sheet)?.name().to_string();
-        if self.delta > 0 {
-            wb.ensure_sheet_permission(&canonical, self.axis.insert_perm())?;
-        } else if self.delta < 0 {
-            wb.ensure_sheet_permission(&canonical, self.axis.delete_perm())?;
-        }
+        self.ensure_allowed(wb, &canonical)?;
         if self.delta == 0 {
             self.executed_once = true;
             return Ok(());
@@ -1105,6 +1215,18 @@ impl ShiftAxisState {
         let del_start = (delta < 0).then(|| (start as i64 + delta as i64) as u32);
         let keep_cut = del_start.unwrap_or(start);
         let max_extent = axis.max_extent();
+        let band = self.band;
+        let whole = band.lines.is_none();
+        let scope = ShiftScope {
+            del_start,
+            band: band.lines,
+        };
+        // Cells that go to another place; those of the deleted part are not among them.
+        let moves = |c: CellCoord| axis.coord_idx(c) >= start && band.holds(c);
+        // Something that reaches the shifted cells but does not lie wholly in their columns.
+        let torn = |rect: (CellCoord, CellCoord)| {
+            band.touches(rect) && !band.holds_rect(rect) && axis.coord_idx(rect.1) >= keep_cut
+        };
         let (min_row, min_col) = match axis {
             ShiftAxis::Row => (Some(start), None),
             ShiftAxis::Col => (None, Some(start as u16)),
@@ -1127,6 +1249,7 @@ impl ShiftAxisState {
         let mut next_freeze_opt: Option<(u32, u16)> = None;
         let mut next_split_opt: Option<(u32, u16)> = None;
 
+        let mut new_cells: Vec<(CellCoord, u32)> = Vec::new();
         let mut next_merges: Vec<(CellCoord, CellCoord)> = Vec::new();
         let mut next_tables: Vec<Option<ExcelTable>> = Vec::new();
         let mut next_af: Option<AutoFilterState> = None;
@@ -1141,6 +1264,14 @@ impl ShiftAxisState {
             prev_spill_targets = ws.spill_targets().clone();
 
             for &m in ws.merged_ranges() {
+                if !band.touches(m) {
+                    next_merges.push(m);
+                    continue;
+                }
+                // Excel takes a merged cell apart when only a part of it is shifted.
+                if torn(m) {
+                    continue;
+                }
                 if let Some(m) = stretch_rect(m, axis, start, delta, del_start)? {
                     if m.0 != m.1 {
                         next_merges.push(m);
@@ -1148,13 +1279,33 @@ impl ShiftAxisState {
                 }
             }
             for tbl in ws.tables() {
+                if !band.touches(tbl.range) {
+                    next_tables.push(Some(tbl.clone()));
+                    continue;
+                }
+                if torn(tbl.range) {
+                    return Err(GridError::InvalidDataTool(
+                        "This operation is not allowed. It would shift cells in a table on your worksheet."
+                            .to_string(),
+                    ));
+                }
                 next_tables.push(stretch_table(tbl, axis, start, delta, del_start)?);
             }
             if let Some(af) = ws.auto_filter() {
-                next_af = stretch_filter(af, axis, start, delta, del_start)?;
+                let (head, foot) = (af.range.0.row, af.range.1.row);
+                let grows = axis == ShiftAxis::Row && delta > 0 && head < start && start <= foot;
+                next_af = if band.holds_rect(af.range) || (grows && band.touches(af.range)) {
+                    stretch_filter(af, axis, start, delta, del_start)?
+                } else {
+                    Some(af.clone())
+                };
             }
             if let Some(ss) = ws.sort_state() {
-                next_sort = stretch_sort(ss, axis, start, delta, del_start)?;
+                next_sort = if band.holds_rect(ss.range) {
+                    stretch_sort(ss, axis, start, delta, del_start)?
+                } else {
+                    Some(ss.clone())
+                };
             }
             for pt in wb.pivot_tables() {
                 if pt.sheet.eq_ignore_ascii_case(&canonical) {
@@ -1162,6 +1313,15 @@ impl ShiftAxisState {
                         .occupied_bounds
                         .or(pt.location_bounds)
                         .unwrap_or((pt.top_left, pt.top_left));
+                    if !band.touches(rect) {
+                        continue;
+                    }
+                    if torn(rect) {
+                        return Err(GridError::InvalidDataTool(
+                            "We can't make this change because it would move part of a PivotTable."
+                                .to_string(),
+                        ));
+                    }
                     guard_rect_on_axis(rect, axis, start, delta, del_start, "a PivotTable", false)?;
                     if axis.coord_idx(pt.top_left) >= start {
                         let _ = axis.shift_val(axis.coord_idx(pt.top_left), delta)?;
@@ -1183,7 +1343,33 @@ impl ShiftAxisState {
                 }
                 .max(1);
                 let sp_hi = sp_lo + sp_len - 1;
-                if sp_lo >= start {
+                let rect = (
+                    origin,
+                    CellCoord {
+                        row: origin.row + rows.max(1) - 1,
+                        col: origin.col + cols.max(1) - 1,
+                    },
+                );
+                if !band.touches(rect) {
+                    continue;
+                }
+                let is_block = (rows, cols) != (1, 1)
+                    && ws
+                        .get_record(origin)
+                        .is_some_and(|rec| rec.array.get().is_some());
+                if is_block {
+                    let cut = if delta > 0 {
+                        sp_lo < start && start <= sp_hi
+                    } else {
+                        sp_lo < start && sp_hi >= keep_cut && !(sp_lo >= keep_cut && sp_hi < start)
+                    };
+                    if cut || torn(rect) {
+                        return Err(GridError::InvalidDataTool(
+                            crate::grid::PART_OF_ARRAY.to_string(),
+                        ));
+                    }
+                }
+                if sp_lo >= start && band.holds_rect(rect) {
                     let _ = axis.shift_val(sp_hi, delta)?;
                     shifted_spills.push((origin, rows, cols));
                 } else if sp_hi >= keep_cut {
@@ -1199,6 +1385,11 @@ impl ShiftAxisState {
                 }
                 _ => (1, 1, 0, 0),
             };
+            let (r0_del, c0_del, r1_del, c1_del) = match (axis, band.lines) {
+                (ShiftAxis::Row, Some((lo, hi))) => (r0_del, lo as u16, r1_del, hi as u16),
+                (ShiftAxis::Col, Some((lo, hi))) => (lo, c0_del, hi, c1_del),
+                _ => (r0_del, c0_del, r1_del, c1_del),
+            };
             if r0_del <= r1_del && c0_del <= c1_del {
                 let _ = ws.visit_range_records(r0_del, r1_del, c0_del, c1_del, |coord, _| {
                     del_zone_coords.insert(coord);
@@ -1209,27 +1400,31 @@ impl ShiftAxisState {
                 }
                 for &coord in ws.comments().keys() {
                     let a = axis.coord_idx(coord);
-                    if a >= keep_cut && a < start {
+                    if a >= keep_cut && a < start && band.holds(coord) {
                         del_zone_coords.insert(coord);
                     }
                 }
                 for &coord in ws.hyperlinks().keys() {
                     let a = axis.coord_idx(coord);
-                    if a >= keep_cut && a < start {
+                    if a >= keep_cut && a < start && band.holds(coord) {
                         del_zone_coords.insert(coord);
                     }
                 }
             }
 
-            if keep_cut > 0 {
+            if keep_cut > 0 || !whole {
                 let (pr0, pc0, pr1, pc1) = match axis {
+                    _ if !whole => (0, 0, crate::MAX_ROWS - 1, crate::MAX_COLS - 1),
                     ShiftAxis::Row => (0, 0, keep_cut - 1, crate::MAX_COLS - 1),
                     ShiftAxis::Col => (0, 0, crate::MAX_ROWS - 1, (keep_cut - 1) as u16),
                 };
                 let _ = ws.visit_range_records(pr0, pr1, pc0, pc1, |coord, rec| {
+                    if axis.coord_idx(coord) >= keep_cut && band.holds(coord) {
+                        return ControlFlow::<()>::Continue(());
+                    }
                     if let Some(ref f) = rec.formula {
                         let shifted = shift_formula_structural(
-                            f, &canonical, &canonical, min_row, min_col, delta, del_start,
+                            f, &canonical, &canonical, min_row, min_col, delta, scope,
                         );
                         if &shifted != f {
                             let mut next_rec = rec.clone();
@@ -1245,6 +1440,26 @@ impl ShiftAxisState {
                 ShiftAxis::Row => (start, 0, crate::MAX_ROWS - 1, crate::MAX_COLS - 1),
                 ShiftAxis::Col => (0, start as u16, crate::MAX_ROWS - 1, crate::MAX_COLS - 1),
             };
+            let (sr0, sc0, sr1, sc1) = match (axis, band.lines) {
+                (ShiftAxis::Row, Some((lo, hi))) => (sr0, lo as u16, sr1, hi as u16),
+                (ShiftAxis::Col, Some((lo, hi))) => (lo, sc0, hi, sc1),
+                _ => (sr0, sc0, sr1, sc1),
+            };
+            // New cells look like the ones above them (to the left of them).
+            if !whole && delta > 0 && start > 0 {
+                let (r0, c0, r1, c1) = match axis {
+                    ShiftAxis::Row => (start - 1, sc0, start - 1, sc1),
+                    ShiftAxis::Col => (sr0, (start - 1) as u16, sr1, (start - 1) as u16),
+                };
+                let _ = ws.visit_range_records(r0, r1, c0, c1, |coord, rec| {
+                    if rec.style_id != 0 {
+                        for i in start..start + delta as u32 {
+                            new_cells.push((axis.with_coord_idx(coord, i), rec.style_id));
+                        }
+                    }
+                    ControlFlow::<()>::Continue(())
+                });
+            }
             let _ = ws.visit_range_records(sr0, sr1, sc0, sc1, |coord, rec| {
                 src_records.push((coord, rec.clone()));
                 ControlFlow::<()>::Continue(())
@@ -1253,12 +1468,12 @@ impl ShiftAxisState {
                 src_overrides.push(coord);
             }
             for (&coord, cmt) in ws.comments() {
-                if axis.coord_idx(coord) >= start {
+                if moves(coord) {
                     src_comments.push((coord, cmt.clone()));
                 }
             }
             for (&coord, hl) in ws.hyperlinks() {
-                if axis.coord_idx(coord) >= start {
+                if moves(coord) {
                     src_hyperlinks.push((coord, hl.clone()));
                 }
             }
@@ -1285,6 +1500,7 @@ impl ShiftAxisState {
                 Ok(())
             };
             match axis {
+                _ if !whole => {}
                 ShiftAxis::Row => {
                     check_u32_keys(ws.row_heights().keys().copied().collect())?;
                     check_u32_keys(ws.row_styles().keys().copied().collect())?;
@@ -1339,7 +1555,7 @@ impl ShiftAxisState {
             for grp in ws.sparkline_groups() {
                 for item in &grp.items {
                     let li = axis.coord_idx(item.location);
-                    if li >= start {
+                    if moves(item.location) {
                         let _ = axis.shift_val(li, delta)?;
                     }
                 }
@@ -1347,12 +1563,17 @@ impl ShiftAxisState {
             if !ws.drawings().is_empty() {
                 let mut next_dr = Vec::with_capacity(ws.drawings().len());
                 for d in ws.drawings() {
-                    if let Some(mut shifted) =
-                        shift_drawing_on_axis(d, axis, start, delta, del_start)?
-                    {
+                    let shifted = if band.holds_drawing(d) {
+                        let shifted = shift_drawing_on_axis(d, axis, start, delta, del_start)?;
+                        // Deleting cells never takes a picture away.
+                        shifted.or_else(|| (!whole).then(|| d.clone()))
+                    } else {
+                        Some(d.clone())
+                    };
+                    if let Some(mut shifted) = shifted {
                         if let DrawingKind::CameraPicture { formula, .. } = &mut shifted.kind {
                             *formula = shift_expr_preserving_eq(
-                                formula, &canonical, &canonical, axis, start, delta, del_start,
+                                formula, &canonical, &canonical, axis, start, delta, scope,
                             );
                         }
                         next_dr.push(shifted);
@@ -1365,8 +1586,7 @@ impl ShiftAxisState {
             if !ws.protected_ranges().is_empty() {
                 let mut next_prs = Vec::with_capacity(ws.protected_ranges().len());
                 for pr in ws.protected_ranges() {
-                    let shifted_sq =
-                        shift_sqref_axis(&pr.sqref, axis, start, delta, del_start, true)?;
+                    let shifted_sq = band.shift_sqref(&pr.sqref, start, delta, del_start)?;
                     if shifted_sq.is_empty() {
                         continue;
                     }
@@ -1379,8 +1599,8 @@ impl ShiftAxisState {
                 }
             }
             let shift_pane_coord = |cur: u32| -> u32 {
-                if cur == 0 {
-                    return 0;
+                if cur == 0 || !whole {
+                    return cur;
                 }
                 if delta > 0 {
                     if start < cur {
@@ -1449,6 +1669,7 @@ impl ShiftAxisState {
         for &(c, _) in &prefix_formula_updates {
             all_touched.insert(c);
         }
+        all_touched.extend(new_cells.iter().map(|&(c, _)| c));
         for &(c, _) in &src_records {
             all_touched.insert(c);
             let dc = axis.shift_val(axis.coord_idx(c), delta)?;
@@ -1498,7 +1719,7 @@ impl ShiftAxisState {
             let mut detached_origins: HashSet<CellCoord> = HashSet::new();
             for (origin, _rows, _cols) in &straddling_or_deleted_spills {
                 detached_origins.insert(*origin);
-                if axis.coord_idx(*origin) < keep_cut {
+                if axis.coord_idx(*origin) < keep_cut || !band.holds(*origin) {
                     dirty_coords.insert(*origin);
                 }
             }
@@ -1513,12 +1734,12 @@ impl ShiftAxisState {
                     }
                     continue;
                 }
-                let shifted_owner = if axis.coord_idx(owner) >= start {
+                let shifted_owner = if moves(owner) {
                     axis.with_coord_idx(owner, axis.shift_val(axis.coord_idx(owner), delta)?)
                 } else {
                     owner
                 };
-                let shifted_ghost = if axis.coord_idx(g) >= start {
+                let shifted_ghost = if moves(g) {
                     axis.with_coord_idx(g, axis.shift_val(axis.coord_idx(g), delta)?)
                 } else {
                     g
@@ -1529,7 +1750,7 @@ impl ShiftAxisState {
                 if detached_origins.contains(&origin) {
                     continue;
                 }
-                let shifted_origin = if axis.coord_idx(origin) >= start {
+                let shifted_origin = if moves(origin) {
                     axis.with_coord_idx(origin, axis.shift_val(axis.coord_idx(origin), delta)?)
                 } else {
                     origin
@@ -1585,10 +1806,13 @@ impl ShiftAxisState {
                 let dst = axis.with_coord_idx(c, axis.shift_val(axis.coord_idx(c), delta)?);
                 if let Some(ref f) = rec.formula {
                     rec.formula = Some(shift_formula_structural(
-                        f, &canonical, &canonical, min_row, min_col, delta, del_start,
+                        f, &canonical, &canonical, min_row, min_col, delta, scope,
                     ));
                 }
                 ws.set_record(dst, Some(rec));
+            }
+            for (c, sid) in new_cells {
+                ws.set_cell_style(c, sid);
             }
             for c in src_overrides {
                 let dst = axis.with_coord_idx(c, axis.shift_val(axis.coord_idx(c), delta)?);
@@ -1655,6 +1879,7 @@ impl ShiftAxisState {
             };
 
             match axis {
+                _ if !whole => {}
                 ShiftAxis::Row => {
                     let prev_sizes: HashMap<u32, f64> = ws.row_heights().clone();
                     let mut next_sizes = HashMap::new();
@@ -1938,7 +2163,7 @@ impl ShiftAxisState {
                     |coord, rec| {
                         if let Some(ref f) = rec.formula {
                             let shifted = shift_formula_structural(
-                                f, &sname, &canonical, min_row, min_col, delta, del_start,
+                                f, &sname, &canonical, min_row, min_col, delta, scope,
                             );
                             if &shifted != f {
                                 let mut next_rec = rec.clone();
@@ -1975,7 +2200,7 @@ impl ShiftAxisState {
                 for col in &mut tbl.columns {
                     if let Some(ref cf) = col.calculated_column_formula {
                         let shifted = shift_expr_preserving_eq(
-                            cf, &sname, &canonical, axis, start, delta, del_start,
+                            cf, &sname, &canonical, axis, start, delta, scope,
                         );
                         if &shifted != cf {
                             col.calculated_column_formula = Some(shifted);
@@ -1984,7 +2209,7 @@ impl ShiftAxisState {
                     }
                     if let Some(ref tf) = col.totals_formula {
                         let shifted = shift_expr_preserving_eq(
-                            tf, &sname, &canonical, axis, start, delta, del_start,
+                            tf, &sname, &canonical, axis, start, delta, scope,
                         );
                         if &shifted != tf {
                             col.totals_formula = Some(shifted);
@@ -2011,7 +2236,7 @@ impl ShiftAxisState {
                     let mut next_rule = rule.clone();
                     if is_target_sheet {
                         let shifted_sqref =
-                            shift_sqref_axis(&rule.sqref, axis, start, delta, del_start, true)?;
+                            band.shift_sqref(&rule.sqref, start, delta, del_start)?;
                         if shifted_sqref.is_empty() {
                             continue;
                         }
@@ -2024,7 +2249,7 @@ impl ShiftAxisState {
                         min_row,
                         min_col,
                         delta,
-                        del_start,
+                        scope,
                     );
                     next_cf.push(next_rule);
                 }
@@ -2042,14 +2267,14 @@ impl ShiftAxisState {
                     let mut next_rule = rule.clone();
                     if is_target_sheet {
                         let shifted_sqref =
-                            shift_sqref_axis(&rule.sqref, axis, start, delta, del_start, true)?;
+                            band.shift_sqref(&rule.sqref, start, delta, del_start)?;
                         if shifted_sqref.is_empty() {
                             continue;
                         }
                         next_rule.sqref = normalize_sqref(shifted_sqref)?;
                     }
                     next_rule.shift_structural_formulas(
-                        &sname, &canonical, min_row, min_col, delta, del_start,
+                        &sname, &canonical, min_row, min_col, delta, scope,
                     );
                     next_dv.push(next_rule);
                 }
@@ -2067,14 +2292,16 @@ impl ShiftAxisState {
                     let mut ngrp = grp.clone();
                     if let Some(ref mut df) = ngrp.date_formula {
                         *df = shift_expr_preserving_eq(
-                            df, &sname, &canonical, axis, start, delta, del_start,
+                            df, &sname, &canonical, axis, start, delta, scope,
                         );
                     }
                     let mut next_items = Vec::with_capacity(ngrp.items.len());
                     for mut item in ngrp.items {
                         if is_target_sheet {
                             let li = axis.coord_idx(item.location);
-                            if li >= start {
+                            if !band.holds(item.location) {
+                                // stays
+                            } else if li >= start {
                                 item.location =
                                     axis.with_coord_idx(item.location, axis.shift_val(li, delta)?);
                             } else if del_start.is_some_and(|ds| li >= ds) {
@@ -2088,7 +2315,7 @@ impl ShiftAxisState {
                             axis,
                             start,
                             delta,
-                            del_start,
+                            scope,
                         );
                         next_items.push(item);
                     }
@@ -2113,7 +2340,7 @@ impl ShiftAxisState {
                     for d in &mut next_dr {
                         if let DrawingKind::CameraPicture { formula, .. } = &mut d.kind {
                             *formula = shift_expr_preserving_eq(
-                                formula, &sname, &canonical, axis, start, delta, del_start,
+                                formula, &sname, &canonical, axis, start, delta, scope,
                             );
                         }
                     }
@@ -2139,7 +2366,7 @@ impl ShiftAxisState {
                 axis,
                 start,
                 delta,
-                del_start,
+                scope,
             );
             if shifted != dn.formula_or_ref {
                 dn.formula_or_ref = shifted;
@@ -2158,23 +2385,19 @@ impl ShiftAxisState {
         for ch in &mut next_ch {
             let csheet = ch.sheet.as_str();
             if let Some(ref mut tf) = ch.title_formula {
-                *tf =
-                    shift_expr_preserving_eq(tf, csheet, &canonical, axis, start, delta, del_start);
+                *tf = shift_expr_preserving_eq(tf, csheet, &canonical, axis, start, delta, scope);
             }
             if let Some(ref mut sr) = ch.source_range {
-                *sr =
-                    shift_expr_preserving_eq(sr, csheet, &canonical, axis, start, delta, del_start);
+                *sr = shift_expr_preserving_eq(sr, csheet, &canonical, axis, start, delta, scope);
             }
             for ser in &mut ch.series {
                 if let Some(ref mut nf) = ser.name_formula {
-                    *nf = shift_expr_preserving_eq(
-                        nf, csheet, &canonical, axis, start, delta, del_start,
-                    );
+                    *nf =
+                        shift_expr_preserving_eq(nf, csheet, &canonical, axis, start, delta, scope);
                 }
                 if let Some(ref mut cf) = ser.categories_formula {
-                    *cf = shift_expr_preserving_eq(
-                        cf, csheet, &canonical, axis, start, delta, del_start,
-                    );
+                    *cf =
+                        shift_expr_preserving_eq(cf, csheet, &canonical, axis, start, delta, scope);
                 }
                 if !ser.values_formula.is_empty() {
                     ser.values_formula = shift_expr_preserving_eq(
@@ -2184,7 +2407,7 @@ impl ShiftAxisState {
                         axis,
                         start,
                         delta,
-                        del_start,
+                        scope,
                     );
                 }
             }
@@ -2200,7 +2423,7 @@ impl ShiftAxisState {
         for pt in &mut next_pt {
             if pt.sheet.eq_ignore_ascii_case(&canonical) {
                 let ta = axis.coord_idx(pt.top_left);
-                if ta >= start {
+                if moves(pt.top_left) {
                     pt.top_left = axis.with_coord_idx(pt.top_left, axis.shift_val(ta, delta)?);
                     if let Some(ref mut lb) = pt.location_bounds {
                         let _ = shift_rect_if_ge(lb, axis, start, delta, false)?;
@@ -2233,7 +2456,7 @@ impl ShiftAxisState {
         let mut next_pc = prev_pc.clone();
         for pc in &mut next_pc {
             if pc.source_sheet.eq_ignore_ascii_case(&canonical) {
-                if let Some((c_tl, c_br)) = pc.source_range {
+                if let Some((c_tl, c_br)) = pc.source_range.filter(|&r| band.holds_rect(r)) {
                     let shifted =
                         shift_sqref_axis(&[(c_tl, c_br)], axis, start, delta, del_start, true)?;
                     pc.source_range = shifted.into_iter().next();
@@ -2272,12 +2495,74 @@ impl ShiftAxisState {
             return Ok(());
         }
         let canonical = wb.sheet(&self.sheet)?.name().to_string();
-        if self.delta > 0 {
-            wb.ensure_sheet_permission(&canonical, self.axis.insert_perm())?;
-        } else if self.delta < 0 {
-            wb.ensure_sheet_permission(&canonical, self.axis.delete_perm())?;
-        }
+        self.ensure_allowed(wb, &canonical)?;
         self.apply_replay(wb, &canonical, false)
+    }
+}
+
+/// Inserts or deletes a block of cells; the cells below it or to the right of it make room or
+/// close up.
+#[derive(Debug, Clone)]
+pub struct ShiftCellsCommand {
+    inner: ShiftAxisState,
+    tl: CellCoord,
+    br: CellCoord,
+}
+
+impl ShiftCellsCommand {
+    /// `down`: cells move down/up, otherwise right/left.
+    pub fn new(
+        sheet: impl Into<String>,
+        tl: CellCoord,
+        br: CellCoord,
+        insert: bool,
+        down: bool,
+    ) -> Self {
+        let axis = if down { ShiftAxis::Row } else { ShiftAxis::Col };
+        let (lo, hi) = (axis.coord_idx(tl), axis.coord_idx(br));
+        let size = (hi - lo + 1) as i32;
+        let (start, delta) = if insert { (lo, size) } else { (hi + 1, -size) };
+        let mut inner = ShiftAxisState::new(axis, sheet, start, delta);
+        inner.band.lines = Some((axis.cross_idx(tl), axis.cross_idx(br)));
+        Self { inner, tl, br }
+    }
+}
+
+impl Command for ShiftCellsCommand {
+    fn label(&self) -> &str {
+        if self.inner.delta > 0 {
+            "Insert Cells"
+        } else {
+            "Delete Cells"
+        }
+    }
+
+    fn execute(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        self.inner.execute(wb)
+    }
+
+    fn undo(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        self.inner.undo(wb)
+    }
+
+    fn describe_macro(&self, wb: &Workbook) -> Vec<MacroAction> {
+        let canonical = wb
+            .sheet(&self.inner.sheet)
+            .map(|s| s.name().to_string())
+            .unwrap_or_else(|_| self.inner.sheet.clone());
+        let range = format!("{}:{}", self.tl.to_a1(), self.br.to_a1());
+        let text = format!("{} {range}", self.label());
+        vec![MacroAction::new(
+            MacroActionKind::ShiftCells {
+                sheet: canonical.clone(),
+                range: range.clone(),
+                insert: self.inner.delta > 0,
+                down: self.inner.axis == ShiftAxis::Row,
+            },
+            Some(canonical),
+            Some(range),
+            text,
+        )]
     }
 }
 
@@ -2551,6 +2836,7 @@ mod structural_shift_tests {
         wb.sheet_mut("Sheet1")
             .unwrap()
             .set_drawings(vec![DrawingObject {
+                source: None,
                 id: 1,
                 name: "Box".to_string(),
                 anchor: AnchorKind::TwoCell {

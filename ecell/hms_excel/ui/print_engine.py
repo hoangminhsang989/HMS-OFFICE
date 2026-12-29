@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -37,9 +38,9 @@ from hms_excel.ui.cell_render_helpers import (
     paint_camera_picture_range,
     paint_cell_fill_parity,
     paint_cell_image_in_rect,
-    paint_shape_or_textbox_parity,
 )
 from hms_excel.ui.charts.chart_renderer import DEFAULT_SERIES_PALETTE, paint_chart
+from hms_excel.ui.dml_shape import paint_drawing
 from hms_excel.ui.theme import (
     DEFAULT_COL_WIDTH,
     DEFAULT_ROW_HEIGHT,
@@ -130,6 +131,13 @@ def _fit_number_on_paper(
     device = painter.device()
     metrics = QFontMetricsF(font, device) if device is not None else QFontMetricsF(font)
     text = unfitted() if shown and not shown.strip("#") else shown
+    if "  " in text:
+        # The blanks of a format such as "_-* 0.0_-" take what room is left, and no more.
+        run = max(re.finditer(r" {2,}", text), key=lambda m: m.end() - m.start())
+        bare = text[: run.start() + 1] + text[run.end() :]
+        room = width - metrics.horizontalAdvance(bare)
+        blanks = max(0, int(room / max(0.01, metrics.horizontalAdvance(" "))))
+        text = bare[: run.start()] + " " * blanks + bare[run.start() :]
     if not text or metrics.horizontalAdvance(text) <= width + 0.5:
         return text
     return "#" * max(1, int(width / max(0.01, metrics.horizontalAdvance("#"))))
@@ -1024,33 +1032,33 @@ def render_print_page_to_painter(
                     painter.setPen(QPen(_rgb_color(int(tv["border_bottom_rgb"]), bw=bw), 0.75))
                     painter.drawLine(QPointF(cell_rect.left(), cell_rect.bottom()), QPointF(cell_rect.right(), cell_rect.bottom()))
 
-    # Floating objects (charts/pictures/shapes) anchored to the body start cell below repeat headers
-    body_row_start = next((r for r, _y, _h in row_layout if row_span[0] <= r <= row_span[1]), row_layout[0][0])
-    body_col_start = next((c for c, _x, _w in col_layout if col_span[0] <= c <= col_span[1]), col_layout[0][0])
-    body_cols_present = [col_map[c] for c, _x, _w in col_layout if col_span[0] <= c <= col_span[1]]
-    if not body_cols_present:
-        body_cols_present = list(col_map.values())
-    body_left = min(bx for bx, _bw in body_cols_present)
-    body_right = max(bx + bw for bx, bw in body_cols_present)
-    body_origin_x = body_left
-    body_origin_y = row_map[body_row_start][0]
-    body_draw_clip = QRectF(
-        body_left,
-        body_origin_y,
-        max(1.0, body_right - body_left),
-        max(1.0, origin_y + cur_y - body_origin_y),
-    )
+    # Objects show in the cells of the page and again in the title rows and columns, as in Excel.
+    def bands(layout: list[tuple[int, float, float]], span: tuple[int, int]) -> list[tuple[int, float, float]]:
+        out: list[tuple[int, float, float]] = []
+        for part in (False, True):
+            cells = [(start, size, i) for i, start, size in layout if (span[0] <= i <= span[1]) is part]
+            if cells:
+                low = min(start for start, _size, _i in cells)
+                high = max(start + size for start, size, _i in cells)
+                out.append((min(i for _start, _size, i in cells), low, high))
+        return out
 
-    if not draft:
+    def paint_objects(row_start: int, col_start: int, clip: QRectF) -> None:
         base_x_px, base_y_px = bridge.sheet_scroll_offset(
-            body_col_start,
-            body_row_start,
+            col_start,
+            row_start,
             default_col_px=DEFAULT_COL_WIDTH,
             default_row_px=DEFAULT_ROW_HEIGHT,
             sheet=sheet,
         )
         painter.save()
-        painter.setClipRect(body_draw_clip)
+        painter.setClipRect(clip)
+
+        def picture(media_id: int) -> QImage | None:
+            raw = bridge.get_media_bytes(media_id)
+            image = QImage.fromData(raw) if raw else QImage()
+            return None if image.isNull() else image
+
         for drw in bridge.list_drawings(
             default_col_px=DEFAULT_COL_WIDTH,
             default_row_px=DEFAULT_ROW_HEIGHT,
@@ -1062,13 +1070,15 @@ def render_print_page_to_painter(
             pw = max(1.0, dw * px_x)
             ph = max(1.0, dh * px_y)
             px = (
-                (body_right - (dx - base_x_px) * px_x - pw)
+                (clip.right() - (dx - base_x_px) * px_x - pw)
                 if rtl
-                else (body_origin_x + (dx - base_x_px) * px_x)
+                else (clip.left() + (dx - base_x_px) * px_x)
             )
-            py = body_origin_y + (dy - base_y_px) * px_y
+            py = clip.top() + (dy - base_y_px) * px_y
             drect = QRectF(px, py, pw, ph)
-            if not drect.intersects(body_draw_clip):
+            # A level or upright line has no height or width of its own.
+            exact = QRectF(px, py, dw * px_x, dh * px_y)
+            if not drect.intersects(clip):
                 continue
             kind = str(drw.get("kind", ""))
             if kind == "chart" and drw.get("chart_id") is not None:
@@ -1100,35 +1110,14 @@ def render_print_page_to_painter(
                     sheet,
                     bw=bw,
                 )
-            elif kind == "picture" and drw.get("media_id") is not None:
-                raw_img = bridge.get_media_bytes(int(drw["media_id"]))
-                if raw_img:
-                    qimg = QImage.fromData(raw_img)
-                    if not qimg.isNull():
-                        if bw:
-                            qimg = image_to_grayscale_bw(qimg)
-                        painter.save()
-                        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                        painter.drawImage(
-                            drect,
-                            qimg,
-                            QRectF(0.0, 0.0, float(qimg.width()), float(qimg.height())),
-                        )
-                        painter.restore()
-            elif kind in ("shape", "textbox"):
-                style = drw.get("style", {})
-                sf = _print_qfont(
-                    painter,
-                    normal_font[0],
-                    float(style.get("font_size_pt", 11.0)) * scale,
-                    bold=bool(style.get("bold", False)),
-                )
-                paint_shape_or_textbox_parity(
+            elif kind in ("picture", "shape", "textbox"):
+                paint_drawing(
                     painter,
                     drw,
-                    drect,
-                    text_font=sf,
-                    scale=scale,
+                    exact,
+                    pt=scale,
+                    image=picture,
+                    theme_xml=bridge.theme_xml(),
                     bw=bw,
                 )
         for ink in bridge.list_ink_strokes(sheet=sheet):
@@ -1140,14 +1129,14 @@ def render_print_page_to_painter(
                 sx = float(sx_raw)
                 sy = float(sy_raw)
                 ix = (
-                    (body_right - (sx - base_x_px) * px_x)
+                    (clip.right() - (sx - base_x_px) * px_x)
                     if rtl
-                    else (body_origin_x + (sx - base_x_px) * px_x)
+                    else (clip.left() + (sx - base_x_px) * px_x)
                 )
-                iy = body_origin_y + (sy - base_y_px) * px_y
+                iy = clip.top() + (sy - base_y_px) * px_y
                 pt_coords.append(QPointF(ix, iy))
             ink_path = build_smooth_ink_path(pt_coords)
-            if not ink_path.boundingRect().intersects(body_draw_clip):
+            if not ink_path.boundingRect().intersects(clip):
                 continue
             icol = _rgb_color(int(ink.get("color_rgb", 0)), bw=bw, default="#000000")
             icol.setAlphaF(max(0.05, min(1.0, float(ink.get("opacity", 1.0)))))
@@ -1160,6 +1149,11 @@ def render_print_page_to_painter(
             painter.drawPath(ink_path)
             painter.restore()
         painter.restore()
+
+    if not draft:
+        for row_start, top, bottom in bands([(r, *row_map[r]) for r, _y, _h in row_layout], row_span):
+            for col_start, left, right in bands([(c, *col_map[c]) for c, _x, _w in col_layout], col_span):
+                paint_objects(row_start, col_start, QRectF(left, top, max(1.0, right - left), max(1.0, bottom - top)))
 
     if not draft and str(ps.get("print_comments", "none")).lower() == "in_place":
         comments = bridge.list_comments(sheet=sheet)

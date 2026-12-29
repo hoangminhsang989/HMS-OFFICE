@@ -10,7 +10,9 @@ from PySide6.QtWidgets import QMessageBox
 from hms_office.common.forms import Field, ask_form
 from hms_office.common.i18n import tr
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
+from hms_office.common.snapping import nearest_point, side_points
 from hms_office.ppoint.canvas import SlideShowWindow
+from hms_office.ppoint.connect import follow, is_line, rect_of, set_ends, sites_of, turn_of
 
 T3 = tuple[str, str, str]
 
@@ -29,6 +31,8 @@ def callout_group(lang: str) -> RibbonGroupDef:
         ("Đường & Chú thích", "Lines & Callouts", "선 및 설명선"),
         ("shape_line", ("Đường kẻ", "Line", "선"), "shape_line"),
         ("line_arrow", ("Đường mũi tên", "Arrow Line", "화살표 선"), "line_arrow"),
+        ("connect_elbow", ("Nối gấp khúc", "Elbow Connector", "꺾인 연결선"), "connect_elbow"),
+        ("connect_curve", ("Nối cong", "Curved Connector", "구부러진 연결선"), "connect_curve"),
         ("callout", ("Bong bóng chữ", "Callout", "설명선"), "callout"),
         ("cloud", ("Đám mây", "Cloud Callout", "구름 설명선"), "cloud_callout"),
         ("action_button", ("Nút chuyển trang", "Action Button", "실행 단추"), "action_button"),
@@ -72,9 +76,13 @@ def effects_group(lang: str) -> RibbonGroupDef:
         ("Hiệu ứng", "Effects", "효과"),
         ("fx_pattern", ("Nền hoa văn", "Pattern Fill", "무늬 채우기"), "pattern_fill"),
         ("fx_outline", ("Kiểu viền", "Outline Style", "윤곽선 스타일"), "outline_style"),
+        ("fx_shadow", ("Đổ bóng", "Shadow", "그림자"), "shadow"),
         ("fx_glow", ("Phát sáng", "Glow", "네온"), "glow"),
         ("fx_soft", ("Mờ cạnh", "Soft Edges", "부드러운 가장자리"), "soft_edges"),
         ("fx_reflection", ("Phản chiếu", "Reflection", "반사"), "reflection"),
+        ("fx_inner", ("Bóng trong", "Inner Shadow", "안쪽 그림자"), "inner_shadow"),
+        ("fx_bevel", ("Cạnh vát", "Bevel", "입체 효과"), "bevel"),
+        ("obj_turn", ("Góc xoay", "Rotation", "회전"), "rotate_obj"),
         ("alt_text", ("Văn bản thay thế", "Alt Text", "대체 텍스트"), "alt_text"),
     )
 
@@ -90,6 +98,21 @@ def objects_tab(lang: str) -> RibbonTabDef:
                 ("pic_crop", ("Cắt ảnh", "Crop", "자르기"), "crop", True),
                 ("pic_light", ("Sáng / Tương phản", "Brightness", "밝기/대비"), "brightness", True),
                 ("pic_gray", ("Ảnh đen trắng", "Grayscale", "회색조"), "grayscale", True),
+                ("pic_tone", ("Phủ màu ảnh", "Recolor", "다시 칠하기"), "pic_recolor", True),
+                ("pic_clear", ("Độ trong của ảnh", "Transparency", "투명도"), "pic_transparency", True),
+                ("pic_key", ("Xóa màu nền ảnh", "Transparent Color", "투명한 색 설정"), "remove_bg_color"),
+                ("pic_blur", ("Làm mờ ảnh", "Blur", "흐리게"), "soft_edges"),
+                ("pic_reset", ("Trả lại ảnh gốc", "Reset Picture", "그림 원래대로"), "pic_reset"),
+            ),
+            _group(
+                lang,
+                ("Hiệu ứng ảnh", "Picture Effects", "그림 효과"),
+                ("pic_frame", ("Viền ảnh", "Picture Border", "그림 테두리"), "outline_style"),
+                ("fx_shadow", ("Đổ bóng", "Shadow", "그림자"), "shadow"),
+                ("fx_glow", ("Phát sáng", "Glow", "네온"), "glow"),
+                ("fx_soft", ("Mờ cạnh", "Soft Edges", "부드러운 가장자리"), "soft_edges"),
+                ("fx_reflection", ("Phản chiếu", "Reflection", "반사"), "reflection"),
+                ("obj_turn", ("Góc xoay", "Rotation", "회전"), "rotate_obj"),
             ),
             _group(
                 lang,
@@ -152,6 +175,8 @@ class PPointExtras:
 
         return {
             "ppt.line_arrow": self._insert_arrow_line,
+            "ppt.connect_elbow": lambda: self._insert_connector("connector_elbow"),
+            "ppt.connect_curve": lambda: self._insert_connector("connector_curved"),
             "ppt.callout": lambda: self._insert_shape("wedgeRoundRectCallout"),
             "ppt.cloud": lambda: self._insert_shape("cloudCallout"),
             "ppt.action_button": self._action_button_form,
@@ -167,13 +192,23 @@ class PPointExtras:
             "ppt.t_margins": on("text", self._margins_form),
             "ppt.fx_pattern": on("shape", self._pattern_form),
             "ppt.fx_outline": on("shape", self._outline_form),
-            "ppt.fx_glow": on("shape", self._glow_form),
-            "ppt.fx_soft": on("shape", self._soft_form),
-            "ppt.fx_reflection": on("shape", lambda: self.set_element_soft_edge_and_reflection(reflection=not self._selected_el.get("reflection"))),
+            "ppt.fx_shadow": on("look", lambda: self._set_look(shadow=not self._selected_el.get("shadow"))),
+            "ppt.fx_inner": on("shape", lambda: self._set_look(inner_shadow=not self._selected_el.get("inner_shadow"))),
+            "ppt.fx_bevel": on("shape", self._bevel_form),
+            "ppt.obj_turn": on("look", self._turn_form),
+            "ppt.fx_glow": on("look", self._glow_form),
+            "ppt.fx_soft": on("look", self._soft_form),
+            "ppt.fx_reflection": on("look", lambda: self.set_element_soft_edge_and_reflection(reflection=not self._selected_el.get("reflection"))),
             "ppt.alt_text": on("", self._alt_text_form),
             "ppt.pic_crop": on("image", self._crop_form),
             "ppt.pic_light": on("image", self._light_form),
             "ppt.pic_gray": on("image", lambda: self._picture_look(grayscale=not self._selected_el.get("img_grayscale"))),
+            "ppt.pic_tone": on("image", self._recolor_form),
+            "ppt.pic_clear": on("image", self._clear_form),
+            "ppt.pic_key": on("image", self._key_color_form),
+            "ppt.pic_blur": on("image", self._blur_form),
+            "ppt.pic_reset": on("image", self._reset_picture),
+            "ppt.pic_frame": on("image", self._frame_form),
             "ppt.tbl_style": on("table", self._table_form),
             "ppt.chart_axis": on("chart", self._axis_form),
             "ppt.bg_pattern": self._background_form,
@@ -189,7 +224,7 @@ class PPointExtras:
             return
         kind = str((self._selected_el or {}).get("kind") or "")
         special = ("image", "table", "chart")
-        fits = bool(kind) and (not kinds or kind == kinds or (kinds == "shape" and kind not in special) or (kinds == "text" and kind not in (*special, "line")))
+        fits = bool(kind) and (not kinds or kind == kinds or (kinds == "look" and kind not in ("table", "chart")) or (kinds == "shape" and kind not in special) or (kinds == "text" and kind not in (*special, "line")))
         if not fits:
             what = {
                 "image": ("một ảnh", "a picture", "그림을"),
@@ -377,6 +412,27 @@ class PPointExtras:
             self._on_el_selected(self._selected_el)
             self._on_mutated()
 
+    def _insert_connector(self, kind: str) -> None:
+        """A line whose ends hold on to shapes: put on them with the mouse, or here to the selected one."""
+        if self._read_only:
+            return
+        start = self._selected_el
+        self._on_command(f"ppt.shape_{kind}")
+        el = self._selected_el
+        if el is None or el.get("kind") != kind:
+            return
+        el.update(text="", fill_color="", stroke_color="#0F6CBD", stroke_pt=2.0, end_arrow=True)
+        a, b = (380.0, 210.0), (560.0, 330.0)
+        if start is not None and not is_line(start):
+            a = sites_of(start)[-1] if len(sites_of(start)) == 4 else side_points(rect_of(start), turn_of(start))[3]
+            taken = nearest_point(a, [(start, sites_of(start))], 1.0)
+            if taken:
+                el["start_conn_id"], el["start_conn_idx"] = str(start.get("id") or ""), taken[1]
+            b = (min(float(self._deck.get("slide_width_pt", 960.0)) - 10.0, a[0] + 150.0), a[1] + 80.0)
+        set_ends(el, a, b)
+        self._on_el_selected(el)
+        self._on_mutated()
+
     def _action_button_form(self) -> None:
         l = self._lang
         kinds = [
@@ -411,7 +467,7 @@ class PPointExtras:
         l, el = self._lang, self._selected_el
         sides = (("left", ("Trái:", "Left:", "왼쪽:")), ("top", ("Trên:", "Top:", "위쪽:")), ("right", ("Phải:", "Right:", "오른쪽:")), ("bottom", ("Dưới:", "Bottom:", "아래쪽:")))
         now = {k: float(el.get(f"crop_{k}") or 0.0) for k, _t in sides}
-        got = self._form(("Cắt ảnh", "Crop Picture", "그림 자르기"), *(Field(k, tr(*t, lang=l), round(now[k] * 100, 1), 0, 49, " %") for k, t in sides))
+        got = self._form(("Cắt ảnh", "Crop Picture", "그림 자르기"), *(Field(k, tr(*t, lang=l), round(now[k] * 100, 1), 0, 95, " %") for k, t in sides))
         if not got:
             return
         new = {k: got[k] / 100.0 for k in now}
@@ -446,6 +502,115 @@ class PPointExtras:
         )
         if got:
             self._picture_look(**got)
+
+    def _set_look(self, **values: Any) -> None:
+        self._one_step(lambda: self._selected_el.update(values))
+
+    def _turn_form(self) -> None:
+        got = self._form(
+            ("Góc xoay", "Rotation", "회전"),
+            Field("deg", tr("Góc theo chiều kim đồng hồ:", "Clockwise angle:", "시계 방향 각도:", lang=self._lang), float(self._selected_el.get("rotation_deg") or 0.0), -360, 360, "°"),
+        )
+        if got:
+            el = self._selected_el
+
+            def put() -> None:
+                before = (rect_of(el), turn_of(el))
+                el["rotation_deg"] = got["deg"] % 360.0
+                follow(self._cur_slide().get("elements") or [], el, before)
+
+            self._one_step(put)
+
+    def _bevel_form(self) -> None:
+        l, el = self._lang, self._selected_el
+        kinds = [
+            ("", tr("Không", "None", "없음", lang=l)),
+            ("circle", tr("Tròn", "Round", "둥글게", lang=l)),
+            ("relaxedInset", tr("Thoải", "Relaxed inset", "완만하게", lang=l)),
+            ("softRound", tr("Tròn mềm", "Soft round", "부드럽게 둥글게", lang=l)),
+            ("slope", tr("Dốc", "Slope", "경사", lang=l)),
+            ("angle", tr("Góc", "Angle", "각지게", lang=l)),
+            ("convex", tr("Lồi", "Convex", "볼록하게", lang=l)),
+            ("cross", tr("Chéo", "Cross", "교차", lang=l)),
+        ]
+        got = self._form(
+            ("Cạnh vát", "Bevel", "입체 효과"),
+            Field("kind", tr("Kiểu:", "Kind:", "종류:", lang=l), str(el.get("bevel_preset") or "circle"), options=kinds),
+            Field("pt", tr("Độ rộng:", "Width:", "너비:", lang=l), float(el.get("bevel_width_pt") or 6.0), 0.5, 48, " pt"),
+        )
+        if got:
+            self.set_shape_3d_bevel(got["kind"], got["pt"], got["pt"] / 2.0)
+
+    def _recolor_form(self) -> None:
+        l, el = self._lang, self._selected_el
+        pairs = {
+            "none": ("", "", ("Màu gốc", "Original colors", "원래 색")),
+            "sepia": ("#3B2314", "#FBF0D9", ("Nâu cổ điển", "Sepia", "세피아")),
+            "blue": ("#0B2545", "#DCEBFA", ("Xanh dương", "Blue", "파랑")),
+            "green": ("#12331F", "#E0F5E6", ("Xanh lá", "Green", "녹색")),
+            "orange": ("#4A1F05", "#FDE9D9", ("Cam", "Orange", "주황")),
+            "purple": ("#2A1145", "#EFE3FA", ("Tím", "Purple", "보라")),
+            "gray": ("#1F2937", "#F3F4F6", ("Xám", "Gray", "회색")),
+        }
+        now = str(el.get("img_duotone_dark") or "").upper()
+        chosen = next((k for k, v in pairs.items() if v[0] == now), "none")
+        got = self._form(
+            ("Phủ màu ảnh", "Recolor", "다시 칠하기"),
+            Field("tone", tr("Màu:", "Color:", "색:", lang=l), chosen, options=[(k, tr(*v[2], lang=l)) for k, v in pairs.items()]),
+            Field("bw", tr("Đen trắng hai màu, ngưỡng (0 = tắt):", "Black and white at (0 = off):", "흑백 임계값 (0 = 끔):", lang=l), int(el.get("img_bilevel_thresh") or 0), 0, 100, " %"),
+        )
+        if got:
+            dark, light, _name = pairs[got["tone"]]
+            self._set_look(img_duotone_dark=dark, img_duotone_light=light, img_bilevel_thresh=int(got["bw"]))
+
+    def _clear_form(self) -> None:
+        shown = float(self._selected_el.get("img_alpha_pct") or 0.0) or 100.0
+        got = self._form(
+            ("Độ trong của ảnh", "Picture Transparency", "그림 투명도"),
+            Field("pct", tr("Trong suốt:", "Transparency:", "투명도:", lang=self._lang), round(100.0 - shown), 0, 99, " %"),
+        )
+        if got:
+            self._set_look(img_alpha_pct=0.0 if got["pct"] < 0.5 else 100.0 - got["pct"])
+
+    def _key_color_form(self) -> None:
+        l, el = self._lang, self._selected_el
+        got = self._form(
+            ("Xóa màu nền ảnh", "Set Transparent Color", "투명한 색 설정"),
+            Field("on", tr("Làm trong suốt một màu", "Make one color transparent", "한 가지 색을 투명하게", lang=l), True),
+            Field("color", tr("Màu:", "Color:", "색:", lang=l), str(el.get("img_transparent_color") or "#FFFFFF"), kind="color"),
+        )
+        if got:
+            self._set_look(img_transparent_color=str(got["color"]).upper() if got["on"] else "")
+
+    def _blur_form(self) -> None:
+        got = self._form(
+            ("Làm mờ ảnh", "Blur", "흐리게"),
+            Field("pt", tr("Độ mờ (0 = tắt):", "Radius (0 = off):", "반경 (0 = 끔):", lang=self._lang), float(self._selected_el.get("img_blur_pt") or 0.0), 0, 100, " pt"),
+        )
+        if got:
+            self._set_look(img_blur_pt=got["pt"])
+
+    def _frame_form(self) -> None:
+        l, el = self._lang, self._selected_el
+        dashes = [("", tr("Liền", "Solid", "실선", lang=l)), ("dash", tr("Gạch", "Dashes", "파선", lang=l)), ("dot", tr("Chấm", "Dots", "점선", lang=l))]
+        got = self._form(
+            ("Viền ảnh", "Picture Border", "그림 테두리"),
+            Field("on", tr("Có viền", "Border", "테두리", lang=l), True),
+            Field("pt", tr("Độ dày:", "Width:", "너비:", lang=l), float(el.get("stroke_pt") or 1.5) if el.get("stroke_color") else 1.5, 0.5, 36, " pt"),
+            Field("color", tr("Màu:", "Color:", "색:", lang=l), str(el.get("stroke_color") or "#24292F"), kind="color"),
+            Field("dash", tr("Nét:", "Dash:", "대시:", lang=l), str(el.get("stroke_dash") or ""), options=dashes),
+        )
+        if got:
+            self._set_look(stroke_color=got["color"] if got["on"] else "", stroke_pt=got["pt"], stroke_dash=got["dash"])
+
+    def _reset_picture(self) -> None:
+        """Takes off effects and colours; the size, the place and the cut stay as they are."""
+        self._set_look(
+            img_grayscale=False, img_bilevel_thresh=0, img_brightness_pct=0, img_contrast_pct=0, img_blur_pt=0.0, img_alpha_pct=0.0,
+            img_transparent_color="", img_clr_repl_from="", img_clr_repl_to="", img_duotone_dark="", img_duotone_light="",
+            shadow=False, preset_shadow="", glow_color="", glow_radius_pt=0.0, soft_edge_pt=0.0, reflection=False, inner_shadow=False,
+            stroke_color="", stroke_dash="",
+        )
 
     def _table_form(self) -> None:
         l, el = self._lang, self._selected_el

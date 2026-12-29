@@ -45,8 +45,8 @@ use super::page_setup::{
 use super::pivot::{PivotCache, PivotSlicer, PivotTable, PivotTimeline};
 use super::protection::{FileSharingSpec, SheetPermission, WorkbookProtection};
 use super::sheet::{
-    CellComment, CellHyperlink, EndDirection, InkPenKind, InkStroke, PersonRecord, SheetVisibility,
-    Worksheet, DEFAULT_COL_WIDTH,
+    CellComment, CellHyperlink, EndDirection, InkPenKind, InkStroke, PersonRecord, RichTextRun,
+    SheetVisibility, Worksheet, DEFAULT_COL_WIDTH,
 };
 use super::sparkline::{
     evaluate_sparkline_viewport, rewrite_sparkline_sheet_refs, SparklineCellVisual,
@@ -579,7 +579,17 @@ pub type StyledCellEntry = (
 #[derive(Debug, Default, Clone)]
 pub struct SharedStringTable {
     strings: Vec<String>,
+    /// Plain texts only: a text with formats of its own always gets an id of its own.
     index: HashMap<String, StringId>,
+    extras: HashMap<StringId, TextExtras>,
+}
+
+/// What a text carries besides its characters. It belongs to the text and not to a cell, so it
+/// goes wherever the cell record goes: sort, insert, copy, undo.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TextExtras {
+    pub runs: Vec<RichTextRun>,
+    pub phonetic: Option<String>,
 }
 
 impl SharedStringTable {
@@ -600,6 +610,42 @@ impl SharedStringTable {
 
     pub fn get(&self, id: StringId) -> Option<&str> {
         self.strings.get(id.0 as usize).map(String::as_str)
+    }
+
+    /// Stores a text with character formats or a reading. Runs that do not spell `s` are dropped.
+    pub fn intern_with_extras(&mut self, s: &str, mut extras: TextExtras) -> StringId {
+        let same = |runs: &[RichTextRun]| {
+            let mut rest = s;
+            runs.iter().all(|r| match rest.strip_prefix(&r.text) {
+                Some(tail) => {
+                    rest = tail;
+                    true
+                }
+                None => false,
+            }) && rest.is_empty()
+        };
+        if !same(&extras.runs) {
+            extras.runs.clear();
+        }
+        extras.phonetic = extras
+            .phonetic
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        if extras == TextExtras::default() {
+            return self.intern(s);
+        }
+        let id = StringId(self.strings.len() as u32);
+        self.strings.push(s.to_owned());
+        self.extras.insert(id, extras);
+        id
+    }
+
+    pub fn extras(&self, id: StringId) -> Option<&TextExtras> {
+        self.extras.get(&id)
+    }
+
+    pub fn has_extras(&self) -> bool {
+        !self.extras.is_empty()
     }
 
     pub fn len(&self) -> usize {
@@ -4380,6 +4426,80 @@ impl Workbook {
         self.parse_input_preserving_style_with_effective(raw, style_id, style_id)
     }
 
+    /// Formats and reading of the text in a cell.
+    pub fn cell_text_extras(&self, sheet: &str, coord: CellCoord) -> Option<&TextExtras> {
+        match self.sheet(sheet).ok()?.get_record(coord)?.value {
+            StoredValue::SharedText(id) => self.sst.extras(id),
+            _ => None,
+        }
+    }
+
+    pub fn cell_rich_text(&self, sheet: &str, coord: CellCoord) -> Option<&[RichTextRun]> {
+        self.cell_text_extras(sheet, coord)
+            .map(|x| x.runs.as_slice())
+            .filter(|runs| !runs.is_empty())
+    }
+
+    pub fn cell_phonetic(&self, sheet: &str, coord: CellCoord) -> Option<&str> {
+        self.cell_text_extras(sheet, coord)?.phonetic.as_deref()
+    }
+
+    /// Replaces the text of a cell by one with character formats.
+    pub fn set_cell_rich_text(
+        &mut self,
+        sheet: &str,
+        coord: CellCoord,
+        runs: Vec<RichTextRun>,
+    ) -> Result<(), GridError> {
+        let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+        self.set_cell_text_extras(
+            sheet,
+            coord,
+            &text,
+            TextExtras {
+                runs,
+                phonetic: None,
+            },
+        )
+    }
+
+    /// Sets the reading of the text in a cell; other cells have none.
+    pub fn set_cell_phonetic(
+        &mut self,
+        sheet: &str,
+        coord: CellCoord,
+        phonetic: Option<String>,
+    ) -> Result<(), GridError> {
+        let text = match self.sheet(sheet)?.get_record(coord) {
+            Some(rec) if rec.formula.is_none() => match self.resolve_value(&rec.value) {
+                CellValue::Text(s) => s,
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        let mut extras = self
+            .cell_text_extras(sheet, coord)
+            .cloned()
+            .unwrap_or_default();
+        extras.phonetic = phonetic;
+        self.set_cell_text_extras(sheet, coord, &text, extras)
+    }
+
+    fn set_cell_text_extras(
+        &mut self,
+        sheet: &str,
+        coord: CellCoord,
+        text: &str,
+        extras: TextExtras,
+    ) -> Result<(), GridError> {
+        let id = self.sst.intern_with_extras(text, extras);
+        let ws = self.sheet_mut(sheet)?;
+        let mut rec = CellRecord::new(StoredValue::SharedText(id));
+        rec.style_id = ws.get_record(coord).map_or(0, |r| r.style_id);
+        ws.set_record(coord, Some(rec));
+        Ok(())
+    }
+
     pub fn resolve_value(&self, value: &StoredValue) -> CellValue {
         match value {
             StoredValue::Empty => CellValue::Empty,
@@ -4861,6 +4981,7 @@ impl Workbook {
                                 value: val,
                                 formula: None,
                                 style_id,
+                                array: Default::default(),
                             },
                         ));
                     }
@@ -7513,7 +7634,7 @@ pub(crate) fn format_record_display_at(
     };
     let col_px = ws.get_col_width(coord.col).unwrap_or(DEFAULT_COL_WIDTH);
     let col_avail_px = (col_px - 5.0).max(0.0).round() as u32;
-    let col_width_chars = (col_avail_px / 7) as usize;
+    let col_width_chars = (f64::from(col_avail_px) / ws.digit_px()) as usize;
     format_record_display_with_style(
         record,
         style_id,

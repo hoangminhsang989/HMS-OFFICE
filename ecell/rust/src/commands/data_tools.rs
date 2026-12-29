@@ -3288,6 +3288,7 @@ impl Command for SetDataTableCommand {
                 value: val,
                 formula: None,
                 style_id: sid,
+                array: Default::default(),
             };
             let stored_rec = if rec.is_empty() { None } else { Some(rec) };
             wb.sheet_mut(&canonical)?
@@ -3672,6 +3673,7 @@ impl Command for BreakExternalLinkCommand {
                         value: static_val,
                         formula: None,
                         style_id: rec.style_id,
+                        array: Default::default(),
                     };
                     changes.push((sname.clone(), coord, rec, next_rec));
                 }

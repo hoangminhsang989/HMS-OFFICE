@@ -15,6 +15,7 @@ use crate::{MAX_COLS, MAX_ROWS};
 
 use super::chartex_xml::{NS_CX, REL_CHARTEX, REL_CHART_COLORS, REL_CHART_STYLE};
 use super::charts_xml::parse_chart_xml;
+use super::drawing_source::{lies_on_side, source_for_file, source_of, split_objects};
 use super::reader::{parse_relationships, RelationshipEntry};
 use super::theme::{parse_argb_hex, ThemePalette};
 use super::{
@@ -45,6 +46,7 @@ pub(crate) struct DrawingOutRel {
     pub(crate) id: String,
     pub(crate) rel_type: String,
     pub(crate) target: String,
+    pub(crate) external: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,9 +72,13 @@ enum PointField {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ObjectFlavor {
-    Shape { is_cxn: bool },
+    Shape {
+        is_cxn: bool,
+    },
     Picture,
     GraphicFrame,
+    /// A group or ink: kept as its file has it.
+    Whole,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,6 +333,10 @@ pub(crate) fn parse_drawing_xml(
     let mut point_field: Option<PointField> = None;
     let mut point_buf = String::new();
 
+    let mut raw_objects = split_objects(drawing_bytes);
+    let mut anchors_seen = 0usize;
+    // Inside `a14:hiddenFill` and its like: colours that a shape without them would have.
+    let mut hidden_depth = 0usize;
     let mut group_depth = 0usize;
     let mut mc_fallback_depth = 0usize;
     let mut in_sp_pr = false;
@@ -369,7 +379,22 @@ pub(crate) fn parse_drawing_xml(
                     return Ok(());
                 }
 
+                if hidden_depth > 0 {
+                    hidden_depth += 1;
+                    return Ok(());
+                }
+                if matches!(
+                    tag,
+                    "hiddenFill" | "hiddenLine" | "hiddenEffects" | "hiddenScene3d" | "hiddenSp3d"
+                ) {
+                    hidden_depth = 1;
+                    return Ok(());
+                }
+
                 if cur_anchor.is_none() {
+                    if matches!(tag, "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor") {
+                        anchors_seen += 1;
+                    }
                     match tag {
                         "twoCellAnchor" => {
                             let edit_as = get_attr(&e, "editAs")
@@ -396,12 +421,14 @@ pub(crate) fn parse_drawing_xml(
                     return Ok(());
                 }
 
+                let anchor = cur_anchor.as_mut().expect("checked");
                 if tag == "grpSp" {
+                    if anchor.obj.is_none() {
+                        anchor.obj = Some(PendingObject::new(ObjectFlavor::Whole));
+                    }
                     group_depth += 1;
                     return Ok(());
                 }
-
-                let anchor = cur_anchor.as_mut().expect("checked");
                 if tag == "clientData" {
                     apply_client_data(anchor, &e);
                     return Ok(());
@@ -455,6 +482,9 @@ pub(crate) fn parse_drawing_xml(
                         }
                         "graphicFrame" => {
                             anchor.obj = Some(PendingObject::new(ObjectFlavor::GraphicFrame));
+                        }
+                        "contentPart" => {
+                            anchor.obj = Some(PendingObject::new(ObjectFlavor::Whole));
                         }
                         _ => {}
                     }
@@ -843,6 +873,10 @@ pub(crate) fn parse_drawing_xml(
                 if mc_fallback_depth > 0 {
                     return Ok(());
                 }
+                if hidden_depth > 0 {
+                    hidden_depth -= 1;
+                    return Ok(());
+                }
                 let Some(anchor) = cur_anchor.as_mut() else {
                     return Ok(());
                 };
@@ -1017,6 +1051,7 @@ pub(crate) fn parse_drawing_xml(
                                     text: pobj.text,
                                     style: pobj.style,
                                 }),
+                                ObjectFlavor::Whole => None,
                                 ObjectFlavor::Picture => {
                                     pobj.embed_rid.as_deref().and_then(|rid| {
                                         let rel = rel_map.get(rid)?;
@@ -1024,7 +1059,6 @@ pub(crate) fn parse_drawing_xml(
                                             return None;
                                         }
                                         let media_path = normalize_zip_path(&rel.target);
-                                        managed_media_lower.insert(media_path.to_ascii_lowercase());
                                         let bytes = cache.get_part(&media_path)?;
                                         let ext_hint = media_path
                                             .rsplit('.')
@@ -1034,6 +1068,7 @@ pub(crate) fn parse_drawing_xml(
                                         let media_id = wb
                                             .intern_media(bytes.to_vec(), ct_hint, ext_hint)
                                             .ok()?;
+                                        managed_media_lower.insert(media_path.to_ascii_lowercase());
                                         if let Some(formula) = pobj.camera_range {
                                             Some(DrawingKind::CameraPicture {
                                                 media_id,
@@ -1089,6 +1124,53 @@ pub(crate) fn parse_drawing_xml(
                                 }
                             };
 
+                            let raw = raw_objects
+                                .get_mut(anchors_seen.wrapping_sub(1))
+                                .and_then(Option::take);
+                            let locked = pobj.locks_attr || finished.client_locks.unwrap_or(false);
+                            // An object without fields of its own is known by its XML alone.
+                            let known = drawing_kind.is_some();
+                            let source = raw
+                                .filter(|_| {
+                                    !matches!(
+                                        drawing_kind,
+                                        Some(
+                                            DrawingKind::ChartRef { .. }
+                                                | DrawingKind::CameraPicture { .. }
+                                        )
+                                    )
+                                })
+                                .and_then(|raw| {
+                                    if !known {
+                                        pobj.id = raw.id;
+                                        pobj.name = raw.name.clone();
+                                        pobj.hidden = raw.hidden;
+                                        pobj.rotation_deg = raw.rotation_deg;
+                                    }
+                                    source_of(
+                                        raw,
+                                        &rel_map,
+                                        cache,
+                                        wb,
+                                        managed_media_lower,
+                                        &anchor_kind,
+                                        pobj.rotation_deg,
+                                        locked,
+                                    )
+                                })
+                                .map(std::sync::Arc::new);
+                            let drawing_kind = drawing_kind.or_else(|| {
+                                source.as_ref().map(|_| DrawingKind::Shape {
+                                    preset: ShapePreset::Rect,
+                                    text: String::new(),
+                                    style: ShapeStyle {
+                                        fill_rgb: None,
+                                        stroke_rgb: None,
+                                        ..Default::default()
+                                    },
+                                })
+                            });
+
                             if let Some(kind) = drawing_kind {
                                 let id = if pobj.id == 0 || !used_ids.insert(pobj.id) {
                                     while !used_ids.insert(next_fallback_id) {
@@ -1100,9 +1182,8 @@ pub(crate) fn parse_drawing_xml(
                                 } else {
                                     pobj.id
                                 };
-                                let locked =
-                                    pobj.locks_attr || finished.client_locks.unwrap_or(false);
                                 out_drawings.push(DrawingObject {
+                                    source,
                                     id,
                                     name: pobj.name,
                                     anchor: anchor_kind,
@@ -1186,6 +1267,7 @@ pub(crate) fn write_drawing_xml<W: Write>(
     unmanaged_chart_targets: Option<&HashMap<u32, String>>,
     slicers: &[&PivotSlicer],
     timelines: &[&PivotTimeline],
+    kept_parts_lower: &HashSet<String>,
 ) -> Result<Vec<DrawingOutRel>, GridError> {
     let mut sorted: Vec<&DrawingObject> = ws.drawings().iter().collect();
     sorted.sort_by_key(|d| (d.z_order, d.id));
@@ -1195,16 +1277,81 @@ pub(crate) fn write_drawing_xml<W: Write>(
     let mut chart_rids: HashMap<u32, String> = HashMap::new();
     let mut next_rid = 1u32;
 
+    // Objects kept as XML come first: a SmartArt names one of its links in another part.
+    let mut used_rids: HashSet<String> = HashSet::new();
+    let mut kept_rids: HashMap<u32, HashMap<String, String>> = HashMap::new();
+    for d in &sorted {
+        let Some(source) = d.source.as_deref() else {
+            continue;
+        };
+        let targets: Option<Vec<String>> = source
+            .rels
+            .iter()
+            .map(|rel| match rel.media_id {
+                Some(id) => media_paths_by_id
+                    .get(&id)
+                    .map(|(_, path)| relative_rel_target(drawing_path, path)),
+                None if rel.external => Some(rel.target.clone()),
+                None => kept_parts_lower
+                    .contains(&rel.target.to_ascii_lowercase())
+                    .then(|| relative_rel_target(drawing_path, &rel.target)),
+            })
+            .collect();
+        let Some(targets) = targets else {
+            continue;
+        };
+        let ids = kept_rids.entry(d.id).or_default();
+        for (rel, target) in source.rels.iter().zip(targets) {
+            let same = rels
+                .iter()
+                .find(|r| r.rel_type == rel.rel_type && r.target == target);
+            let id = match same {
+                Some(r) => r.id.clone(),
+                None => {
+                    let mut id = rel.id.clone();
+                    let mut n = 1000u32;
+                    while !used_rids.insert(id.clone()) {
+                        id = format!("rId{n}");
+                        n += 1;
+                    }
+                    if let (Some(media), true) = (rel.media_id, rel.rel_type == REL_IMAGE) {
+                        media_rids.insert(media, id.clone());
+                    }
+                    rels.push(DrawingOutRel {
+                        id: id.clone(),
+                        rel_type: rel.rel_type.clone(),
+                        target,
+                        external: rel.external,
+                    });
+                    id
+                }
+            };
+            ids.insert(rel.id.clone(), id);
+        }
+    }
+
     let mut alloc_rid = || -> String {
-        let r = format!("rId{next_rid}");
-        next_rid += 1;
-        r
+        loop {
+            let r = format!("rId{next_rid}");
+            next_rid += 1;
+            if !used_rids.contains(&r) {
+                return r;
+            }
+        }
     };
 
     // Pre-allocate deterministic rIds so relationships match references
     let mut resolved_items: Vec<(&DrawingObject, Option<String>, Option<String>)> =
         Vec::with_capacity(sorted.len());
     for d in sorted {
+        if kept_rids.contains_key(&d.id) {
+            resolved_items.push((d, None, None));
+            continue;
+        }
+        if d.source.as_ref().is_some_and(|s| s.stands_alone()) {
+            // A part it hangs on is gone.
+            continue;
+        }
         match &d.kind {
             DrawingKind::Picture { media_id, .. } | DrawingKind::CameraPicture { media_id, .. } => {
                 let rid = if let Some(existing) = media_rids.get(media_id) {
@@ -1216,6 +1363,7 @@ pub(crate) fn write_drawing_xml<W: Write>(
                         id: r.clone(),
                         rel_type: REL_IMAGE.to_string(),
                         target: relative_rel_target(drawing_path, media_path),
+                        external: false,
                     });
                     Some(r)
                 } else {
@@ -1254,6 +1402,7 @@ pub(crate) fn write_drawing_xml<W: Write>(
                         }
                         .to_string(),
                         target: relative_rel_target(drawing_path, chart_path),
+                        external: false,
                     });
                     Some(r)
                 } else {
@@ -1285,9 +1434,32 @@ pub(crate) fn write_drawing_xml<W: Write>(
                 let off_y = (y_px * EMU_PER_PX).round() as i64;
                 let ext_cx = (w_px * EMU_PER_PX).round().max(0.0) as i64;
                 let ext_cy = (h_px * EMU_PER_PX).round().max(0.0) as i64;
+                let kept = kept_rids.get(&d.id).zip(d.source.as_deref());
+                let kept = kept.map(|(ids, source)| {
+                    let frame = (off_x, off_y, ext_cx, ext_cy);
+                    (source, source_for_file(d, source, ids, frame))
+                });
+                // The anchor holds the box as it lies, the frame the box before its turn.
+                let (off_x, off_y, ext_cx, ext_cy) = if lies_on_side(d.rotation_deg) {
+                    let by = (ext_cx - ext_cy) / 2;
+                    (off_x + by, off_y - by, ext_cy, ext_cx)
+                } else {
+                    (off_x, off_y, ext_cx, ext_cy)
+                };
 
-                let write_body = |w: &mut Writer<_>| -> std::io::Result<()> {
+                let write_body = |w: &mut Writer<&mut W>| -> std::io::Result<()> {
+                    if let Some((source, xml)) = &kept {
+                        let xml = xml
+                            .replacen(&format!(" xmlns:xdr=\"{NS_XDR}\""), "", 1)
+                            .replacen(&format!(" xmlns:a=\"{NS_A}\""), "", 1);
+                        w.get_mut().write_all(xml.as_bytes())?;
+                        if d.locked == source.locked && source.client_data.starts_with("<xdr:") {
+                            w.get_mut().write_all(source.client_data.as_bytes())?;
+                            return Ok(());
+                        }
+                    }
                     match &d.kind {
+                        _ if kept.is_some() => {}
                         DrawingKind::Picture { description, .. } => {
                             let rid = pic_rid.as_deref().unwrap_or("rId1");
                             write_pic_elem(
@@ -1349,7 +1521,7 @@ pub(crate) fn write_drawing_xml<W: Write>(
                     Ok(())
                 };
 
-                let write_anchor_elem = |w: &mut Writer<_>| -> std::io::Result<()> {
+                let write_anchor_elem = |w: &mut Writer<&mut W>| -> std::io::Result<()> {
                     match &d.anchor {
                         AnchorKind::TwoCell { from, to, edit_as } => {
                             let mut el = w.create_element("xdr:twoCellAnchor");
@@ -1838,11 +2010,15 @@ pub(crate) fn write_drawing_rels_xml<W: Write>(
         .with_attribute(("xmlns", NS_PKG_REL))
         .write_inner_content(|w| {
             for rel in rels {
-                w.create_element("Relationship")
+                let mut el = w
+                    .create_element("Relationship")
                     .with_attribute(("Id", rel.id.as_str()))
                     .with_attribute(("Type", rel.rel_type.as_str()))
-                    .with_attribute(("Target", rel.target.as_str()))
-                    .write_empty()?;
+                    .with_attribute(("Target", rel.target.as_str()));
+                if rel.external {
+                    el = el.with_attribute(("TargetMode", "External"));
+                }
+                el.write_empty()?;
             }
             Ok(())
         })

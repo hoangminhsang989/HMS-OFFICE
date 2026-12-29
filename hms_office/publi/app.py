@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import base64
 import copy
 from collections.abc import Callable
@@ -63,11 +64,15 @@ from PySide6.QtWidgets import (
 import hms_office_core
 from hms_office.common.backstage import BackstageTemplateDef
 from hms_office.common.base_window import OfficeAppMainWindow, scroll_side_panel
+from hms_office.common.box_drag import PULL_PX, START_PX, TURN_GAP_PX, BoxDrag, around, cursor_of, handle_at, inside, middle_of, turn_handle, turned
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.picture_look import with_look
 from hms_office.common.printing import DrawnPages, PrintJob, PrintPages, without_margins
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path
+from hms_office.common.snapping import Guide, Page, paint_guides
+from hms_office.common.soft_effects import effects_of, paint_effects
 from hms_office.publi import extras, pictures
 from hms_office.publi.extras import PubliExtras
 from hms_office.publi.pictures import picture
@@ -120,6 +125,10 @@ def _wrap_obstacles(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [f for f in frames if not bool(f.get("hidden", False)) and str(f.get("text_wrap") or "").strip() in ("square", "top_bottom")]
 
 
+# Their words flow on from frame to frame, so that they are painted with the whole page
+_TEXT_KINDS = ("text", "table", "line")
+
+
 def paint_publication_page(
     p: QPainter,
     target_rect: QRectF,
@@ -130,6 +139,7 @@ def paint_publication_page(
     selected_id: str | None = None,
     master_mode: bool = False,
     snap_grid: bool = False,
+    frames_only: bool = False,
 ) -> None:
     """Render a DTP page (Master + Page frames) plus Bleed, Margin Guides & Crop Marks."""
     pages = pub_doc.get("pages") or []
@@ -153,7 +163,8 @@ def paint_publication_page(
 
     # Page trim box background (defaults to white)
     page_bg = str(page.get("bg_color") or "#FFFFFF").strip() or "#FFFFFF"
-    p.fillRect(QRectF(0, 0, pw, ph), QColor(page_bg))
+    if not frames_only:
+        p.fillRect(QRectF(0, 0, pw, ph), QColor(page_bg))
 
     if show_guides:
         # Bleed box outside trim
@@ -290,6 +301,23 @@ def paint_publication_page(
             p.translate(cx, cy)
             p.rotate(rot)
             p.translate(-cx, -cy)
+        look = f.get("look") or {}
+        effects = effects_of({"kind": kind, "fill_color": fill, "stroke_color": stroke, "shadow": f.get("shadow"), **look}, rot) if kind not in _TEXT_KINDS else None
+        if effects:
+            # The frame alone, straight and without effects; the painter is turned already.
+            plain = {**f, "rotation_deg": 0.0, "opacity": 1.0, "shadow": False, "locked": False, "look": {k: v for k, v in look.items() if k.startswith("img_")}}
+            if f.get("id") in override_texts:
+                plain["text"] = override_texts[f["id"]]
+            alone = {"width_mm": pw, "height_mm": ph, "media": media, "crop_marks": False, "pages": [{"frames": [plain]}]}
+
+            def draw_plain(q: QPainter, alone: dict[str, Any] = alone) -> None:
+                paint_publication_page(q, QRectF(0, 0, pw, ph), alone, 0, show_guides=False, frames_only=True)
+
+            if paint_effects(p, r, draw_plain, effects, 25.4 / 72.0):
+                # Painted with its soft edges; only the handles and signs are still to come.
+                f, kind, fill, stroke, override_texts = {k: f[k] for k in ("id", "locked") if k in f}, "rect", "", "", {}
+            else:
+                f = {**f, "shadow": False}
         flip_h = bool(f.get("flip_h", False))
         flip_v = bool(f.get("flip_v", False))
         if flip_h or flip_v:
@@ -350,7 +378,7 @@ def paint_publication_page(
                             sw_i = max(1, int(round(im.width() * (1.0 - cl - cr))))
                             sh_i = max(1, int(round(im.height() * (1.0 - ct - cb))))
                             im = im.copy(sx_i, sy_i, sw_i, sh_i)
-                        p.drawImage(r, im)
+                        p.drawImage(r, with_look(im, look, w * 72.0 / 25.4))
                 except Exception:
                     pass
         elif kind == "qrcode":
@@ -597,6 +625,36 @@ def _sheet_rect(printer: QPrinter) -> QRectF:
     return QRectF(0.0, 0.0, full.width(), full.height())
 
 
+def page_lines(pub_doc: dict[str, Any], page_idx: int) -> Page:
+    """The lines that catch a frame: page, margins, columns, middle and lines set by hand."""
+    pw, ph = max(20.0, float(pub_doc.get("width_mm", 210.0))), max(20.0, float(pub_doc.get("height_mm", 297.0)))
+    margin = max(0.0, float(pub_doc.get("margin_mm", 12.7)))
+    left, right = margin, margin
+    if pub_doc.get("facing_pages"):
+        inner = max(0.0, float(pub_doc.get("inside_margin_mm") or margin))
+        outer = max(0.0, float(pub_doc.get("outside_margin_mm") or margin))
+        left, right = (outer, inner) if page_idx % 2 else (inner, outer)
+    xs, ys = [left, pw - right], [margin, ph - margin]
+    columns = max(1, min(6, int(pub_doc.get("columns", 1) or 1)))
+    gutter = max(0.0, float(pub_doc.get("gutter_mm", 6.0) or 6.0))
+    width = (max(4.0, pw - margin * 2) - gutter * (columns - 1)) / columns
+    if columns > 1 and width > 2.0:
+        for i in range(1, columns):
+            end = margin + i * width + (i - 1) * gutter
+            xs += [end, end + gutter]
+    xs += [float(v) for v in pub_doc.get("guides_x_mm") or []]
+    ys += [float(v) for v in pub_doc.get("guides_y_mm") or []]
+    return Page((0.0, 0.0, pw, ph), xs, ys)
+
+
+def _frame_rect(f: dict[str, Any]) -> tuple[float, float, float, float]:
+    return float(f.get("x_mm", 10.0)), float(f.get("y_mm", 10.0)), float(f.get("w_mm", 40.0)), float(f.get("h_mm", 20.0))
+
+
+def _frame_turn(f: dict[str, Any]) -> float:
+    return float(f.get("rotation_deg", 0.0) or 0.0)
+
+
 def _fit_page(area: QRectF, pub_doc: dict[str, Any], align_x: float = 0.5) -> QRectF:
     """The largest page in the proportions of the publication inside ``area``."""
     pw = max(20.0, float(pub_doc.get("width_mm", 210.0)))
@@ -657,7 +715,9 @@ class PubliCanvasWidget(QWidget):
         self._drag_mode = ""
         self._dragged = False
         self._drag_origin = QPointF()
-        self._orig_rect = (0.0, 0.0, 0.0, 0.0)
+        self._drag: BoxDrag | None = None
+        self._smart_guides: list[Guide] = []
+        self.setMouseTracking(True)
         self._surround_col = QColor("#CBD5E1")
         self._ruler_bg = QColor("#F8FAFC")
         self._ruler_fg = QColor("#64748B")
@@ -730,7 +790,38 @@ class PubliCanvasWidget(QWidget):
             master_mode=self.edit_master_mode,
             snap_grid=self.snap_grid,
         )
+        sel = next((f for f in self._cur_frames() if f.get("id") == self._selected_id), None)
+        if sel is not None and not self.read_only and not sel.get("locked") and self._drag_mode in ("", "turn"):
+            rect, turn = _frame_rect(sel), _frame_turn(sel)
+            at = self._on_screen(*turn_handle(rect, turn, self._px(TURN_GAP_PX)))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.setPen(QPen(QColor("#0369A1"), 1.3))
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawLine(self._on_screen(*turned((rect[0] + rect[2] / 2.0, rect[1]), middle_of(rect), turn)), at)
+            p.drawEllipse(at, 5.0, 5.0)
+        paint_guides(p, self._smart_guides, self._on_screen)
         p.end()
+
+    def _on_screen(self, x: float, y: float) -> QPointF:
+        pr = self._page_rect()
+        scale = pr.width() / max(20.0, float(self._doc.get("width_mm", 210.0)))
+        return QPointF(pr.left() + x * scale, pr.top() + y * scale)
+
+    def _px(self, pixels: float) -> float:
+        """A length on the screen in millimetres of the page."""
+        return pixels * max(20.0, float(self._doc.get("width_mm", 210.0))) / max(1.0, self._page_rect().width())
+
+    def _begin_drag(self, f: dict[str, Any], handle: str, mm: QPointF) -> None:
+        self._dragged = False
+        self._drag_mode = handle if handle in ("move", "turn") else f"resize:{handle}"
+        self._drag_origin = mm
+        flat = f.get("kind") in ("rect", "line")
+        self._drag = BoxDrag(
+            _frame_rect(f), handle, mm,
+            others=[around(_frame_rect(o), _frame_turn(o)) for o in self._cur_frames() if o is not f and not o.get("hidden")],
+            page=page_lines(self._doc, self._page_idx), turn=_frame_turn(f),
+            min_size=(0.2, 0.2) if flat else (8.0, 6.0), keep_ratio=f.get("kind") in ("image", "qrcode"),
+        )
 
     def _cur_frames(self) -> list[dict[str, Any]]:
         if self.edit_master_mode:
@@ -741,11 +832,19 @@ class PubliCanvasWidget(QWidget):
         return []
 
     def _hit_handle(self, mm: QPointF, sel: dict[str, Any]) -> str:
-        pts = _pub_handle_points(float(sel["x_mm"]), float(sel["y_mm"]), float(sel["w_mm"]), float(sel["h_mm"]))
-        for name, hpt in pts.items():
-            if abs(mm.x() - hpt.x()) <= 4.5 and abs(mm.y() - hpt.y()) <= 4.5:
-                return name
-        return ""
+        return handle_at(mm, _frame_rect(sel), _frame_turn(sel), max(1.0, min(4.5, self._px(8.0))), self._px(TURN_GAP_PX))
+
+    def _frame_at(self, mm: QPointF) -> dict[str, Any] | None:
+        slack = self._px(4.0)
+        for f in reversed(self._cur_frames()):
+            if f.get("hidden"):
+                continue
+            x, y, w, h = _frame_rect(f)
+            # A thin line can be taken a little beside it
+            dx, dy = max(0.0, slack - w / 2.0), max(0.0, slack - h / 2.0)
+            if inside(mm, (x - dx, y - dy, w + 2 * dx, h + 2 * dy), _frame_turn(f)):
+                return f
+        return None
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
@@ -755,25 +854,13 @@ class PubliCanvasWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and not self.read_only and sel is not None and not bool(sel.get("locked")):
             handle = self._hit_handle(mm, sel)
             if handle:
-                self._dragged = False
-                self._drag_mode = f"resize:{handle}"
-                self._drag_origin = mm
-                self._orig_rect = (float(sel["x_mm"]), float(sel["y_mm"]), float(sel["w_mm"]), float(sel["h_mm"]))
+                self._begin_drag(sel, handle, mm)
                 return
-        hit = None
-        for f in reversed(self._cur_frames()):
-            if bool(f.get("hidden", False)):
-                continue
-            if QRectF(f["x_mm"], f["y_mm"], f["w_mm"], f["h_mm"]).contains(mm):
-                hit = f
-                break
+        hit = self._frame_at(mm)
         self._selected_id = str(hit["id"]) if hit else None
         self.frame_selected.emit(hit)
         if event.button() == Qt.MouseButton.LeftButton and hit is not None and not self.read_only and not bool(hit.get("locked")):
-            self._dragged = False
-            self._drag_mode = "move"
-            self._drag_origin = mm
-            self._orig_rect = (float(hit["x_mm"]), float(hit["y_mm"]), float(hit["w_mm"]), float(hit["h_mm"]))
+            self._begin_drag(hit, "move", mm)
         self.update()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -809,52 +896,40 @@ class PubliCanvasWidget(QWidget):
             super().keyPressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self.read_only or not self._drag_mode or self._selected_id is None:
-            return
-        f = next((fr for fr in self._cur_frames() if fr.get("id") == self._selected_id), None)
-        if f is None or bool(f.get("locked")):
-            return
         mm = self._to_mm(event.position())
-        dx, dy = mm.x() - self._drag_origin.x(), mm.y() - self._drag_origin.y()
+        f = next((fr for fr in self._cur_frames() if fr.get("id") == self._selected_id), None)
+        if not self._drag_mode or self._drag is None:
+            handle = "" if self.read_only or f is None or f.get("locked") else self._hit_handle(mm, f)
+            over = None if self.read_only or handle else self._frame_at(mm)
+            handle = handle or ("move" if over is not None and not over.get("locked") else "")
+            self.setCursor(cursor_of(handle, _frame_turn(f) if f is not None else 0.0))
+            return
+        if self.read_only or f is None or bool(f.get("locked")):
+            return
         if not self._dragged:
-            if dx == dy == 0.0:
+            if math.hypot(mm.x() - self._drag_origin.x(), mm.y() - self._drag_origin.y()) < self._px(START_PX):
                 return
             self.mutation_starting.emit()
             self._dragged = True
-        ox, oy, ow, oh = self._orig_rect
-        gs = max(1.0, float(self.grid_step_mm))
-
-        def _snap(v: float) -> float:
-            return round(round(v / gs) * gs, 1) if self.snap_grid else round(v, 1)
-
-        if self._drag_mode == "move":
-            f["x_mm"] = _snap(ox + dx)
-            f["y_mm"] = _snap(oy + dy)
-        elif self._drag_mode.startswith("resize"):
-            handle = self._drag_mode.split(":", 1)[1] if ":" in self._drag_mode else "br"
-            nx, ny, nw, nh = ox, oy, ow, oh
-            if "r" in handle:
-                nw = max(8.0, ow + dx)
-            if "b" in handle:
-                nh = max(6.0, oh + dy)
-            if "l" in handle:
-                dl = min(dx, ow - 8.0)
-                nx = ox + dl
-                nw = max(8.0, ow - dl)
-            if "t" in handle:
-                dt = min(dy, oh - 6.0)
-                ny = oy + dt
-                nh = max(6.0, oh - dt)
-            f["x_mm"] = _snap(nx)
-            f["y_mm"] = _snap(ny)
-            f["w_mm"] = max(8.0, _snap(nw))
-            f["h_mm"] = max(6.0, _snap(nh))
+        grid = max(1.0, float(self.grid_step_mm)) if self.snap_grid else 0.0
+        rect, turn = self._drag.to(mm, self._px(PULL_PX), event.modifiers(), grid=grid)
+        self._smart_guides = self._drag.guides
+        if self._drag_mode == "turn":
+            f["rotation_deg"] = turn
+        elif self._drag_mode == "move":
+            f["x_mm"], f["y_mm"] = round(rect[0], 1), round(rect[1], 1)
+        else:
+            f["x_mm"], f["y_mm"], f["w_mm"], f["h_mm"] = (round(v, 1) for v in rect)
         self.update()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._drag_mode:
             self._drag_mode = ""
+            self._drag = None
+            self._smart_guides = []
+            self.update()
             if self._dragged:
+                self._dragged = False
                 self.doc_mutated.emit()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -1025,6 +1100,7 @@ class PubliMainWindow(PubliExtras, OfficeAppMainWindow):
                 ),
             ),
             extras.mailings_tab(lang),
+            extras.picture_tab(lang),
             RibbonTabDef(
                 "arrange",
                 tr("Sắp xếp", "Arrange", "정렬", lang=lang),

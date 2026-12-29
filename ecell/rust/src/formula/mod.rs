@@ -38,7 +38,7 @@ pub use parser::{
     qualify_ooxml_future_functions, qualify_structured_refs_for_ooxml, r1c1_formula_to_a1,
     rewrite_external_workbook_refs, rewrite_structured_ref_column_name,
     rewrite_structured_ref_table_name, shift_formula, shift_formula_cols_ge, shift_formula_rows_ge,
-    shift_formula_structural, MovedBlock,
+    shift_formula_structural, MovedBlock, ShiftScope,
 };
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

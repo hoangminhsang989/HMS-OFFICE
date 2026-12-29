@@ -480,7 +480,7 @@ pub struct PptElement {
     /// PowerPoint 16 Lock Aspect Ratio on pictures (<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>)
     #[serde(default)]
     pub lock_aspect_ratio: bool,
-    /// PowerPoint 16 Picture Source Crop fractions 0.0..=0.49 (<a:srcRect l="..." t="..." r="..." b="..."/> in 1/1000ths of %)
+    /// PowerPoint 16 Picture Source Crop fractions 0.0..=0.99 (<a:srcRect l="..." t="..." r="..." b="..."/> in 1/1000ths of %)
     #[serde(default)]
     pub crop_left: f64,
     #[serde(default)]
@@ -5439,22 +5439,22 @@ pub(crate) fn parse_slide_xml(
                     }
                     "a:srcRect" if in_pic => {
                         if let Some(v) = parse_attr(e, "l").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_left = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_left = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "t").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_top = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_top = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "r").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_right = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_right = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "b").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_bottom = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_bottom = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
@@ -6706,22 +6706,22 @@ pub(crate) fn parse_slide_xml(
                     }
                     "a:srcRect" if in_pic => {
                         if let Some(v) = parse_attr(e, "l").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_left = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_left = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "t").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_top = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_top = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "r").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_right = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_right = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
                         if let Some(v) = parse_attr(e, "b").and_then(|s| s.parse::<f64>().ok()) {
-                            cur_el.crop_bottom = ((v / 100000.0).clamp(0.0, 0.49) * 1_000_000.0)
+                            cur_el.crop_bottom = ((v / 100000.0).clamp(0.0, 0.99) * 1_000_000.0)
                                 .round()
                                 / 1_000_000.0;
                         }
@@ -9668,25 +9668,25 @@ pub fn write_pptx_bytes(deck: &PptDeckModel, is_template: bool) -> Result<Vec<u8
                     if el.crop_left > 0.0001 {
                         crop_attrs.push_str(&format!(
                             r#" l="{}""#,
-                            (el.crop_left.clamp(0.0, 0.49) * 100000.0).round() as i64
+                            (el.crop_left.clamp(0.0, 0.99) * 100000.0).round() as i64
                         ));
                     }
                     if el.crop_top > 0.0001 {
                         crop_attrs.push_str(&format!(
                             r#" t="{}""#,
-                            (el.crop_top.clamp(0.0, 0.49) * 100000.0).round() as i64
+                            (el.crop_top.clamp(0.0, 0.99) * 100000.0).round() as i64
                         ));
                     }
                     if el.crop_right > 0.0001 {
                         crop_attrs.push_str(&format!(
                             r#" r="{}""#,
-                            (el.crop_right.clamp(0.0, 0.49) * 100000.0).round() as i64
+                            (el.crop_right.clamp(0.0, 0.99) * 100000.0).round() as i64
                         ));
                     }
                     if el.crop_bottom > 0.0001 {
                         crop_attrs.push_str(&format!(
                             r#" b="{}""#,
-                            (el.crop_bottom.clamp(0.0, 0.49) * 100000.0).round() as i64
+                            (el.crop_bottom.clamp(0.0, 0.99) * 100000.0).round() as i64
                         ));
                     }
                     let src_rect_xml = if crop_attrs.is_empty() {
@@ -13475,7 +13475,7 @@ mod tests {
                         h_pt: 180.0,
                         image_name: "image1.png".into(),
                         lock_aspect_ratio: true,
-                        crop_left: 0.15,
+                        crop_left: 0.62,
                         crop_top: 0.10,
                         crop_right: 0.15,
                         crop_bottom: 0.10,
@@ -13496,7 +13496,7 @@ mod tests {
         assert!(s1.contains(r#"<a:pattFill prst="dnDiag"><a:fgClr><a:srgbClr val="185ABD"/></a:fgClr><a:bgClr><a:srgbClr val="EFF6FF"/></a:bgClr></a:pattFill>"#));
         assert!(s1.contains(r#"<a:prstTxWarp prst="textArchUp"><a:avLst/></a:prstTxWarp>"#));
         assert!(s1.contains(r#"<a:picLocks noChangeAspect="1"/>"#));
-        assert!(s1.contains(r#"<a:srcRect l="15000" t="10000" r="15000" b="10000"/>"#));
+        assert!(s1.contains(r#"<a:srcRect l="62000" t="10000" r="15000" b="10000"/>"#));
 
         let back = read_pptx_bytes(&bytes).unwrap();
         assert_eq!(back.view_last_view, "sldView");
@@ -13508,7 +13508,7 @@ mod tests {
         assert_eq!(sl.bg_pattern_bg, "#EFF6FF");
         assert_eq!(sl.elements[0].text_warp, "textArchUp");
         assert!(sl.elements[1].lock_aspect_ratio);
-        assert!((sl.elements[1].crop_left - 0.15).abs() < 1e-4);
+        assert!((sl.elements[1].crop_left - 0.62).abs() < 1e-4);
         assert!((sl.elements[1].crop_top - 0.10).abs() < 1e-4);
         assert!((sl.elements[1].crop_right - 0.15).abs() < 1e-4);
         assert!((sl.elements[1].crop_bottom - 0.10).abs() < 1e-4);

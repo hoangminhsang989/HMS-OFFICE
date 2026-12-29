@@ -37,17 +37,17 @@ use commands::{
     RemoveVbaModuleCommand, ReorderCfRulesCommand, ReorderDrawingCommand,
     ResetAllPageBreaksCommand, ResizeAxisCommand, ResizeAxisRangeCommand, ResizeTableCommand,
     ResolveThreadedCommentCommand, ReviewChangeAction, ReviewChangeCommand, RunVbaMacroCommand,
-    SaveCustomViewCommand, ScrubDocumentCommand, SetCommentCommand, SetDaxMeasureCommand,
-    SetDefinedNameCommand, SetHyperlinkCommand, SetPrintAreaCommand, SetPrintTitlesCommand,
-    SetProtectedRangesCommand, SetRangeCommand, SetSplitPanesCommand, SetStyleCommand,
-    SetTableColumnTotalCommand, SetTimelineSelectionCommand, SetValidationCommand,
-    SetVbaModuleCommand, SetWindowViewCommand, SheetMutCommand, ShiftColsRightCommand,
-    ShiftRowsBelowCommand, ShowOutlineLevelCommand, SortRangeCommand, ToggleAutoFilterCommand,
-    ToggleManualPageBreakCommand, ToggleOutlineGroupCommand, ToggleSlicerSelectionCommand,
-    UnprotectSheetCommand, UnprotectWorkbookCommand, UpdateCfRuleCommand, UpdateChartCommand,
-    UpdateDrawingCommand, UpdatePageSetupCommand, UpdatePivotSlicerCommand,
-    UpdatePivotTableCommand, UpdatePivotTimelineCommand, UpdateSparklineGroupCommand,
-    UpdateTableCommand, VbaMacroOutput,
+    SaveCustomViewCommand, ScrubDocumentCommand, SetArrayFormulaCommand, SetCommentCommand,
+    SetDaxMeasureCommand, SetDefinedNameCommand, SetHyperlinkCommand, SetPrintAreaCommand,
+    SetPrintTitlesCommand, SetProtectedRangesCommand, SetRangeCommand, SetSplitPanesCommand,
+    SetStyleCommand, SetTableColumnTotalCommand, SetTimelineSelectionCommand, SetValidationCommand,
+    SetVbaModuleCommand, SetWindowViewCommand, SheetMutCommand, ShiftCellsCommand,
+    ShiftColsRightCommand, ShiftRowsBelowCommand, ShowOutlineLevelCommand, SortRangeCommand,
+    ToggleAutoFilterCommand, ToggleManualPageBreakCommand, ToggleOutlineGroupCommand,
+    ToggleSlicerSelectionCommand, UnprotectSheetCommand, UnprotectWorkbookCommand,
+    UpdateCfRuleCommand, UpdateChartCommand, UpdateDrawingCommand, UpdatePageSetupCommand,
+    UpdatePivotSlicerCommand, UpdatePivotTableCommand, UpdatePivotTimelineCommand,
+    UpdateSparklineGroupCommand, UpdateTableCommand, VbaMacroOutput,
 };
 use format::{date_to_serial, serial_to_date_hms};
 use formula::{EvalValue, Expr, RefCoord, SheetRefTarget};
@@ -903,6 +903,83 @@ fn shift_formula(formula_str: &str, dr: i32, dc: i32) -> String {
     formula::shift_formula(formula_str, dr, dc)
 }
 
+/// Character formats of a cell text as the interface gives them.
+fn runs_from_py(runs: Vec<Bound<'_, PyDict>>) -> PyResult<Vec<crate::grid::RichTextRun>> {
+    let mut parsed: Vec<crate::grid::RichTextRun> = Vec::with_capacity(runs.len());
+    for rd in runs {
+        let text: String = rd
+            .get_item("text")?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or_default();
+        let bold: bool = rd
+            .get_item("bold")?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or(false);
+        let italic: bool = rd
+            .get_item("italic")?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or(false);
+        let underline: bool = rd
+            .get_item("underline")?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or(false);
+        let strike: bool = rd
+            .get_item("strike")?
+            .map(|v| v.extract())
+            .transpose()?
+            .unwrap_or(false);
+        let font_name: Option<String> = rd
+            .get_item("font_name")?
+            .filter(|v| !v.is_none())
+            .map(|v| v.extract())
+            .transpose()?;
+        let font_size_tenth_pt: Option<u16> = rd
+            .get_item("font_size")?
+            .filter(|v| !v.is_none())
+            .map(|v| v.extract::<f64>())
+            .transpose()?
+            .filter(|&sz| sz > 0.0 && sz <= 4096.0)
+            .map(|sz| (sz * 10.0).round() as u16);
+        let color_argb: Option<String> = rd
+            .get_item("color")?
+            .filter(|v| !v.is_none())
+            .map(|v| v.extract::<String>())
+            .transpose()?
+            .map(|s| {
+                let clean = s.trim().trim_start_matches('#').to_ascii_uppercase();
+                if clean.len() == 6 {
+                    format!("FF{clean}")
+                } else {
+                    clean
+                }
+            })
+            .filter(|s| s.len() == 8 && s.chars().all(|c| c.is_ascii_hexdigit()));
+        let vert_align = rd
+            .get_item("vert_align")?
+            .filter(|v| !v.is_none())
+            .map(|v| v.extract::<String>())
+            .transpose()?
+            .and_then(|s| crate::grid::FontVertAlign::parse_str(&s))
+            .unwrap_or_default();
+        parsed.push(crate::grid::RichTextRun {
+            text,
+            bold,
+            italic,
+            underline,
+            strike,
+            font_name,
+            font_size_tenth_pt,
+            color_argb,
+            vert_align,
+        });
+    }
+    Ok(parsed)
+}
+
 #[pyclass(name = "PyWorkbook")]
 pub struct PyWorkbook {
     workbook: Workbook,
@@ -1441,6 +1518,60 @@ impl PyWorkbook {
             self.workbook.eval_if_auto();
         }
         Ok(())
+    }
+
+    /// Enters `formula` for the whole block, as Ctrl+Shift+Enter does.
+    pub fn set_array_formula(
+        &mut self,
+        sheet: &str,
+        r0: u32,
+        c0: u16,
+        r1: u32,
+        c1: u16,
+        formula: &str,
+    ) -> PyResult<()> {
+        let tl = CellCoord::new(r0, c0).map_err(to_py_err)?;
+        let br = CellCoord::new(r1, c1).map_err(to_py_err)?;
+        if r1 < r0 || c1 < c0 || u64::from(r1 - r0 + 1) * u64::from(c1 - c0 + 1) > 262_144 {
+            return Err(PyValueError::new_err(
+                "The array formula covers too many cells.",
+            ));
+        }
+        self.history
+            .execute(
+                Box::new(SetArrayFormulaCommand::new(sheet, tl, br, formula)),
+                &mut self.workbook,
+            )
+            .map_err(to_py_err)?;
+        if self.workbook.calc_mode() == CalcMode::Manual {
+            self.workbook.eval_manual_entry_formula(sheet, tl, formula);
+        } else {
+            self.workbook.eval_if_auto();
+        }
+        Ok(())
+    }
+
+    /// The block of the Ctrl+Shift+Enter formula this cell belongs to, or `None`.
+    pub fn array_block(
+        &self,
+        sheet: &str,
+        row: u32,
+        col: u16,
+    ) -> PyResult<Option<(u32, u16, u32, u16)>> {
+        let coord = CellCoord::new(row, col).map_err(to_py_err)?;
+        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
+        let first = ws.spill_origin_for(coord).unwrap_or(coord);
+        Ok(ws
+            .get_record(first)
+            .and_then(|rec| rec.array.get())
+            .map(|(rows, cols)| {
+                (
+                    first.row,
+                    first.col,
+                    first.row + rows - 1,
+                    first.col + cols - 1,
+                )
+            }))
     }
 
     pub fn set_range_inputs(
@@ -2025,6 +2156,31 @@ impl PyWorkbook {
         self.history
             .execute(
                 Box::new(ShiftRowsBelowCommand::new(sheet, row + count, -delta)),
+                &mut self.workbook,
+            )
+            .map_err(to_py_err)
+    }
+
+    /// Inserts or deletes a block of cells and shifts the ones below it (`down`) or beside it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn shift_cells(
+        &mut self,
+        sheet: &str,
+        r0: u32,
+        c0: u16,
+        r1: u32,
+        c1: u16,
+        insert: bool,
+        down: bool,
+    ) -> PyResult<()> {
+        let tl = CellCoord::new(r0, c0).map_err(to_py_err)?;
+        let br = CellCoord::new(r1, c1).map_err(to_py_err)?;
+        if r1 < r0 || c1 < c0 {
+            return Err(PyValueError::new_err("invalid cell range"));
+        }
+        self.history
+            .execute(
+                Box::new(ShiftCellsCommand::new(sheet, tl, br, insert, down)),
                 &mut self.workbook,
             )
             .map_err(to_py_err)
@@ -3442,15 +3598,17 @@ impl PyWorkbook {
         phonetic: Option<String>,
     ) -> PyResult<()> {
         let coord = CellCoord::new(row, col).map_err(to_py_err)?;
-        let ws = self.workbook.sheet_mut(sheet).map_err(to_py_err)?;
-        ws.set_cell_phonetic(coord, phonetic);
-        Ok(())
+        self.workbook
+            .set_cell_phonetic(sheet, coord, phonetic)
+            .map_err(to_py_err)
     }
 
     pub fn get_cell_phonetic(&self, sheet: &str, row: u32, col: u16) -> PyResult<Option<String>> {
         let coord = CellCoord::new(row, col).map_err(to_py_err)?;
-        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
-        Ok(ws.cell_phonetic(coord).map(ToOwned::to_owned))
+        Ok(self
+            .workbook
+            .cell_phonetic(sheet, coord)
+            .map(ToOwned::to_owned))
     }
 
     pub fn get_web_publish_items_and_objects(
@@ -3677,6 +3835,23 @@ impl PyWorkbook {
     }
 
     /// Name and size of the Normal font of the file the sheet comes from.
+    /// Pixels of a digit of the Normal font, the unit of column widths.
+    pub fn digit_px(&self, sheet: &str) -> PyResult<f64> {
+        Ok(self.workbook.sheet(sheet).map_err(to_py_err)?.digit_px())
+    }
+
+    /// XML of the theme of the file, if it has one.
+    pub fn theme_xml(&self) -> Option<String> {
+        let Some(cache) = self.workbook.ooxml_cache() else {
+            // A workbook that never was a file gets this theme when it is saved.
+            let mut out = Vec::new();
+            ooxml::write_default_theme_xml(&mut out).ok()?;
+            return String::from_utf8(out).ok();
+        };
+        let bytes = cache.get_part(cache.theme_path.as_deref()?)?;
+        ooxml::decode_xml_to_utf8(bytes)
+    }
+
     pub fn normal_font(&self, sheet: &str) -> PyResult<(String, f64)> {
         let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
         let font = &self.workbook.styles().get(ws.normal_style_id()).font;
@@ -5416,6 +5591,7 @@ impl PyWorkbook {
         }
         shape_style.validate().map_err(to_py_err)?;
         let obj = DrawingObject {
+            source: None,
             id: 0,
             name: name.unwrap_or_default(),
             anchor: resolved_anchor,
@@ -5523,6 +5699,7 @@ impl PyWorkbook {
             },
         };
         let obj = DrawingObject {
+            source: None,
             id: 0,
             name: name.unwrap_or_default(),
             anchor: resolved_anchor,
@@ -5547,6 +5724,76 @@ impl PyWorkbook {
             .drawings()
             .last()
             .ok_or_else(|| PyValueError::new_err("failed to locate newly added picture"))?;
+        drawing_to_py_dict(py, ws, added, default_col_px, default_row_px)
+    }
+
+    /// Copies a shape or picture with everything its file says about it, moved by `dx`, `dy` pixels.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (
+        sheet,
+        drawing_id,
+        to_sheet = None,
+        dx = 0.0,
+        dy = 0.0,
+        default_col_px = DEFAULT_COL_WIDTH,
+        default_row_px = DEFAULT_ROW_HEIGHT,
+    ))]
+    pub fn copy_drawing(
+        &mut self,
+        py: Python<'_>,
+        sheet: &str,
+        drawing_id: u32,
+        to_sheet: Option<&str>,
+        dx: f64,
+        dy: f64,
+        default_col_px: f64,
+        default_row_px: f64,
+    ) -> PyResult<Py<PyDict>> {
+        let target = to_sheet.unwrap_or(sheet);
+        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
+        let mut obj = ws
+            .drawings()
+            .iter()
+            .find(|d| d.id == drawing_id)
+            .cloned()
+            .ok_or_else(|| PyValueError::new_err("drawing not found"))?;
+        if !matches!(
+            obj.kind,
+            DrawingKind::Shape { .. }
+                | DrawingKind::Picture { .. }
+                | DrawingKind::CameraPicture { .. }
+        ) {
+            return Err(PyValueError::new_err(
+                "only shapes and pictures can be copied",
+            ));
+        }
+        if dx != 0.0 || dy != 0.0 || !target.eq_ignore_ascii_case(sheet) {
+            let (x, y, w, h) = resolve_drawing_rect(ws, &obj, default_col_px, default_row_px);
+            let to = self.workbook.sheet(target).map_err(to_py_err)?;
+            obj.anchor = rect_to_anchor(
+                to,
+                (x + dx).max(0.0),
+                (y + dy).max(0.0),
+                w,
+                h,
+                obj.anchor.placement(),
+                default_col_px,
+                default_row_px,
+            );
+        }
+        obj.id = 0;
+        obj.name = String::new();
+        self.history
+            .execute(
+                Box::new(AddDrawingCommand::new(target, obj)),
+                &mut self.workbook,
+            )
+            .map_err(to_py_err)?;
+        let ws = self.workbook.sheet(target).map_err(to_py_err)?;
+        let added = ws
+            .drawings()
+            .last()
+            .ok_or_else(|| PyValueError::new_err("failed to locate the copied drawing"))?;
         drawing_to_py_dict(py, ws, added, default_col_px, default_row_px)
     }
 
@@ -5630,6 +5877,7 @@ impl PyWorkbook {
         default_col_px = DEFAULT_COL_WIDTH,
         default_row_px = DEFAULT_ROW_HEIGHT,
         camera_range = None,
+        source_xml = None,
     ))]
     pub fn update_drawing(
         &mut self,
@@ -5653,8 +5901,10 @@ impl PyWorkbook {
         default_col_px: f64,
         default_row_px: f64,
         camera_range: Option<String>,
+        source_xml: Option<String>,
     ) -> PyResult<Py<PyDict>> {
         let mut upd = DrawingUpdate {
+            source_xml,
             name,
             rotation_deg,
             hidden,
@@ -5695,6 +5945,26 @@ impl PyWorkbook {
                 default_col_px,
                 default_row_px,
             ));
+        } else if let Some(rot) = rotation_deg {
+            // The anchor holds the box as it lies: a quarter turn swaps its sides.
+            let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
+            let cur = ws
+                .drawing_by_id(drawing_id)
+                .ok_or_else(|| to_py_err(GridError::DrawingNotFound(drawing_id)))?;
+            if ooxml::lies_on_side(rot) != ooxml::lies_on_side(cur.rotation_deg) {
+                let (cx, cy, cw, ch) =
+                    resolve_drawing_rect(ws, cur, default_col_px, default_row_px);
+                upd.anchor = Some(rect_to_anchor(
+                    ws,
+                    (cx + (cw - ch) / 2.0).max(0.0),
+                    (cy + (ch - cw) / 2.0).max(0.0),
+                    ch,
+                    cw,
+                    cur.anchor.placement(),
+                    default_col_px,
+                    default_row_px,
+                ));
+            }
         }
 
         if let Some(st) = style.filter(|v| !v.is_none()) {
@@ -5798,6 +6068,7 @@ impl PyWorkbook {
             (!t.is_empty()).then_some(t)
         });
         let obj = DrawingObject {
+            source: None,
             id: 0,
             name: name.unwrap_or_default(),
             anchor: resolved_anchor,
@@ -7598,6 +7869,7 @@ impl PyWorkbook {
                 .ok_or_else(|| to_py_err(GridError::PivotSlicerNotFound(slicer_id)))?;
             let ws = self.workbook.sheet(&cur.sheet).map_err(to_py_err)?;
             let dummy = DrawingObject {
+                source: None,
                 id: cur.id,
                 name: cur.name.clone(),
                 anchor: cur.anchor.clone(),
@@ -10269,90 +10541,28 @@ impl PyWorkbook {
         runs: Vec<Bound<'_, PyDict>>,
     ) -> PyResult<()> {
         let coord = CellCoord::new(row, col).map_err(to_py_err)?;
-        let mut parsed: Vec<crate::grid::RichTextRun> = Vec::with_capacity(runs.len());
-        let mut plain = String::new();
-        for rd in runs {
-            let text: String = rd
-                .get_item("text")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or_default();
-            plain.push_str(&text);
-            let bold: bool = rd
-                .get_item("bold")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            let italic: bool = rd
-                .get_item("italic")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            let underline: bool = rd
-                .get_item("underline")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            let strike: bool = rd
-                .get_item("strike")?
-                .map(|v| v.extract())
-                .transpose()?
-                .unwrap_or(false);
-            let font_name: Option<String> = rd
-                .get_item("font_name")?
-                .filter(|v| !v.is_none())
-                .map(|v| v.extract())
-                .transpose()?;
-            let font_size_tenth_pt: Option<u16> = rd
-                .get_item("font_size")?
-                .filter(|v| !v.is_none())
-                .map(|v| v.extract::<f64>())
-                .transpose()?
-                .filter(|&sz| sz > 0.0 && sz <= 4096.0)
-                .map(|sz| (sz * 10.0).round() as u16);
-            let color_argb: Option<String> = rd
-                .get_item("color")?
-                .filter(|v| !v.is_none())
-                .map(|v| v.extract::<String>())
-                .transpose()?
-                .map(|s| {
-                    let clean = s.trim().trim_start_matches('#').to_ascii_uppercase();
-                    if clean.len() == 6 {
-                        format!("FF{clean}")
-                    } else {
-                        clean
-                    }
-                })
-                .filter(|s| s.len() == 8 && s.chars().all(|c| c.is_ascii_hexdigit()));
-            let vert_align = rd
-                .get_item("vert_align")?
-                .filter(|v| !v.is_none())
-                .map(|v| v.extract::<String>())
-                .transpose()?
-                .and_then(|s| crate::grid::FontVertAlign::parse_str(&s))
-                .unwrap_or_default();
-            parsed.push(crate::grid::RichTextRun {
-                text,
-                bold,
-                italic,
-                underline,
-                strike,
-                font_name,
-                font_size_tenth_pt,
-                color_argb,
-                vert_align,
-            });
+        self.workbook
+            .set_cell_rich_text(sheet, coord, runs_from_py(runs)?)
+            .map_err(to_py_err)
+    }
+
+    /// Undoable: gives the characters of cells, whose texts stay, formats of their own.
+    pub fn set_rich_texts(
+        &mut self,
+        sheet: &str,
+        edits: Vec<(u32, u16, Vec<Bound<'_, PyDict>>)>,
+    ) -> PyResult<()> {
+        let mut parsed = Vec::with_capacity(edits.len());
+        for (row, col, runs) in edits {
+            let coord = CellCoord::new(row, col).map_err(to_py_err)?;
+            parsed.push((coord, runs_from_py(runs)?));
         }
-        let sid = self.workbook.shared_strings_mut().intern(&plain);
-        let ws = self.workbook.sheet_mut(sheet).map_err(to_py_err)?;
-        let mut rec = ws.get_record(coord).cloned().unwrap_or_else(|| {
-            crate::grid::CellRecord::new(crate::grid::StoredValue::SharedText(sid))
-        });
-        rec.value = crate::grid::StoredValue::SharedText(sid);
-        rec.formula = None;
-        ws.set_record(coord, Some(rec));
-        ws.set_cell_rich_text(coord, parsed);
-        Ok(())
+        self.history
+            .execute(
+                Box::new(crate::commands::SetRichTextCommand::new(sheet, parsed)),
+                &mut self.workbook,
+            )
+            .map_err(to_py_err)
     }
 
     pub fn get_cell_rich_text(
@@ -10363,8 +10573,7 @@ impl PyWorkbook {
         col: u16,
     ) -> PyResult<Option<Py<pyo3::types::PyList>>> {
         let coord = CellCoord::new(row, col).map_err(to_py_err)?;
-        let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
-        let Some(runs) = ws.cell_rich_text(coord) else {
+        let Some(runs) = self.workbook.cell_rich_text(sheet, coord) else {
             return Ok(None);
         };
         let out = pyo3::types::PyList::empty(py);
@@ -10397,16 +10606,22 @@ impl PyWorkbook {
         c1: u16,
     ) -> PyResult<Vec<(u32, u16)>> {
         let ws = self.workbook.sheet(sheet).map_err(to_py_err)?;
-        let mut out: Vec<(u32, u16)> = ws
-            .cell_rich_texts()
-            .iter()
-            .filter(|(k, runs)| {
-                (r0..=r1).contains(&k.row)
-                    && (c0..=c1).contains(&k.col)
-                    && runs.iter().any(|r| r.has_formatting())
-            })
-            .map(|(k, _)| (k.row, k.col))
-            .collect();
+        let sst = self.workbook.shared_strings();
+        let mut out: Vec<(u32, u16)> = Vec::new();
+        if !sst.has_extras() {
+            return Ok(out);
+        }
+        let _ = ws.visit_range_records(r0, r1, c0, c1, |coord, rec| {
+            if let crate::grid::StoredValue::SharedText(id) = rec.value {
+                if sst
+                    .extras(id)
+                    .is_some_and(|x| x.runs.iter().any(|r| r.has_formatting()))
+                {
+                    out.push((coord.row, coord.col));
+                }
+            }
+            std::ops::ControlFlow::<()>::Continue(())
+        });
         out.sort_unstable();
         Ok(out)
     }
@@ -13005,6 +13220,19 @@ fn drawing_to_py_dict(
     d.set_item("placement_code", obj.anchor.placement().to_typelib_i32())?;
     d.set_item("anchor", anchor_to_py_dict(py, &obj.anchor)?)?;
     d.set_item("rect", rect)?;
+    if let Some(source) = obj.source.as_deref() {
+        d.set_item("source", &source.xml)?;
+        let media = PyDict::new(py);
+        for rel in &source.rels {
+            if let Some(id) = rel.media_id {
+                media.set_item(&rel.id, id)?;
+            }
+        }
+        d.set_item("source_media", media)?;
+        if let Some(xml) = &source.diagram_xml {
+            d.set_item("diagram", xml)?;
+        }
+    }
     match &obj.kind {
         DrawingKind::Picture {
             media_id,
@@ -14513,6 +14741,7 @@ fn compute_updated_anchor_py(
 ) -> PyResult<AnchorKind> {
     let ws = wb.sheet(sheet).map_err(to_py_err)?;
     let dummy = DrawingObject {
+        source: None,
         id,
         name: name.to_string(),
         anchor: cur_anchor.clone(),
@@ -15261,6 +15490,7 @@ fn pivot_slicer_to_py_dict(
     d.set_item("row_height_emu", sl.row_height_emu)?;
     if let Ok(ws) = wb.sheet(&sl.sheet) {
         let dummy = DrawingObject {
+            source: None,
             id: sl.id,
             name: sl.name.clone(),
             anchor: sl.anchor.clone(),
@@ -15339,6 +15569,7 @@ fn pivot_timeline_to_py_dict(
     d.set_item("style_name", &tl.style_name)?;
     if let Ok(ws) = wb.sheet(&tl.sheet) {
         let dummy = DrawingObject {
+            source: None,
             id: tl.id,
             name: tl.name.clone(),
             anchor: tl.anchor.clone(),
@@ -16154,6 +16385,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.7");
+        assert_eq!(version(), "0.1.8");
     }
 }

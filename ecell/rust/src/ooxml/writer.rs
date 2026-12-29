@@ -293,6 +293,8 @@ struct PackagePlan<'a> {
     sheets: Vec<SheetPlan<'a>>,
     media_files: Vec<(&'a MediaAsset, String)>,
     media_path_by_id: HashMap<u32, (&'a MediaAsset, String)>,
+    /// Parts of the file read that go unchanged into the new one.
+    kept_parts_lower: HashSet<String>,
     chart_files: Vec<(&'a ChartSpec, String)>,
     chart_path_by_id: HashMap<u32, String>,
     pivot_cache_files: Vec<PivotCachePlan<'a>>,
@@ -693,6 +695,7 @@ fn write_xlsx_bytes_with_options(
                     plan.cache.map(|c| &c.unmanaged_chart_targets),
                     sheet_slicers,
                     sheet_timelines,
+                    &plan.kept_parts_lower,
                 )?;
                 if !d_rels.is_empty() {
                     if let Some(dr_path) = sp.drawing_rels_path.as_deref() {
@@ -1671,6 +1674,9 @@ fn build_package_plan_with_options<'a>(
             {
                 active_media_ids.insert(media_id);
             }
+            if let Some(source) = &d.source {
+                active_media_ids.extend(source.rels.iter().filter_map(|r| r.media_id));
+            }
         }
     }
     let mut media_files: Vec<(&'a MediaAsset, String)> = Vec::new();
@@ -2169,6 +2175,7 @@ fn build_package_plan_with_options<'a>(
         sheets,
         media_files,
         media_path_by_id,
+        kept_parts_lower: unmanaged_cache_lower,
         chart_files,
         chart_path_by_id,
         pivot_cache_files,
@@ -3919,7 +3926,7 @@ fn write_worksheet_xml<W: Write>(
             }
             let def_cw_s;
             if let Some(cw) = bg_col_px
-                .map(px_to_ooxml_col_width)
+                .map(|px| px_to_ooxml_col_width(px, ws.digit_px()))
                 .or_else(|| sp.meta.and_then(|m| m.default_col_width_chars))
             {
                 def_cw_s = fmt_num(cw);
@@ -4950,7 +4957,7 @@ fn write_cols_section<W: Write>(w: &mut Writer<W>, ws: &Worksheet) -> std::io::R
         return Ok(());
     }
 
-    let default_chars = fmt_num(px_to_ooxml_col_width(ws.default_col_px()));
+    let default_chars = fmt_num(px_to_ooxml_col_width(ws.default_col_px(), ws.digit_px()));
     w.create_element("cols").write_inner_content(|w| {
         for (c0, c1, p) in ranges {
             let min_s = (c0 as u32 + 1).to_string();
@@ -4962,7 +4969,7 @@ fn write_cols_section<W: Write>(w: &mut Writer<W>, ws: &Worksheet) -> std::io::R
 
             let w_s;
             if let Some(bits) = p.width_bits {
-                w_s = fmt_num(px_to_ooxml_col_width(f64::from_bits(bits)));
+                w_s = fmt_num(px_to_ooxml_col_width(f64::from_bits(bits), ws.digit_px()));
                 elem = elem
                     .with_attribute(("width", w_s.as_str()))
                     .with_attribute(("customWidth", "1"));
@@ -5433,7 +5440,7 @@ fn emit_cell_elem<W: Write>(
                 CellCoord { row: r0, col: c0 }.to_a1()
             }
         });
-        if spill_ref.is_some() {
+        if spill_ref.is_some() && rec.array.get().is_none() {
             c_elem = c_elem.with_attribute(("cm", "1"));
         }
         let is_new_error = matches!(
@@ -5560,20 +5567,16 @@ fn emit_cell_elem<W: Write>(
         }
         StoredValue::SharedText(id) => {
             let s = wb.shared_strings().get(*id).unwrap_or_default();
-            let sst_idx = if let Some(runs) = ws.cell_rich_text(coord) {
-                let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
-                if joined == s {
-                    sst.intern_rich(runs).to_string()
-                } else if let Some(ph) = ws.cell_phonetic(coord) {
-                    sst.intern_with_phonetic(s, ph).to_string()
-                } else {
-                    sst.intern(s).to_string()
-                }
-            } else if let Some(ph) = ws.cell_phonetic(coord) {
-                sst.intern_with_phonetic(s, ph).to_string()
+            let extras = wb.shared_strings().extras(*id);
+            let runs = extras.map_or(&[][..], |x| x.runs.as_slice());
+            let sst_idx = if !runs.is_empty() {
+                sst.intern_rich(runs)
+            } else if let Some(ph) = extras.and_then(|x| x.phonetic.as_deref()) {
+                sst.intern_with_phonetic(s, ph)
             } else {
-                sst.intern(s).to_string()
-            };
+                sst.intern(s)
+            }
+            .to_string();
             c_elem
                 .with_attribute(("t", "s"))
                 .write_inner_content(|w| {
@@ -5584,20 +5587,7 @@ fn emit_cell_elem<W: Write>(
                 .map_err(xml_io_err)?;
         }
         StoredValue::InlineText(s) => {
-            let sst_idx = if let Some(runs) = ws.cell_rich_text(coord) {
-                let joined: String = runs.iter().map(|r| r.text.as_str()).collect();
-                if joined == s.as_str() {
-                    sst.intern_rich(runs).to_string()
-                } else if let Some(ph) = ws.cell_phonetic(coord) {
-                    sst.intern_with_phonetic(s, ph).to_string()
-                } else {
-                    sst.intern(s).to_string()
-                }
-            } else if let Some(ph) = ws.cell_phonetic(coord) {
-                sst.intern_with_phonetic(s, ph).to_string()
-            } else {
-                sst.intern(s).to_string()
-            };
+            let sst_idx = sst.intern(s).to_string();
             c_elem
                 .with_attribute(("t", "s"))
                 .write_inner_content(|w| {
@@ -9582,7 +9572,7 @@ fn write_external_link_xml<W: Write>(
     Ok(())
 }
 
-fn write_default_theme_xml<W: Write>(dest: &mut W) -> Result<(), GridError> {
+pub(crate) fn write_default_theme_xml<W: Write>(dest: &mut W) -> Result<(), GridError> {
     const OFFICE16_THEME_XML: &str = concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office Theme">"#,

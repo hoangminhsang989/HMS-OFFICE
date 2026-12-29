@@ -1337,7 +1337,7 @@ pub(crate) fn shift_rule_formulas_structural(
     min_row: Option<u32>,
     min_col: Option<u16>,
     delta: i32,
-    del_start: Option<u32>,
+    scope: crate::formula::ShiftScope,
 ) {
     if delta == 0 {
         return;
@@ -1350,7 +1350,7 @@ pub(crate) fn shift_rule_formulas_structural(
             min_row,
             min_col,
             delta,
-            del_start,
+            scope,
         )
     };
     map_cf_rule_formulas(kind, &|raw| shift_cell_is_with(raw, structural), &|raw| {

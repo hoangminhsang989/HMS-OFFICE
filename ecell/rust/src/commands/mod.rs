@@ -49,7 +49,7 @@ pub use pivot_sparklines::{
     UpdatePivotSlicerCommand, UpdatePivotTableCommand, UpdatePivotTimelineCommand,
     UpdateSparklineGroupCommand,
 };
-pub use shift_axis::{ShiftColsRightCommand, ShiftRowsBelowCommand};
+pub use shift_axis::{ShiftCellsCommand, ShiftColsRightCommand, ShiftRowsBelowCommand};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -59,10 +59,11 @@ use crate::formula::shift_formula;
 use crate::grid::{
     anchor_point_to_px, disambiguate_header_names, px_to_anchor_point, ranges_overlap,
     refresh_pivot_table, resolve_drawing_rect, resolve_parent_style, validate_table_name,
-    AnchorKind, AnchorPlacement, AutoFilterState, CellCoord, CellRecord, ChangeLogEntry, ChartSpec,
-    DefinedName, DrawingObject, ExcelTable, GridError, PivotCache, PivotSlicer, PivotTable,
-    PivotTimeline, SheetPermission, StylePatch, StyleTable, TableColumn, Workbook, Worksheet,
-    DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT,
+    AnchorKind, AnchorPlacement, ArrayExtent, AutoFilterState, CellCoord, CellRecord, CellValue,
+    ChangeLogEntry, ChartSpec, DefinedName, DrawingObject, ExcelTable, GridError, PivotCache,
+    PivotSlicer, PivotTable, PivotTimeline, RichTextRun, SheetPermission, StoredValue, StringId,
+    StylePatch, StyleTable, TableColumn, Workbook, Worksheet, DEFAULT_COL_WIDTH,
+    DEFAULT_ROW_HEIGHT,
 };
 use crate::{MAX_COLS, MAX_ROWS};
 
@@ -157,6 +158,13 @@ impl Command for SetRangeCommand {
             self.next_state.clear();
             self.extra_prev_cells.clear();
             self.extra_next_cells.clear();
+            {
+                let ws = wb.sheet(&canonical)?;
+                if !ws.spill_origins().is_empty() {
+                    let touched: HashSet<CellCoord> = self.edits.iter().map(|&(c, _)| c).collect();
+                    ws.ensure_arrays_whole(|c| touched.contains(&c))?;
+                }
+            }
             let before_tables = wb.sheet(&canonical)?.tables().to_vec();
             self.prev_tables = Some(before_tables.clone());
             let track = wb.is_change_tracking_enabled();
@@ -359,6 +367,95 @@ impl Command for SetRangeCommand {
             Some(target.clone()),
             format!("Set {target}"),
         )]
+    }
+}
+
+/// Enters one formula for a block of cells, as Ctrl+Shift+Enter does.
+#[derive(Debug, Clone)]
+pub struct SetArrayFormulaCommand {
+    inner: SetRangeCommand,
+    tl: CellCoord,
+    br: CellCoord,
+}
+
+impl SetArrayFormulaCommand {
+    pub fn new(
+        sheet: impl Into<String>,
+        tl: CellCoord,
+        br: CellCoord,
+        formula: impl Into<String>,
+    ) -> Self {
+        let mut edits = vec![(tl, formula.into())];
+        for row in tl.row..=br.row {
+            for col in tl.col..=br.col {
+                let coord = CellCoord { row, col };
+                if coord != tl {
+                    edits.push((coord, String::new()));
+                }
+            }
+        }
+        Self {
+            inner: SetRangeCommand::new(sheet, edits),
+            tl,
+            br,
+        }
+    }
+}
+
+impl Command for SetArrayFormulaCommand {
+    fn label(&self) -> &str {
+        "Array Formula"
+    }
+
+    fn execute(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        let first_time = !self.inner.executed_once;
+        let extent = ArrayExtent::new(self.br.row - self.tl.row + 1, self.br.col - self.tl.col + 1)
+            .ok_or_else(|| {
+                GridError::InvalidDataTool("The array formula covers too many cells.".to_string())
+            })?;
+        if first_time {
+            let ws = wb.sheet(&self.inner.sheet)?;
+            let area = (self.tl, self.br);
+            if ws.merged_ranges().iter().any(|&m| ranges_overlap(m, area)) {
+                return Err(GridError::InvalidDataTool(
+                    "Array formulas are not valid in merged cells.".to_string(),
+                ));
+            }
+            if self.tl != self.br && ws.tables().iter().any(|t| ranges_overlap(t.range, area)) {
+                return Err(GridError::InvalidDataTool(
+                    "Multi-cell array formulas are not allowed in tables.".to_string(),
+                ));
+            }
+        }
+        self.inner.execute(wb)?;
+        if first_time {
+            let ws = wb.sheet_mut(&self.inner.sheet)?;
+            if let Some(mut rec) = ws
+                .get_record(self.tl)
+                .filter(|r| r.formula.is_some())
+                .cloned()
+            {
+                rec.array = extent;
+                if let Some(slot) = self
+                    .inner
+                    .next_state
+                    .iter_mut()
+                    .find(|(c, _)| *c == self.tl)
+                {
+                    slot.1 = Some(rec.clone());
+                }
+                ws.set_record(self.tl, Some(rec));
+            }
+        }
+        Ok(())
+    }
+
+    fn undo(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        self.inner.undo(wb)
+    }
+
+    fn describe_macro(&self, wb: &Workbook) -> Vec<MacroAction> {
+        self.inner.describe_macro(wb)
     }
 }
 
@@ -1163,6 +1260,8 @@ pub struct SetStyleCommand {
     col_changes: Vec<(u16, Option<u32>, Option<u32>)>,
     cell_changes: Vec<(CellCoord, u32, u32)>,
     override_changes: Vec<(CellCoord, bool, bool)>,
+    /// Texts with formats of their own, which take the new font as well.
+    text_changes: Vec<(CellCoord, StoredValue, StoredValue)>,
     executed_once: bool,
 }
 
@@ -1197,6 +1296,7 @@ impl SetStyleCommand {
             col_changes: Vec::new(),
             cell_changes: Vec::new(),
             override_changes: Vec::new(),
+            text_changes: Vec::new(),
             executed_once: false,
         }
     }
@@ -1264,6 +1364,63 @@ impl SetStyleCommand {
         }
         for &(coord, _, new_ovr) in &self.override_changes {
             ws.set_default_style_override(coord, new_ovr);
+        }
+        set_text_values(
+            ws,
+            self.text_changes
+                .iter()
+                .map(|(c, _, new)| (*c, new.clone())),
+        );
+        Ok(())
+    }
+
+    fn compute_text_changes(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        self.text_changes.clear();
+        let Some(font) = &self.patch.font else {
+            return Ok(());
+        };
+        if !wb.shared_strings().has_extras() {
+            return Ok(());
+        }
+        let ws = wb.sheet(&self.sheet)?;
+        let mut found: Vec<(CellCoord, StringId)> = Vec::new();
+        let _ = ws.visit_range_records(
+            self.tl.row,
+            self.br.row,
+            self.tl.col,
+            self.br.col,
+            |coord, rec| {
+                if let StoredValue::SharedText(id) = rec.value {
+                    found.push((coord, id));
+                }
+                ControlFlow::<()>::Continue(())
+            },
+        );
+        for (coord, id) in found {
+            let sst = wb.shared_strings();
+            let (Some(old), Some(text)) = (sst.extras(id), sst.get(id).map(str::to_owned)) else {
+                continue;
+            };
+            if old.runs.is_empty() {
+                continue;
+            }
+            let mut extras = old.clone();
+            match font {
+                Some(f) => {
+                    for run in extras.runs.iter_mut().filter(|r| r.has_formatting()) {
+                        run.apply_font_patch(f);
+                    }
+                }
+                None => extras.runs.clear(),
+            }
+            if &extras != old {
+                let new_id = wb.shared_strings_mut().intern_with_extras(&text, extras);
+                self.text_changes.push((
+                    coord,
+                    StoredValue::SharedText(id),
+                    StoredValue::SharedText(new_id),
+                ));
+            }
         }
         Ok(())
     }
@@ -1523,6 +1680,7 @@ impl Command for SetStyleCommand {
         };
         *wb.styles_mut() = styles;
         compute_res?;
+        self.compute_text_changes(wb)?;
 
         let ws = wb.sheet_mut(&self.sheet)?;
         self.apply_forward(ws)?;
@@ -1539,6 +1697,12 @@ impl Command for SetStyleCommand {
             wb.ensure_sheet_contents_unlocked(&self.sheet)?;
         }
         let ws = wb.sheet_mut(&self.sheet)?;
+        set_text_values(
+            ws,
+            self.text_changes
+                .iter()
+                .map(|(c, old, _)| (*c, old.clone())),
+        );
         for &(coord, old_ovr, _) in self.override_changes.iter().rev() {
             ws.set_default_style_override(coord, old_ovr);
         }
@@ -1577,6 +1741,97 @@ impl Command for SetStyleCommand {
             Some(target.clone()),
             format!("Style {target}"),
         )]
+    }
+}
+
+/// Puts back or replaces the texts of cells without touching their styles.
+fn set_text_values(ws: &mut Worksheet, values: impl Iterator<Item = (CellCoord, StoredValue)>) {
+    for (coord, value) in values {
+        if let Some(mut rec) = ws.get_record(coord).cloned() {
+            rec.value = value;
+            ws.set_record(coord, Some(rec));
+        }
+    }
+}
+
+/// Gives the characters of cells formats of their own. The text itself is the one the cell has;
+/// runs that spell something else are ignored.
+#[derive(Debug, Clone)]
+pub struct SetRichTextCommand {
+    sheet: String,
+    edits: Vec<(CellCoord, Vec<RichTextRun>)>,
+    changes: Vec<(CellCoord, StoredValue, StoredValue)>,
+    executed_once: bool,
+}
+
+impl SetRichTextCommand {
+    pub fn new(sheet: impl Into<String>, edits: Vec<(CellCoord, Vec<RichTextRun>)>) -> Self {
+        Self {
+            sheet: sheet.into(),
+            edits,
+            changes: Vec::new(),
+            executed_once: false,
+        }
+    }
+}
+
+impl Command for SetRichTextCommand {
+    fn label(&self) -> &str {
+        "Format Characters"
+    }
+
+    fn execute(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        let canonical = wb.sheet(&self.sheet)?.name().to_string();
+        for &(coord, _) in &self.edits {
+            wb.ensure_cell_editable(&canonical, coord)?;
+        }
+        if !self.executed_once {
+            for (coord, runs) in &self.edits {
+                let Some(rec) = wb.sheet(&canonical)?.get_record(*coord).cloned() else {
+                    continue;
+                };
+                let (None, CellValue::Text(text)) = (&rec.formula, wb.resolve_value(&rec.value))
+                else {
+                    continue;
+                };
+                let spelled: String = runs.iter().map(|r| r.text.as_str()).collect();
+                if !runs.is_empty() && spelled != text {
+                    continue;
+                }
+                let mut extras = wb
+                    .cell_text_extras(&canonical, *coord)
+                    .cloned()
+                    .unwrap_or_default();
+                extras.runs = if runs.iter().any(RichTextRun::has_formatting) {
+                    runs.clone()
+                } else {
+                    Vec::new()
+                };
+                let id = wb.shared_strings_mut().intern_with_extras(&text, extras);
+                self.changes
+                    .push((*coord, rec.value, StoredValue::SharedText(id)));
+            }
+            self.executed_once = true;
+        }
+        let ws = wb.sheet_mut(&canonical)?;
+        set_text_values(ws, self.changes.iter().map(|(c, _, new)| (*c, new.clone())));
+        Ok(())
+    }
+
+    fn undo(&mut self, wb: &mut Workbook) -> Result<(), GridError> {
+        let canonical = wb.sheet(&self.sheet)?.name().to_string();
+        for &(coord, _) in &self.edits {
+            wb.ensure_cell_editable(&canonical, coord)?;
+        }
+        let ws = wb.sheet_mut(&canonical)?;
+        set_text_values(
+            ws,
+            self.changes
+                .iter()
+                .rev()
+                .map(|(c, old, _)| (*c, old.clone())),
+        );
+        Ok(())
     }
 }
 
@@ -1673,6 +1928,9 @@ impl Command for MergeRangeCommand {
         let canonical = {
             let ws = wb.sheet(&self.sheet)?;
             ws.can_merge(self.tl, self.br)?;
+            if !self.executed_once && self.tl != self.br {
+                ws.ensure_no_arrays(self.tl, self.br)?;
+            }
             ws.name().to_string()
         };
         pivot_sparklines::ensure_no_pivot_overlap(wb, &canonical, self.tl, self.br)?;

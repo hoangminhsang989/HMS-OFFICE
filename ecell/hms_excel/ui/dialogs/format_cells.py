@@ -37,6 +37,7 @@ from hms_excel_core import MAX_COLS, MAX_ROWS
 
 from hms_excel.bridge import WorkbookBridge
 from hms_excel.ui.cell_render_helpers import paint_cell_fill_parity
+from hms_excel.ui.localize import CHOICES
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -468,6 +469,7 @@ class FormatCellsDialog(QDialog):
         left_col.addWidget(QLabel("Category:", tab))
         self.category_list = QListWidget(tab)
         self.category_list.setFixedWidth(140)
+        self.category_list.setProperty(CHOICES, True)
         for cat, _ in _NUMBER_CATEGORIES:
             self.category_list.addItem(QListWidgetItem(cat))
         self.category_list.currentTextChanged.connect(self._on_category_changed)
@@ -700,6 +702,7 @@ class FormatCellsDialog(QDialog):
         left = QVBoxLayout()
         left.addWidget(QLabel("Style:", tab))
         self.border_style_list = QListWidget(tab)
+        self.border_style_list.setProperty(CHOICES, True)
         for label, val in (
             ("None", "none"),
             ("Continuous", "continuous"),

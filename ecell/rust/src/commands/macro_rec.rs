@@ -256,6 +256,12 @@ pub enum MacroActionKind {
         start_row: u32,
         delta: i32,
     },
+    ShiftCells {
+        sheet: String,
+        range: String,
+        insert: bool,
+        down: bool,
+    },
     ShiftColsRight {
         sheet: String,
         start_col: u16,
@@ -1495,6 +1501,24 @@ pub fn render_actions_to_python(actions: &[MacroAction]) -> String {
             } => {
                 ensure_sheet_var(&mut lines, &mut current_ws, sheet);
                 lines.push(format!("# Shift rows >= {} by {delta}", start_row + 1));
+            }
+            MacroActionKind::ShiftCells {
+                sheet,
+                range,
+                insert,
+                down,
+            } => {
+                ensure_sheet_var(&mut lines, &mut current_ws, sheet);
+                lines.push(format!(
+                    "# {} cells {range}, shift {}",
+                    if *insert { "Insert" } else { "Delete" },
+                    match (insert, down) {
+                        (true, true) => "down",
+                        (true, false) => "right",
+                        (false, true) => "up",
+                        (false, false) => "left",
+                    }
+                ));
             }
             MacroActionKind::ShiftColsRight {
                 sheet,

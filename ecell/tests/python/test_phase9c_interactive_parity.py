@@ -91,6 +91,7 @@ def test_structural_insert_delete_rows_cols_and_cells_menus(qapp) -> None:
     win.execute_command("cells.insert")
     assert win._cells_insert_menu is not None
     assert [a.text() for a in win._cells_insert_menu.actions() if a.text()] == [
+        "Chèn ô…",
         "Chèn hàng trang tính",
         "Chèn cột trang tính",
         "Chèn trang tính",
@@ -100,6 +101,7 @@ def test_structural_insert_delete_rows_cols_and_cells_menus(qapp) -> None:
     win.execute_command("cells.delete")
     assert win._cells_delete_menu is not None
     assert [a.text() for a in win._cells_delete_menu.actions() if a.text()] == [
+        "Xóa ô…",
         "Xóa hàng trang tính",
         "Xóa cột trang tính",
         "Xóa trang tính",

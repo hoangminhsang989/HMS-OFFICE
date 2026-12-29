@@ -31,6 +31,7 @@ from hms_excel.ui.theme import UI_FONT_FAMILY, UI_FONT_PT, get_palette
 
 if TYPE_CHECKING:
     from hms_excel.bridge import WorkbookBridge
+from hms_excel.ui.localize import OWN_TEXT
 
 
 class _RefEditWidget(QWidget):
@@ -118,6 +119,7 @@ class VbaUserFormDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setProperty(OWN_TEXT, True)
         self._bridge = bridge
         self._form_name = form_name
         self._activated = False

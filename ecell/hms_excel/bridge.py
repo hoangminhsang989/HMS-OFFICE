@@ -384,6 +384,7 @@ class WorkbookBridge(QObject):
         self._active_cell: tuple[int, int] = (0, 0)
         self._selection_ranges: list[tuple[int, int, int, int]] = [(0, 0, 0, 0)]
         self._sheet_group: set[str] = set()
+        self._in_group_edit = False
         self._sheet_view_state: dict[
             str, tuple[tuple[int, int], list[tuple[int, int, int, int]]]
         ] = {}
@@ -872,6 +873,36 @@ class WorkbookBridge(QObject):
             return user_entry.Entry(entry.raw)
         return entry
 
+    def set_array_formula(
+        self, r0: int, c0: int, r1: int, c1: int, formula: str, *, sheet: str | None = None
+    ) -> None:
+        """Enter one formula for the whole block, as Ctrl+Shift+Enter does."""
+        self._ensure_writable()
+        target_sheet = sheet if sheet is not None else self._active_sheet
+        self._wb.set_array_formula(target_sheet, int(r0), int(c0), int(r1), int(c1), str(formula))
+        canonical = self._find_canonical_sheet(target_sheet) or target_sheet
+        self._record_undoable_mutation()
+        self.range_committed.emit(canonical)
+        self.cells_changed.emit(canonical)
+        self._emit_charts_if_present(canonical)
+        self._emit_undo_state()
+        self._maybe_fire_worksheet_event("Worksheet_Change", canonical, (r0, c0, r1, c1))
+
+    def array_block(
+        self, row: int, col: int, *, sheet: str | None = None
+    ) -> tuple[int, int, int, int] | None:
+        """The cells of the Ctrl+Shift+Enter formula that ``(row, col)`` belongs to."""
+        target_sheet = sheet if sheet is not None else self._active_sheet
+        block = self._wb.array_block(target_sheet, int(row), int(col))
+        return None if block is None else tuple(block)
+
+    def formula_bar_text(self, row: int, col: int) -> str:
+        """The content of a cell as the formula bar shows it: array formulas stand in braces."""
+        block = self.array_block(row, col)
+        if block is None:
+            return self.get_cell_display_raw(row, col)
+        return "{" + self.get_cell_display_raw(block[0], block[1]) + "}"
+
     def enter_user_texts(
         self,
         edits: list[tuple[int, int, str]],
@@ -1245,6 +1276,25 @@ class WorkbookBridge(QObject):
         self._ensure_writable()
         target_sheet = sheet if sheet is not None else self._active_sheet
         self._wb.delete_cols(target_sheet, int(col), int(count))
+        self._emit_structural_axis_mutation(target_sheet)
+
+    def shift_cells(
+        self,
+        r0: int,
+        c0: int,
+        r1: int,
+        c1: int,
+        *,
+        insert: bool,
+        down: bool,
+        sheet: str | None = None,
+    ) -> None:
+        """Insert or delete a block of cells; the ones below it (``down``) or beside it follow."""
+        self._ensure_writable()
+        target_sheet = sheet if sheet is not None else self._active_sheet
+        self._wb.shift_cells(
+            target_sheet, int(r0), int(c0), int(r1), int(c1), bool(insert), bool(down)
+        )
         self._emit_structural_axis_mutation(target_sheet)
 
     def used_range(
@@ -2530,6 +2580,14 @@ class WorkbookBridge(QObject):
             shown.append(cell)
         return shown
 
+    def digit_px(self, sheet: str | None = None) -> float:
+        """Pixels of a digit of the Normal font, the unit of column widths."""
+        return float(self._wb.digit_px(sheet if sheet is not None else self._active_sheet))
+
+    def theme_xml(self) -> str | None:
+        """XML of the theme of the file, if it has one."""
+        return self._wb.theme_xml()
+
     def normal_font(self, sheet: str | None = None) -> tuple[str, float]:
         """Name and size of the font of the Normal style, which columns and rows are measured by."""
         name, size = self._wb.normal_font(sheet if sheet is not None else self._active_sheet)
@@ -2544,6 +2602,24 @@ class WorkbookBridge(QObject):
             (int(r), int(c)): list(self._wb.get_cell_rich_text(target, r, c) or [])
             for r, c in self._wb.rich_text_cells(target, r0, c0, r1, c1)
         }
+
+    def set_rich_texts(
+        self,
+        edits: list[tuple[int, int, list[dict[str, Any]]]],
+        *,
+        sheet: str | None = None,
+    ) -> None:
+        """Give the characters of text cells formats of their own; the texts stay as they are."""
+        if not edits:
+            return
+        self._ensure_writable()
+        target = sheet if sheet is not None else self._active_sheet
+        canonical = self._find_canonical_sheet(target) or target
+        self._wb.set_rich_texts(canonical, [(int(r), int(c), list(runs)) for r, c, runs in edits])
+        self._record_undoable_mutation()
+        self.style_changed.emit(canonical)
+        self.cells_changed.emit(canonical)
+        self._emit_undo_state()
 
     def cell_text_unfitted(self, row: int, col: int, sheet: str | None = None) -> str:
         """The formatted text of a number, as if its column were wide enough."""
@@ -2850,6 +2926,7 @@ class WorkbookBridge(QObject):
         place = {r: i for i, r in enumerate(rows or range(r0, eff_r1 + 1))}
         tsv = self.copy_selection_tsv((r0, c0, eff_r1, eff_c1), sheet=canonical, rows=rows)
 
+        rich = self.rich_text_runs(r0, c0, eff_r1, eff_c1, sheet=canonical)
         styled_entries = self.iter_styled_cells(r0, c0, eff_r1, eff_c1, sheet=canonical)
         for r, c, disp, _num, sid, _clr, kind in styled_entries:
             if r not in place:
@@ -2877,6 +2954,7 @@ class WorkbookBridge(QObject):
                 "comment": None,
                 "comment_author": None,
                 "hyperlink": None,
+                "runs": rich.get((r, c)),
             }
 
         for cmt in self.list_comments(canonical):
@@ -3065,6 +3143,7 @@ class WorkbookBridge(QObject):
         numfmt_coords: dict[str, list[tuple[int, int]]] = {}
         comment_ops: list[tuple[int, int, str | None, str | None]] = []
         hyperlink_ops: list[tuple[int, int, dict[str, Any] | None]] = []
+        rich_ops: list[tuple[int, int, list[dict[str, Any]]]] = []
         same_sheet_link = (
             canonical_src is not None and canonical_src.lower() == canonical_dst.lower()
         )
@@ -3205,6 +3284,8 @@ class WorkbookBridge(QObject):
                         comment_ops.append((tr, tc, None, None))
 
                 if paste_mode in ("all", "all_except_borders"):
+                    if operation == "none" and src_entry and src_entry.get("runs"):
+                        rich_ops.append((tr, tc, src_entry["runs"]))
                     if src_hl is not None:
                         hyperlink_ops.append((tr, tc, src_hl))
                     elif not skip_blanks:
@@ -3237,6 +3318,8 @@ class WorkbookBridge(QObject):
                     {"num_format": nf},
                     sheet=canonical_dst,
                 )
+            # After the styles: a font given to a whole cell also changes its single characters.
+            self.set_rich_texts(rich_ops, sheet=canonical_dst)
             for tr, tc, c_text, c_auth in comment_ops:
                 if c_text is not None:
                     self.set_comment(tr, tc, c_text, author=c_auth, sheet=canonical_dst)
@@ -5193,9 +5276,16 @@ class WorkbookBridge(QObject):
         default_col_px: float = 64.0,
         default_row_px: float = 20.0,
         sheet: str | None = None,
+        source_xml: str | None = None,
     ) -> dict[str, Any]:
         """Update a drawing's position, size, rotation, style, text, camera range, or metadata."""
         target_sheet = sheet if sheet is not None else self._active_sheet
+        if source_xml is None and (text is not None or preset is not None or style):
+            kept = next((d for d in self.list_drawings(target_sheet) if int(d["id"]) == int(drawing_id)), {})
+            if kept.get("source") and kept.get("kind") == "shape":
+                from hms_excel.ui.dml_edit import follow_fields
+
+                source_xml = follow_fields(str(kept["source"]), text=text, preset=preset, style=style)
         updated = self._wb.update_drawing(
             target_sheet,
             int(drawing_id),
@@ -5214,6 +5304,7 @@ class WorkbookBridge(QObject):
             style=style,
             description=description,
             camera_range=camera_range,
+            source_xml=source_xml,
             default_col_px=float(default_col_px),
             default_row_px=float(default_row_px),
         )
@@ -5232,6 +5323,27 @@ class WorkbookBridge(QObject):
             camera_range=str(cell_range),
             sheet=sheet,
         )
+
+    def insert_shape(
+        self, preset: str, *, text: str = "", x: float, y: float, width: float, height: float, name: str | None = None, sheet: str | None = None
+    ) -> dict[str, Any]:
+        """Put in a shape or line of the gallery with the look Excel gives a new one."""
+        from hms_excel.ui.dml_edit import new_shape
+
+        known, text, style, xml = new_shape(preset, text)
+        with self.undo_group("Insert Shape"):
+            made = self.add_shape(preset=known, text=text, x=x, y=y, width=width, height=height, name=name, style=style, sheet=sheet)
+            return self.update_drawing(int(made["id"]), source_xml=xml, sheet=sheet)
+
+    def copy_drawing(
+        self, drawing_id: int, *, to_sheet: str | None = None, dx: float = 0.0, dy: float = 0.0, sheet: str | None = None
+    ) -> dict[str, Any]:
+        """Copy a shape or picture with its whole look, moved by ``dx``, ``dy`` pixels."""
+        source = sheet if sheet is not None else self._active_sheet
+        target = to_sheet if to_sheet is not None else source
+        created = self._wb.copy_drawing(source, int(drawing_id), to_sheet=target, dx=float(dx), dy=float(dy))
+        self._emit_drawing_mutation(self._find_canonical_sheet(target) or target)
+        return created
 
     def reorder_drawing(
         self,
@@ -8022,40 +8134,9 @@ class WorkbookBridge(QObject):
                 dx, dy, dw, dh = (float(rect[0]), float(rect[1]), float(rect[2]), float(rect[3]))
                 if dkind == "chart" and drw.get("chart_id") is not None:
                     chart_rect_by_cid[int(drw["chart_id"])] = (dx, dy, dw, dh)
-                elif dkind == "shape":
-                    self.add_shape(
-                        preset=str(drw.get("preset") or "rect"),
-                        text=str(drw.get("text") or ""),
-                        x=dx,
-                        y=dy,
-                        width=dw,
-                        height=dh,
-                        placement=drw.get("placement"),
-                        name=drw.get("name"),
-                        style=drw.get("style"),
-                        rotation_deg=float(drw.get("rotation_deg", 0.0)),
-                        hidden=bool(drw.get("hidden", False)),
-                        locked=bool(drw.get("locked", False)),
-                        sheet=dst_name,
-                    )
-                elif dkind == "picture" and drw.get("media_id") is not None:
-                    raw_media = self.get_media_bytes(int(drw["media_id"]))
-                    if raw_media:
-                        self.add_picture(
-                            raw_media,
-                            x=dx,
-                            y=dy,
-                            width=dw,
-                            height=dh,
-                            placement=drw.get("placement"),
-                            name=drw.get("name"),
-                            description=str(drw.get("description") or ""),
-                            rotation_deg=float(drw.get("rotation_deg", 0.0)),
-                            hidden=bool(drw.get("hidden", False)),
-                            locked=bool(drw.get("locked", False)),
-                            camera_range=drw.get("camera_range"),
-                            sheet=dst_name,
-                        )
+                elif dkind in ("shape", "picture"):
+                    copied = self.copy_drawing(int(drw["id"]), to_sheet=dst_name, sheet=src)
+                    self.update_drawing(int(copied["id"]), name=str(drw.get("name") or ""), sheet=dst_name)
 
             for ch in charts:
                 cid = int(ch["id"])
@@ -9639,6 +9720,8 @@ _READ_ONLY_MUTATOR_METHODS: tuple[str, ...] = (
     "set_col_hidden",
     "set_rows_hidden_range",
     "set_cols_hidden_range",
+    "shift_cells",
+    "set_array_formula",
     "insert_rows",
     "delete_rows",
     "insert_cols",
@@ -9813,5 +9896,80 @@ def _install_read_only_mutator_guards() -> None:
 
 
 _install_read_only_mutator_guards()
+
+# What the user does to cells happens on every sheet chosen on the tabs, as in Excel. A call that
+# names its sheet changes that sheet alone.
+_GROUP_EDIT_METHODS: tuple[str, ...] = (
+    "set_cell_input",
+    "set_cell_input_r1c1",
+    "enter_user_texts",
+    "set_range_inputs",
+    "apply_style_range",
+    "apply_style_ranges",
+    "set_rich_texts",
+    "set_array_formula",
+    "clear_ranges",
+    "merge_cells",
+    "unmerge_cells",
+    "set_col_width",
+    "set_row_height",
+    "set_col_widths_range",
+    "set_row_heights_range",
+    "set_rows_hidden_range",
+    "set_cols_hidden_range",
+    "insert_rows",
+    "delete_rows",
+    "insert_cols",
+    "delete_cols",
+    "shift_cells",
+    "set_page_setup",
+    "apply_rich_paste",
+)
+
+
+def _install_group_edits() -> None:
+    for meth_name in _GROUP_EDIT_METHODS:
+        orig = getattr(WorkbookBridge, meth_name)
+
+        @functools.wraps(orig)
+        def _grouped(self: WorkbookBridge, *args: Any, __orig: Any = orig, **kwargs: Any) -> Any:
+            name = __orig.__name__
+            where = "dst_sheet" if name == "apply_rich_paste" else "sheet"
+            if (
+                not self._sheet_group
+                or self._in_group_edit
+                or kwargs.get(where) is not None
+                or (where == "dst_sheet" and args and args[0].get("mode") == "cut")
+                or (args and isinstance(args[0], str) and name in _SHEET_FIRST)
+                or len(sheets := self.selected_sheets()) < 2
+            ):
+                return __orig(self, *args, **kwargs)
+            kwargs.pop(where, None)
+            active = self._active_sheet
+            result = None
+            calls = dict.fromkeys(sheets, args)
+            if name == "set_page_setup" and isinstance(args[0], dict):
+                # Only what the user changed goes to the other sheets.
+                now = self.get_page_setup()
+                changed = {k: v for k, v in args[0].items() if k not in now or now[k] != v}
+                calls = {s: (args[0] if s == active else changed,) for s in sheets}
+            self._in_group_edit = True
+            try:
+                with self.undo_group("Edit Sheets"):
+                    for target, call_args in calls.items():
+                        done = __orig(self, *call_args, **{where: target}, **kwargs)
+                        if target == active:
+                            result = done
+            finally:
+                self._in_group_edit = False
+            return result
+
+        setattr(WorkbookBridge, meth_name, _grouped)
+
+
+#: Methods that also take the sheet as their first argument.
+_SHEET_FIRST = frozenset({"set_cell_input", "set_cell_input_r1c1", "set_col_width", "set_row_height"})
+
+_install_group_edits()
 
 

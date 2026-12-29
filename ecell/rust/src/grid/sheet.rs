@@ -12,7 +12,7 @@ use super::page_setup::{PageSetupSpec, WindowViewMode};
 use super::protection::{ProtectedRange, SheetProtection};
 use super::sparkline::SparklineGroup;
 use super::style::validate_rgb;
-use super::style::FontVertAlign;
+use super::style::{FontPatch, FontVertAlign, UnderlineStyle};
 use super::table::{ExcelTable, TableCellVisual};
 use super::validation::ValidationRule;
 use super::GridError;
@@ -26,6 +26,8 @@ pub const DEFAULT_COL_WIDTH: f64 = 64.0;
 pub const DEFAULT_ROW_HEIGHT: f64 = 20.0;
 
 const NONE_CELL: Option<CellRecord> = None;
+
+pub(crate) const PART_OF_ARRAY: &str = "You can't change part of an array.";
 
 /// Fixed-size `64 x 16` sparse storage tile allocated on demand.
 #[derive(Debug, Clone)]
@@ -125,6 +127,44 @@ impl RichTextRun {
             || self.font_size_tenth_pt.is_some()
             || self.color_argb.as_deref().is_some_and(|s| !s.is_empty())
             || self.vert_align != FontVertAlign::None
+    }
+
+    /// Takes the font settings given to the whole cell; what the patch leaves out stays.
+    pub fn apply_font_patch(&mut self, patch: &FontPatch) {
+        if let Some(name) = &patch.name {
+            self.font_name = Some(name.clone());
+        }
+        if let Some(size) = patch.size {
+            self.font_size_tenth_pt = Some((size * 10.0).round() as u16);
+        }
+        if let Some(on) = patch.bold {
+            self.bold = on;
+        }
+        if let Some(on) = patch.italic {
+            self.italic = on;
+        }
+        if let Some(kind) = patch.underline {
+            self.underline = kind != UnderlineStyle::None;
+        }
+        if let Some(on) = patch.strikethrough {
+            self.strike = on;
+        }
+        if let Some(align) = patch.vert_align {
+            self.vert_align = align;
+        }
+        for (flag, align) in [
+            (patch.superscript, FontVertAlign::Superscript),
+            (patch.subscript, FontVertAlign::Subscript),
+        ] {
+            match flag {
+                Some(true) => self.vert_align = align,
+                Some(false) if self.vert_align == align => self.vert_align = FontVertAlign::None,
+                _ => {}
+            }
+        }
+        if let Some(color) = patch.color_rgb {
+            self.color_argb = color.map(|rgb| format!("FF{:06X}", rgb & 0xFF_FFFF));
+        }
     }
 }
 
@@ -427,6 +467,7 @@ pub struct Worksheet {
     default_row_px: Option<f64>,
     /// Style of the Normal font, which column widths and paper sizes are based on.
     normal_style_id: u32,
+    digit_px: f64,
     cell_watches: Vec<String>,
     sheet_calc_full_on_load: bool,
     phonetic_type: Option<String>,
@@ -436,8 +477,6 @@ pub struct Worksheet {
     custom_properties: Vec<(String, String)>,
     web_publish_items: Vec<WebPublishItemSpec>,
     ignored_errors: Vec<IgnoredErrorEntry>,
-    cell_rich_text: HashMap<CellCoord, Vec<RichTextRun>>,
-    cell_phonetics: HashMap<CellCoord, String>,
     background_image_media_id: Option<u32>,
     header_footer_pictures: BTreeMap<String, HeaderFooterPictureSpec>,
     sheet_protection: Option<SheetProtection>,
@@ -537,6 +576,7 @@ impl Worksheet {
             default_col_px: None,
             default_row_px: None,
             normal_style_id: 0,
+            digit_px: 7.0,
             cell_watches: Vec::new(),
             sheet_calc_full_on_load: false,
             phonetic_type: None,
@@ -546,8 +586,6 @@ impl Worksheet {
             custom_properties: Vec::new(),
             web_publish_items: Vec::new(),
             ignored_errors: Vec::new(),
-            cell_rich_text: HashMap::new(),
-            cell_phonetics: HashMap::new(),
             background_image_media_id: None,
             header_footer_pictures: BTreeMap::new(),
             sheet_protection: None,
@@ -722,6 +760,45 @@ impl Worksheet {
         } else {
             self.spill_targets.get(&coord).copied()
         }
+    }
+
+    /// The array formulas over several cells entered with Ctrl+Shift+Enter: first and last cell.
+    pub fn array_blocks(&self) -> impl Iterator<Item = (CellCoord, CellCoord)> + '_ {
+        self.spill_origins.keys().filter_map(|&tl| {
+            let (rows, cols) = self.get_record(tl)?.array.get()?;
+            let br = CellCoord {
+                row: tl.row + rows - 1,
+                col: tl.col + cols - 1,
+            };
+            (br != tl).then_some((tl, br))
+        })
+    }
+
+    /// Excel changes such an array only as a whole.
+    pub(crate) fn ensure_arrays_whole(
+        &self,
+        touched: impl Fn(CellCoord) -> bool,
+    ) -> Result<(), GridError> {
+        for (tl, br) in self.array_blocks() {
+            let mut cells = (tl.row..=br.row)
+                .flat_map(|row| (tl.col..=br.col).map(move |col| CellCoord { row, col }));
+            let first = touched(tl);
+            if cells.any(|c| touched(c) != first) {
+                return Err(GridError::InvalidDataTool(PART_OF_ARRAY.to_string()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The same for something that takes no array at all, not even a whole one.
+    pub(crate) fn ensure_no_arrays(&self, tl: CellCoord, br: CellCoord) -> Result<(), GridError> {
+        if self
+            .array_blocks()
+            .any(|block| ranges_overlap(block, (tl, br)))
+        {
+            return Err(GridError::InvalidDataTool(PART_OF_ARRAY.to_string()));
+        }
+        Ok(())
     }
 
     pub fn is_spill_ghost(&self, coord: CellCoord) -> bool {
@@ -1212,13 +1289,25 @@ impl Worksheet {
         self.default_row_px.unwrap_or(DEFAULT_ROW_HEIGHT)
     }
 
+    /// Pixels of a digit of the Normal font: files give the width of columns in this unit.
+    pub fn digit_px(&self) -> f64 {
+        self.digit_px
+    }
+
     pub fn normal_style_id(&self) -> u32 {
         self.normal_style_id
     }
 
     /// Sets the Normal style and the size of the cells that have none of their own.
-    pub(crate) fn set_normal_cell(&mut self, style_id: u32, col_px: f64, row_px: f64) {
+    pub(crate) fn set_normal_cell(
+        &mut self,
+        style_id: u32,
+        digit_px: f64,
+        col_px: f64,
+        row_px: f64,
+    ) {
         self.normal_style_id = style_id;
+        self.digit_px = digit_px.max(1.0);
         self.default_col_px =
             (validate_dimension(col_px).is_ok() && col_px != DEFAULT_COL_WIDTH).then_some(col_px);
         self.default_row_px =
@@ -1379,28 +1468,6 @@ impl Worksheet {
         }
     }
 
-    pub fn cell_phonetic(&self, coord: CellCoord) -> Option<&str> {
-        self.cell_phonetics.get(&coord).map(String::as_str)
-    }
-
-    pub fn set_cell_phonetic(&mut self, coord: CellCoord, phonetic: Option<String>) {
-        match phonetic
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-        {
-            Some(p) => {
-                self.cell_phonetics.insert(coord, p);
-            }
-            None => {
-                self.cell_phonetics.remove(&coord);
-            }
-        }
-    }
-
-    pub fn cell_phonetics(&self) -> &HashMap<CellCoord, String> {
-        &self.cell_phonetics
-    }
-
     pub fn push_ignored_error(&mut self, entry: IgnoredErrorEntry) {
         if !entry.sqref.trim().is_empty() && entry.has_any_flag() {
             self.ignored_errors.push(entry);
@@ -1468,26 +1535,6 @@ impl Worksheet {
     pub fn set_zoom_scale_page_break(&mut self, pct: Option<u16>) -> Option<u16> {
         let clamped = pct.map(|v| v.clamp(10, 400));
         std::mem::replace(&mut self.zoom_scale_page_break, clamped)
-    }
-
-    pub fn cell_rich_texts(&self) -> &HashMap<CellCoord, Vec<RichTextRun>> {
-        &self.cell_rich_text
-    }
-
-    pub fn cell_rich_text(&self, coord: CellCoord) -> Option<&[RichTextRun]> {
-        self.cell_rich_text.get(&coord).map(Vec::as_slice)
-    }
-
-    pub fn set_cell_rich_text(&mut self, coord: CellCoord, runs: Vec<RichTextRun>) {
-        if runs.is_empty() {
-            self.cell_rich_text.remove(&coord);
-        } else {
-            self.cell_rich_text.insert(coord, runs);
-        }
-    }
-
-    pub fn clear_cell_rich_text(&mut self, coord: CellCoord) -> Option<Vec<RichTextRun>> {
-        self.cell_rich_text.remove(&coord)
     }
 
     pub fn sheet_protection(&self) -> Option<&SheetProtection> {

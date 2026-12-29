@@ -13,11 +13,11 @@ use super::{
     sanitize_margins,
 };
 use crate::grid::{
-    AlignmentStyle, BorderEdge, BordersStyle, CalcMode, CellComment, CellCoord, CellHyperlink,
-    CellRecord, CellStyle, DefinedName, FileSharingSpec, FillStyle, FontStyle, GridError,
-    HorizontalAlign, PageOrientation, PageSetupSpec, PaperSize, PasswordVerifier, PrintOrder,
-    ProtectionStyle, SheetProtection, SheetVisibility, StoredValue, UnderlineStyle, VerticalAlign,
-    WindowViewMode, Workbook, WorkbookProtection, Worksheet,
+    AlignmentStyle, ArrayExtent, BorderEdge, BordersStyle, CalcMode, CellComment, CellCoord,
+    CellHyperlink, CellRecord, CellStyle, DefinedName, FileSharingSpec, FillStyle, FontStyle,
+    GridError, HorizontalAlign, PageOrientation, PageSetupSpec, PaperSize, PasswordVerifier,
+    PrintOrder, ProtectionStyle, SheetProtection, SheetVisibility, StoredValue, UnderlineStyle,
+    VerticalAlign, WindowViewMode, Workbook, WorkbookProtection, Worksheet,
 };
 use crate::ooxml::reader::{parse_relationships, RelationshipEntry};
 use crate::ooxml::theme::{
@@ -966,6 +966,8 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         let mut ws = Worksheet::new(&meta.name);
         ws.set_visibility(meta.visibility);
         let _ = ws.set_default_style_id(default_style_id);
+        let normal = &wb.styles().get(default_style_id).font;
+        let digit_px = crate::grid::screen_digit_px(&normal.name, normal.size);
 
         let Some(part_path) = meta.part_path else {
             sheets.push(ws);
@@ -1000,11 +1002,20 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
         let mut shrfmla_ranges: Vec<Biff12ShrFmlaRange> = Vec::new();
         // First cell of an array formula -> its last cell
         let mut arrays: HashMap<CellCoord, CellCoord> = HashMap::new();
+        let mut dynamic_arrays: std::collections::HashSet<CellCoord> =
+            std::collections::HashSet::new();
+        // A dynamic array: cell metadata, the cell and the array formula follow each other.
+        let mut since_cell_meta = u8::MAX;
         let mut pending_formulas: Vec<Biff12PendingFormula> = Vec::new();
         let mut in_row_breaks = false;
         let mut in_col_breaks = false;
 
         for r in iter_biff12_records(&part_path, &sh_bytes)? {
+            since_cell_meta = if r.id == 0x0031 {
+                0
+            } else {
+                since_cell_meta.saturating_add(1)
+            };
             match r.id {
                 0x0093 if r.data.len() >= 11 => {
                     // BrtWsProp
@@ -1070,7 +1081,8 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                     for c in c0..=c1.min((MAX_COLS as u32) - 1) {
                         let col = c as u16;
                         if (custom_w || chars > 0.0) && chars > 0.0 {
-                            let _ = ws.set_col_width(col, Some(ooxml_col_width_to_px(chars)));
+                            let _ =
+                                ws.set_col_width(col, Some(ooxml_col_width_to_px(chars, digit_px)));
                         }
                         if hidden {
                             let _ = ws.set_col_hidden(col, true);
@@ -1349,6 +1361,9 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                                 col: col as u16,
                             };
                             arrays.insert(at(r0, c0), at(r1, c1));
+                            if since_cell_meta == 2 {
+                                dynamic_arrays.insert(at(r0, c0));
+                            }
                         }
                     }
                 }
@@ -1571,6 +1586,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                 base_col: pf.coord.col,
                 codepage: 65001,
             };
+            let mut extent = ArrayExtent::default();
             let formula_opt = match decompile_rpn(&ctx, &pf.rgce, &pf.extra) {
                 Ok(DecompiledRpn::Formula(f)) => Some(f),
                 Ok(DecompiledRpn::SharedMaster { base_row, base_col }) => {
@@ -1584,6 +1600,9 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                         }
                         let (rows, cols) = (last.row - first.row + 1, last.col - first.col + 1);
                         ws.register_spill_metadata(first, rows, cols);
+                        if !dynamic_arrays.contains(&first) {
+                            extent = ArrayExtent::new(rows, cols).unwrap_or_default();
+                        }
                     }
                     let found = shrfmla_ranges
                         .iter()
@@ -1628,6 +1647,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
                             value,
                             formula: Some(f.clone()),
                             style_id,
+                            array: extent,
                         }),
                     );
                     all_formulas.push((meta.name.clone(), pf.coord, f));
@@ -1649,7 +1669,7 @@ pub fn read_xlsb_bytes(bytes: &[u8]) -> Result<Workbook, GridError> {
             Some(crate::ooxml::row_height_pt_to_px(def_row_pt)),
             None,
         );
-        ws.set_normal_cell(default_style_id, col_px, row_px);
+        ws.set_normal_cell(default_style_id, digit_px, col_px, row_px);
         sheets.push(ws);
     }
 
@@ -1704,6 +1724,7 @@ fn set_biff12_cell(
             value,
             formula: None,
             style_id: resolved,
+            array: Default::default(),
         }),
     );
 }

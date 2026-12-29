@@ -54,11 +54,14 @@ from hms_excel.collab.lan_share import (
 from hms_excel.spec_loader import ExcelUiSpec, SpecLoader
 from hms_excel.format_loss import describe, lost_content
 from hms_excel.i18n import get_language, normalize_language, set_language, t, tr
+from hms_excel.ui import localize
 from hms_excel.ui.accessibility import install_ui_accessibility, notify_ui_accessibility
+from hms_excel.ui.object_format import ObjectFormat
 from hms_excel.ui.formula_bar import MODERN_FORMULA_FUNCTIONS, FormulaBar
 from hms_excel.ui.formula_editing import is_formula_point_position
 from hms_excel.ui.grid_canvas import GridCanvas
 from hms_excel.ui.ribbon import ExcelRibbon
+from hms_excel.ui.rich_text import same_runs
 from hms_excel.ui.sheet_tabs import SheetTabBar
 from hms_excel.ui.status_bar import ExcelStatusBar, ZoomDialog
 from hms_excel.ui.theme import get_palette, normalize_theme_name, set_theme
@@ -435,6 +438,7 @@ class ExcelMainWindow(QMainWindow):
         self.setCentralWidget(self.workspace_stack)
 
         self._action_labels = self._index_action_labels()
+        self.object_format = ObjectFormat(self)
         self._command_handlers: dict[str, Callable[[], None]] = {
             "file.new": self.new_workbook,
             "file.open": self.open_file_dialog,
@@ -480,6 +484,8 @@ class ExcelMainWindow(QMainWindow):
             "style.cell_styles": self._cmd_cell_styles,
             "cells.insert": self._cmd_cells_insert,
             "cells.delete": self._cmd_cells_delete,
+            "cells.insert_cells": lambda: self._cmd_shift_cells(insert=True),
+            "cells.delete_cells": lambda: self._cmd_shift_cells(insert=False),
             "cells.insert_rows": self._cmd_insert_rows,
             "cells.delete_rows": self._cmd_delete_rows,
             "cells.insert_cols": self._cmd_insert_cols,
@@ -597,7 +603,7 @@ class ExcelMainWindow(QMainWindow):
             "insert.camera": self._cmd_insert_camera,
             "insert.shapes": lambda: self._cmd_insert_shape(
                 preset=self._last_shape_preset,
-                text=self._last_shape_label,
+                text="",
             ),
             "insert.textbox": lambda: self._cmd_insert_shape(preset="textbox", text="Text Box"),
             "insert.chart_column": lambda: self._cmd_quick_chart("column_clustered"),
@@ -628,6 +634,7 @@ class ExcelMainWindow(QMainWindow):
             "review.inspect_document": self.open_document_inspector_dialog,
             "review.digital_signatures": self.open_digital_signatures_dialog,
             "review.accessibility_checker": self.open_accessibility_checker_dialog,
+            **self.object_format.handlers(),
             "chart.edit_dialog": self._cmd_edit_selected_chart,
             "chart.switch_row_col": self._cmd_switch_chart_row_col,
             "chart.change_type": self._cmd_edit_selected_chart,
@@ -704,6 +711,7 @@ class ExcelMainWindow(QMainWindow):
         self._connect_bridge(self.bridge.file_path_changed, self._on_bridge_title_sync)
         self._connect_bridge(self.bridge.read_only_changed, self._on_bridge_read_only_changed)
         self._connect_bridge(self.bridge.workbook_reset, self._update_window_title)
+        self._connect_bridge(self.bridge.sheet_group_changed, self._update_window_title)
         self._connect_bridge(self.bridge.sheet_changed, self._on_bridge_sheet_a11y)
         self._connect_bridge(self.bridge.selection_changed, self._on_bridge_sel_a11y)
         self._connect_bridge(self.bridge.view_mode_changed, self._on_bridge_view_or_prot_sync)
@@ -760,6 +768,7 @@ class ExcelMainWindow(QMainWindow):
             popup_mode=QToolButton.ToolButtonPopupMode.InstantPopup,
         )
         self.ribbon.register_command_menu("insert.shapes", self._build_shapes_gallery_menu)
+        self.object_format.register_menus()
         self.ribbon.register_command_menu("home.autosum", self._build_autosum_menu)
         self.ribbon.register_command_menu("formulas.autosum", self._build_autosum_menu)
         for cmd_id, cat_key in (
@@ -962,6 +971,7 @@ class ExcelMainWindow(QMainWindow):
         self._populate_menu_items(
             menu,
             (
+                (tr("Chèn ô…", "Insert Cells…", "셀 삽입…", lang=l), lambda: self._cmd_shift_cells(insert=True)),
                 (tr("Chèn hàng trang tính", "Insert Sheet Rows", "시트 행 삽입", lang=l), self._cmd_insert_rows),
                 (tr("Chèn cột trang tính", "Insert Sheet Columns", "시트 열 삽입", lang=l), self._cmd_insert_cols),
                 None,
@@ -974,6 +984,7 @@ class ExcelMainWindow(QMainWindow):
         self._populate_menu_items(
             menu,
             (
+                (tr("Xóa ô…", "Delete Cells…", "셀 삭제…", lang=l), lambda: self._cmd_shift_cells(insert=False)),
                 (tr("Xóa hàng trang tính", "Delete Sheet Rows", "시트 행 삭제", lang=l), self._cmd_delete_rows),
                 (tr("Xóa cột trang tính", "Delete Sheet Columns", "시트 열 삭제", lang=l), self._cmd_delete_cols),
                 None,
@@ -1048,8 +1059,11 @@ class ExcelMainWindow(QMainWindow):
         def _pick(preset: str, label: str) -> None:
             self._last_shape_preset = preset
             self._last_shape_label = label
-            txt = "Text Box" if preset == "textbox" else ("" if preset == "line" else label)
-            self._cmd_insert_shape(preset=preset, text=txt)
+            self._dismiss_inline_editor()
+            self.grid_canvas.draw_shape(preset)
+            self.status_bar.set_notice(
+                tr("Kéo chuột trên trang tính để vẽ; giữ Shift để vẽ đều cạnh", "Drag on the sheet to draw; hold Shift for equal sides", "시트에서 끌어 그리세요. Shift를 누르면 변의 길이가 같아집니다", lang=self._lang)
+            )
 
         populate_shapes_gallery_menu(menu, on_pick=_pick)
 
@@ -2061,6 +2075,10 @@ class ExcelMainWindow(QMainWindow):
         allow_disk_persist = bool(persist and (self._runtime_paths is not None or self._user_data_dir is None))
         clean = set_language(lang, self._runtime_paths, persist=allow_disk_persist)
         self._lang = clean
+        if self._find_dialog is not None:  # it is kept between uses, in the old language
+            self._find_dialog.close()
+            self._find_dialog.deleteLater()
+            self._find_dialog = None
         self.ribbon.apply_language(clean)
         self.formula_bar.apply_language(clean)
         self.sheet_tabs.apply_language(clean)
@@ -2211,7 +2229,7 @@ class ExcelMainWindow(QMainWindow):
         if not tpl:
             chosen, _ = QFileDialog.getOpenFileName(
                 self,
-                "Open Template",
+                localize.say("Open Template"),
                 str(Path.cwd()),
                 "Spreadsheet Templates (*.xltx *.xltm);;All Files (*)",
             )
@@ -2298,6 +2316,8 @@ class ExcelMainWindow(QMainWindow):
             name = f"{name}:{group.index(self) + 1}"
         ro_tag = f" {t('app.ro_tag', lang=self._lang)}" if self.bridge.is_read_only else ""
         star = "*" if (self.bridge.is_dirty and not self.bridge.is_read_only) else ""
+        if len(self.bridge.selected_sheets()) > 1:
+            name = f"{name}  [{tr('Nhóm', 'Group', '그룹', lang=self._lang)}]"
         title = f"{name}{ro_tag}{star} - HMS-ECELL"
         self.setWindowTitle(title)
 
@@ -3692,7 +3712,7 @@ class ExcelMainWindow(QMainWindow):
     def open_file_dialog(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
             self,
-            "Open Workbook",
+            localize.say("Open Workbook"),
             "",
             "Spreadsheets (*.xlsx *.xlsm *.xltx *.xltm *.xlsb *.xls *.ods *.csv *.tsv *.txt);;"
             "HMS-ECELL Workbooks (*.xlsx *.xlsm *.xlsb *.xls);;"
@@ -3716,7 +3736,7 @@ class ExcelMainWindow(QMainWindow):
     def _open_csv_file_dialog(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
             self,
-            "Import CSV / TSV File",
+            localize.say("Import CSV / TSV File"),
             "",
             "CSV / TSV Files (*.csv *.tsv *.txt);;All Files (*.*)",
         )
@@ -3729,7 +3749,7 @@ class ExcelMainWindow(QMainWindow):
         default_dir = default_path or self.bridge.current_file_path or "Book1.xlsx"
         chosen, picked = QFileDialog.getSaveFileName(
             self,
-            "Save Workbook As",
+            localize.say("Save Workbook As"),
             default_dir,
             "HMS-ECELL Workbook (*.xlsx);;Macro-Enabled Workbook (*.xlsm);;"
             "Spreadsheet Template (*.xltx);;Macro-Enabled Template (*.xltm);;"
@@ -3761,7 +3781,7 @@ class ExcelMainWindow(QMainWindow):
     def export_csv_dialog(self) -> None:
         chosen, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Active Sheet as CSV / TSV",
+            localize.say("Export Active Sheet as CSV / TSV"),
             "Sheet1.csv",
             "CSV UTF-8 (*.csv);;Tab-Separated Values (*.tsv);;All Files (*.*)",
         )
@@ -4696,6 +4716,8 @@ class ExcelMainWindow(QMainWindow):
                 self.status_bar.set_notice(f"Updated Form Control '{drw.get('name', drawing_id)}'")
 
     def _on_drawing_selection_changed(self, drawing: dict | None) -> None:
+        kind = drawing.get("kind") if drawing is not None else None
+        self.ribbon.set_object_context(str(kind) if kind in ("shape", "picture", "textbox") else None)
         if drawing is not None and drawing.get("chart_id") is not None:
             cid = int(drawing["chart_id"])
             ch = next((c for c in self.bridge.list_charts() if int(c["id"]) == cid), None)
@@ -4719,7 +4741,7 @@ class ExcelMainWindow(QMainWindow):
         self._dismiss_inline_editor()
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Insert Picture",
+            localize.say("Insert Picture"),
             "",
             "Images (*.png *.jpg *.jpeg *.gif *.bmp);;All Files (*.*)",
         )
@@ -4768,14 +4790,7 @@ class ExcelMainWindow(QMainWindow):
         x = max(16.0, float(c) * 64.0)
         y = max(16.0, float(r) * 20.0)
         try:
-            drw = self.bridge.add_shape(
-                preset=preset,
-                text=text,
-                x=x,
-                y=y,
-                width=130.0,
-                height=56.0,
-            )
+            drw = self.bridge.insert_shape(preset, text=text, x=x, y=y, width=130.0, height=56.0)
             self.grid_canvas.select_drawing(int(drw["id"]))
             self.status_bar.set_notice(f"Inserted {preset}")
         except Exception as exc:  # noqa: BLE001
@@ -5214,7 +5229,12 @@ class ExcelMainWindow(QMainWindow):
         text = grid.editor.text()
         cell = grid._edit_cell if grid._edit_cell is not None else grid.editor.editing_coord()
         unfinished = is_formula_point_position(text, len(text)) is not None
-        if unfinished or text == self.formula_bar._visible_cell_raw(*cell):
+        same = text == self.formula_bar._visible_cell_raw(*cell) and (
+            same_runs(
+                grid.editor.rich_runs(), self.bridge.rich_text_runs(*cell, *cell).get(cell, [])
+            )
+        )
+        if unfinished or same:
             grid.cancel_edit()
         else:
             grid.commit_edit(text)
@@ -5341,7 +5361,7 @@ class ExcelMainWindow(QMainWindow):
         elif ranges and all(r0 == 0 and r1 == MAX_ROWS - 1 for r0, _c0, r1, _c1 in ranges):
             self._cmd_insert_cols()
         else:
-            self._cmd_cells_insert()
+            self._cmd_shift_cells(insert=True)
 
     def _cmd_delete_shortcut(self) -> None:
         ranges = self.bridge.selection_ranges()
@@ -5350,7 +5370,7 @@ class ExcelMainWindow(QMainWindow):
         elif ranges and all(r0 == 0 and r1 == MAX_ROWS - 1 for r0, _c0, r1, _c1 in ranges):
             self._cmd_delete_cols()
         else:
-            self._cmd_cells_delete()
+            self._cmd_shift_cells(insert=False)
 
     def _focus_formula_bar_editor(self) -> None:
         if self.formula_bar.isHidden():
@@ -5410,7 +5430,27 @@ class ExcelMainWindow(QMainWindow):
         r, c = self.bridge.active_cell()
         return self.bridge.get_cell_style(r, c)
 
+    def _active_font(self) -> dict:
+        """Font the buttons act on: that of the characters being typed, or that of the cell."""
+        grid = self.grid_canvas
+        if grid.is_editing() and grid.editor.can_format_characters():
+            run = grid.editor.current_font()
+            color = run.get("color")
+            return {
+                "bold": run["bold"],
+                "italic": run["italic"],
+                "underline": "single" if run["underline"] else "none",
+                "strikethrough": run["strike"],
+                "color_rgb": None if color is None else int(color[-6:], 16),
+            }
+        return self._active_style()["font"]
+
     def _apply_patch(self, patch: dict) -> None:
+        grid = self.grid_canvas
+        if set(patch) == {"font"} and grid.is_editing() and grid.editor.can_format_characters():
+            grid.editor.apply_font(patch["font"])
+            grid.editor.setFocus(Qt.FocusReason.OtherFocusReason)
+            return
         self._dismiss_inline_editor()
         try:
             self.bridge.apply_style_ranges(self.bridge.selection_ranges(), patch)
@@ -5434,19 +5474,19 @@ class ExcelMainWindow(QMainWindow):
         self.status_bar.set_notice("Format Painter locked (Esc to cancel)")
 
     def _cmd_toggle_bold(self) -> None:
-        cur = bool(self._active_style()["font"].get("bold", False))
+        cur = bool(self._active_font().get("bold", False))
         self._apply_patch({"font": {"bold": not cur}})
 
     def _cmd_toggle_italic(self) -> None:
-        cur = bool(self._active_style()["font"].get("italic", False))
+        cur = bool(self._active_font().get("italic", False))
         self._apply_patch({"font": {"italic": not cur}})
 
     def _cmd_toggle_underline(self) -> None:
-        cur = str(self._active_style()["font"].get("underline", "none"))
+        cur = str(self._active_font().get("underline", "none"))
         self._apply_patch({"font": {"underline": "none" if cur != "none" else "single"}})
 
     def _cmd_toggle_strikethrough(self) -> None:
-        cur = bool(self._active_style()["font"].get("strikethrough", False))
+        cur = bool(self._active_font().get("strikethrough", False))
         self._apply_patch({"font": {"strikethrough": not cur}})
 
     def _apply_border_preset(self, preset: str) -> None:
@@ -5491,7 +5531,7 @@ class ExcelMainWindow(QMainWindow):
         self._apply_patch({"font": {"color_rgb": rgb}})
 
     def _cmd_toggle_font_color(self) -> None:
-        cur = self._active_style()["font"].get("color_rgb")
+        cur = self._active_font().get("color_rgb")
         target = self._active_font_rgb
         self._apply_patch({"font": {"color_rgb": None if cur == target else target}})
 
@@ -5557,17 +5597,22 @@ class ExcelMainWindow(QMainWindow):
     def _row_pt_to_px(pt: float) -> float:
         return 0.0 if pt <= 0.0 else pt * 96.0 / 72.0
 
-    @staticmethod
-    def _col_px_to_chars(px: float) -> float:
+    def _col_digit_and_padding(self) -> tuple[float, float]:
+        """Pixels of a digit of the Normal font and the room beside the digits of a column."""
+        digit = self.bridge.digit_px()
+        return digit, 2.0 * math.ceil(digit / 4.0) + 1.0
+
+    def _col_px_to_chars(self, px: float) -> float:
+        digit, padding = self._col_digit_and_padding()
         if px <= 0.0:
             return 0.0
-        return (px - 5.0) / 7.0 if px >= 12.0 else px / 12.0
+        return (px - padding) / digit if px >= digit + padding else px / (digit + padding)
 
-    @staticmethod
-    def _col_chars_to_px(chars: float) -> float:
+    def _col_chars_to_px(self, chars: float) -> float:
+        digit, padding = self._col_digit_and_padding()
         if chars <= 0.0:
             return 0.0
-        return chars * 7.0 + 5.0 if chars >= 1.0 else chars * 12.0
+        return float(round(chars * digit + padding if chars >= 1.0 else chars * (digit + padding)))
 
     def _close_stale_widget(self, attr: str) -> None:
         widget = getattr(self, attr, None)
@@ -5752,12 +5797,88 @@ class ExcelMainWindow(QMainWindow):
         except ValueError as exc:
             self.status_bar.set_notice(f"Delete columns failed: {exc}")
 
+    def _cmd_shift_cells(self, *, insert: bool) -> None:
+        """Insert or delete the selected cells; Excel's question says where the others go."""
+        from hms_excel.ui.dialogs.shift_cells_dialog import SIDEWAYS, UP_DOWN, ShiftCellsDialog
+
+        self._dismiss_inline_editor()
+        l = self._lang
+        ranges = self.bridge.selection_ranges()
+        r0, c0, r1, c1 = ranges[0]
+        if len(ranges) > 1:
+            self.status_bar.set_notice(
+                tr(
+                    "Chỉ chèn, xóa được một vùng ô mỗi lần",
+                    "This works on one block of cells at a time",
+                    "한 번에 한 범위에서만 사용할 수 있습니다",
+                    lang=l,
+                )
+            )
+            return
+        # Excel marks the direction in which fewer cells move.
+        default = SIDEWAYS if r1 - r0 > c1 - c0 else UP_DOWN
+        dialog = ShiftCellsDialog(insert=insert, default=default, lang=l, parent=self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        choice = dialog.choice()
+        if choice in (SIDEWAYS, UP_DOWN):
+            self.shift_cells(insert=insert, down=choice == UP_DOWN)
+        elif choice == "rows":
+            (self._cmd_insert_rows if insert else self._cmd_delete_rows)()
+        else:
+            (self._cmd_insert_cols if insert else self._cmd_delete_cols)()
+
+    def shift_cells(self, *, insert: bool, down: bool) -> bool:
+        """Insert or delete the selected cells without asking."""
+        l = self._lang
+        r0, c0, r1, c1 = self.bridge.selection_ranges()[0]
+        try:
+            self.bridge.shift_cells(r0, c0, r1, c1, insert=insert, down=down)
+        except ValueError as exc:
+            QMessageBox.warning(self, "HMS-ECELL", self._shift_cells_problem(str(exc)))
+            return False
+        self.grid_canvas.update()
+        n = (r1 - r0 + 1) * (c1 - c0 + 1)
+        self.status_bar.set_notice(
+            tr(f"Đã chèn {n} ô", f"Inserted {n} cell(s)", f"셀 {n}개 삽입됨", lang=l)
+            if insert
+            else tr(f"Đã xóa {n} ô", f"Deleted {n} cell(s)", f"셀 {n}개 삭제됨", lang=l)
+        )
+        return True
+
+    def _shift_cells_problem(self, message: str) -> str:
+        l = self._lang
+        if "in a table" in message:
+            return tr(
+                "Không làm được vì thao tác này sẽ đẩy lệch một phần của bảng trong trang tính.",
+                "This operation is not allowed. It would shift cells in a table on your worksheet.",
+                "이 작업은 워크시트에 있는 표의 셀을 이동시키므로 사용할 수 없습니다.",
+                lang=l,
+            )
+        if "PivotTable" in message:
+            return tr(
+                "Không làm được vì thao tác này sẽ đẩy lệch một phần của PivotTable.",
+                "We can't make this change because it would move part of a PivotTable.",
+                "피벗 테이블의 일부가 이동되므로 변경할 수 없습니다.",
+                lang=l,
+            )
+        if "array" in message.lower():
+            return tr(
+                "Không thể thay đổi một phần của mảng.",
+                "You can't change part of an array.",
+                "배열의 일부를 변경할 수 없습니다.",
+                lang=l,
+            )
+        return message
+
     def _cmd_cells_insert(self) -> None:
         l = self._lang
         self._dismiss_inline_editor()
         self._close_stale_widget("_cells_insert_menu")
         menu = QMenu(tr("Chèn", "Insert", "삽입", lang=l), self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        act_cells = menu.addAction(tr("Chèn ô…", "Insert Cells…", "셀 삽입…", lang=l))
+        act_cells.triggered.connect(lambda: self._cmd_shift_cells(insert=True))
         act_rows = menu.addAction(tr("Chèn hàng trang tính", "Insert Sheet Rows", "시트 행 삽입", lang=l))
         act_rows.triggered.connect(self._cmd_insert_rows)
         act_cols = menu.addAction(tr("Chèn cột trang tính", "Insert Sheet Columns", "시트 열 삽입", lang=l))
@@ -5781,6 +5902,8 @@ class ExcelMainWindow(QMainWindow):
         self._close_stale_widget("_cells_delete_menu")
         menu = QMenu(tr("Xóa", "Delete", "삭제", lang=l), self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        act_cells = menu.addAction(tr("Xóa ô…", "Delete Cells…", "셀 삭제…", lang=l))
+        act_cells.triggered.connect(lambda: self._cmd_shift_cells(insert=False))
         act_rows = menu.addAction(tr("Xóa hàng trang tính", "Delete Sheet Rows", "시트 행 삭제", lang=l))
         act_rows.triggered.connect(self._cmd_delete_rows)
         act_cols = menu.addAction(tr("Xóa cột trang tính", "Delete Sheet Columns", "시트 열 삭제", lang=l))
@@ -6465,7 +6588,7 @@ class ExcelMainWindow(QMainWindow):
         default_name = f"{Path(self.bridge.current_file_path or 'Book1').stem}.pdf"
         chosen, _ = QFileDialog.getSaveFileName(
             self,
-            "Export as Vector PDF",
+            localize.say("Export as Vector PDF"),
             default_name,
             "PDF Files (*.pdf)",
         )
@@ -6913,6 +7036,7 @@ class ExcelMainWindow(QMainWindow):
     def eventFilter(self, obj: object, event: QEvent) -> bool:
         if not isinstance(obj, QWidget):
             return super().eventFilter(obj, event)  # type: ignore[arg-type]
+        localize.follow_event(obj, event.type())
         win = obj.window()
         in_watch_dlg = self._watch_window_dialog is not None and win is self._watch_window_dialog
         if win is not self and not in_watch_dlg:

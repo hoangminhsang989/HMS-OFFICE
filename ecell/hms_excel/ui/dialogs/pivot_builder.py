@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge
+from hms_excel.ui.localize import OWN_TEXT
 
 PIVOT_AGG_CHOICES: tuple[tuple[str, str], ...] = (
     ("Sum", "sum"),
@@ -95,6 +96,7 @@ class PivotBuilderPane(QDialog):
         r0, c0, r1, c1 = sels[0] if sels else (0, 0, 4, 2)
         default_src = f"{bridge.active_sheet()}!{_a1_col(c0)}{r0+1}:{_a1_col(c1)}{r1+1}"
         self.model_table_combo = QComboBox(self)
+        self.model_table_combo.setProperty(OWN_TEXT, True)
         self.model_table_combo.addItem("(Worksheet Range / Table)", None)
         for tbl in (bridge.get_data_model().get("tables") or []):
             tname = str(tbl["name"])
@@ -436,7 +438,7 @@ class PivotBuilderPane(QDialog):
             df = {
                 "field_name": fname,
                 "function": str(self.agg_combo.currentData()),
-                "caption": f"{self.agg_combo.currentText()} of {fname}",
+                "caption": f"{PIVOT_AGG_CHOICES[self.agg_combo.currentIndex()][0]} of {fname}",
             }
             self._data_fields.append(df)
             self.val_list.addItem(df["caption"])

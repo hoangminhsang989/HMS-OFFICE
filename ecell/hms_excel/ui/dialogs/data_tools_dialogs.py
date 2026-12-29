@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge, a1_to_coord, col_to_letters, coord_to_a1
+from hms_excel.ui.localize import OWN_TEXT, say
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -90,7 +91,8 @@ class RemoveDuplicatesDialog(QDialog):
         r0, c0, _, c1 = self._range
         for off in range(c1 - c0 + 1):
             hdr = self._bridge.get_cell_display(r0, c0 + off).strip()
-            lbl = f"Column {col_to_letters(c0 + off)} ({hdr})" if hdr else f"Column {col_to_letters(c0 + off)}"
+            letters = col_to_letters(c0 + off)
+            lbl = say(f"Column {letters} ({hdr})" if hdr else f"Column {letters}")
             item = QListWidgetItem(lbl, self.col_list)
             item.setData(Qt.ItemDataRole.UserRole, off)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -231,6 +233,7 @@ class SubtotalDialog(QDialog):
 
         form = QFormLayout()
         self.group_by_combo = QComboBox(self)
+        self.group_by_combo.setProperty(OWN_TEXT, True)
         self.func_combo = QComboBox(self)
         for lbl, key in (
             ("Sum", "sum"),
@@ -251,7 +254,7 @@ class SubtotalDialog(QDialog):
         width = c1 - c0 + 1
         for off in range(width):
             hdr = self._bridge.get_cell_display(r0, c0 + off).strip()
-            lbl = hdr if hdr else f"Column {col_to_letters(c0 + off)}"
+            lbl = hdr if hdr else say(f"Column {col_to_letters(c0 + off)}")
             self.group_by_combo.addItem(lbl, off)
             item = QListWidgetItem(lbl, self.subtotal_list)
             item.setData(Qt.ItemDataRole.UserRole, off)

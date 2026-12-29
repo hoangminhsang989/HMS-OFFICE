@@ -2543,6 +2543,14 @@ class Shape:
         self._bridge.delete_drawing(self._drawing_id, sheet=self._sheet)
 
 
+# MsoAutoShapeType
+_AUTO_SHAPES = {
+    1: "rect", 2: "parallelogram", 3: "trapezoid", 4: "diamond", 5: "roundRect", 6: "octagon", 7: "triangle", 8: "rtTriangle",
+    9: "ellipse", 10: "hexagon", 11: "plus", 12: "pentagon", 13: "can", 14: "cube", 15: "bevel", 33: "rightArrow", 34: "leftArrow",
+    35: "upArrow", 36: "downArrow", 37: "leftRightArrow", 38: "upDownArrow", 51: "homePlate", 52: "chevron", 92: "star5",
+}
+
+
 class Shapes:
     """COM-style ``Worksheet.Shapes`` collection."""
 
@@ -2564,16 +2572,9 @@ class Shapes:
         Name: str | None = None,  # noqa: N803
         Text: str = "",  # noqa: N803
     ) -> Shape:
-        preset = "rect" if isinstance(Type, int) else str(Type)
-        created = self._bridge.add_shape(
-            preset,
-            str(Text),
-            float(Left),
-            float(Top),
-            float(Width),
-            float(Height),
-            name=Name,
-            sheet=self._sheet,
+        preset = _AUTO_SHAPES.get(Type, "rect") if isinstance(Type, int) else str(Type)
+        created = self._bridge.insert_shape(
+            preset, text=str(Text), x=float(Left), y=float(Top), width=float(Width), height=float(Height), name=Name, sheet=self._sheet
         )
         return Shape(self._bridge, self._sheet, int(created["id"]))
 

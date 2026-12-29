@@ -82,6 +82,7 @@ fn test_anchor_placement_typelib_and_geometry_sparse_and_hidden() {
 
     // TwoCell from B2 (+10px, +5px) to D5 (+20px, +10px)
     let two_cell = DrawingObject {
+        source: None,
         id: 1,
         name: "Shape1".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -110,6 +111,7 @@ fn test_anchor_placement_typelib_and_geometry_sparse_and_hidden() {
         },
     };
     let one_cell = DrawingObject {
+        source: None,
         id: 2,
         name: "OneCellBox".to_string(),
         anchor: AnchorKind::OneCell {
@@ -133,6 +135,7 @@ fn test_anchor_placement_typelib_and_geometry_sparse_and_hidden() {
         },
     };
     let abs_obj = DrawingObject {
+        source: None,
         id: 3,
         name: "AbsObj".to_string(),
         anchor: AnchorKind::Absolute {
@@ -185,6 +188,7 @@ fn test_anchor_placement_typelib_and_geometry_sparse_and_hidden() {
     // Hide column 1 completely and anchor solely inside col 1 -> width collapses to 0
     ws.set_col_hidden(1, true).unwrap();
     let inside_col1 = DrawingObject {
+        source: None,
         id: 4,
         name: "InsideHidden".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -217,6 +221,7 @@ fn test_anchor_placement_typelib_and_geometry_sparse_and_hidden() {
 
     // Out-of-bounds anchor guard: never panics
     let oob = DrawingObject {
+        source: None,
         id: 5,
         name: "OOB".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -263,6 +268,7 @@ fn test_drawing_commands_z_order_media_dedup_and_undo_redo() {
     assert_eq!(wb.media_assets().len(), 2);
 
     let shape1 = DrawingObject {
+        source: None,
         id: 0,
         name: "Rect1".to_string(),
         anchor: AnchorKind::OneCell {
@@ -286,6 +292,7 @@ fn test_drawing_commands_z_order_media_dedup_and_undo_redo() {
         },
     };
     let pic2 = DrawingObject {
+        source: None,
         id: 0,
         name: "Logo".to_string(),
         anchor: AnchorKind::Absolute {
@@ -304,6 +311,7 @@ fn test_drawing_commands_z_order_media_dedup_and_undo_redo() {
         },
     };
     let shape3 = DrawingObject {
+        source: None,
         id: 0,
         name: "Callout".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -509,6 +517,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
 
     // Shape with TwoCell anchor, fill+alpha, stroke, font styling, rotation
     let shape = DrawingObject {
+        source: None,
         id: 0,
         name: "HeroShape".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -547,6 +556,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
         },
     };
     let txbox = DrawingObject {
+        source: None,
         id: 0,
         name: "BoxNote".to_string(),
         anchor: AnchorKind::OneCell {
@@ -579,6 +589,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
 
     // Two pictures sharing identical PNG + one picture with JPEG
     let pic1 = DrawingObject {
+        source: None,
         id: 0,
         name: "PicA".to_string(),
         anchor: AnchorKind::Absolute {
@@ -597,6 +608,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
         },
     };
     let pic2 = DrawingObject {
+        source: None,
         id: 0,
         name: "PicB".to_string(),
         anchor: AnchorKind::OneCell {
@@ -619,6 +631,7 @@ fn test_drawing_and_media_ooxml_roundtrip_and_deletion_cleanup() {
         },
     };
     let pic3 = DrawingObject {
+        source: None,
         id: 0,
         name: "PicC".to_string(),
         anchor: AnchorKind::Absolute {
@@ -929,6 +942,7 @@ fn test_svg_gif_bmp_media_worksheet_tag_order_and_sheet_delete_cleanup() {
 
     for (idx, payload) in [svg, gif, bmp].into_iter().enumerate() {
         let pic = DrawingObject {
+            source: None,
             id: 0,
             name: format!("MediaPic{idx}"),
             anchor: AnchorKind::OneCell {
@@ -993,6 +1007,7 @@ fn test_resize_axis_preserves_pinned_two_cell_and_supports_undo() {
     let mut wb = Workbook::new();
     let mut history = CommandHistory::new();
     let move_two = DrawingObject {
+        source: None,
         id: 0,
         name: "MoveTwoCell".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -1148,6 +1163,7 @@ fn test_failed_add_drawing_with_media_does_not_leak_media() {
 
     // Case 1: with_media given a Shape instead of Picture
     let shape = DrawingObject {
+        source: None,
         id: 0,
         name: "BadKind".to_string(),
         anchor: AnchorKind::OneCell {
@@ -1180,6 +1196,7 @@ fn test_failed_add_drawing_with_media_does_not_leak_media() {
 
     // Case 2: Picture with invalid negative dimensions
     let bad_pic = DrawingObject {
+        source: None,
         id: 0,
         name: "BadDim".to_string(),
         anchor: AnchorKind::OneCell {
@@ -1211,6 +1228,7 @@ fn test_failed_add_drawing_with_media_does_not_leak_media() {
 
     // Case 3: Picture with out-of-bounds anchor & non-finite rotation
     let oob_pic = DrawingObject {
+        source: None,
         id: 0,
         name: "OobPic".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -1283,6 +1301,7 @@ fn test_drawing_name_and_descr_ooxml_xstring_roundtrip() {
     let mut history = CommandHistory::new();
 
     let shape = DrawingObject {
+        source: None,
         id: 0,
         name: "Box_x1234_literal_x005F_end".to_string(),
         anchor: AnchorKind::OneCell {
@@ -1301,6 +1320,7 @@ fn test_drawing_name_and_descr_ooxml_xstring_roundtrip() {
         },
     };
     let pic = DrawingObject {
+        source: None,
         id: 0,
         name: "Pic_x000D_tag".to_string(),
         anchor: AnchorKind::Absolute {
@@ -3322,6 +3342,7 @@ fn test_resize_axis_range_preserves_pinned_two_cell_and_inverse_anchors_with_ban
     let mut wb = Workbook::new();
     let mut history = CommandHistory::new();
     let move_two = DrawingObject {
+        source: None,
         id: 0,
         name: "BandPinned".to_string(),
         anchor: AnchorKind::TwoCell {
@@ -3713,6 +3734,7 @@ fn test_form_controls_lifecycle_linked_cell_radio_group_and_vml_roundtrip() {
     // 1. Add CheckBox linked to A1, two OptionButtons linked to B1, and SpinButton linked to C1
     let mk_ctrl =
         |name: &str, ck: FormControlKind, label: &str, link: Option<&str>, r0: u32| DrawingObject {
+            source: None,
             id: 0,
             name: name.to_string(),
             anchor: AnchorKind::TwoCell {
@@ -4139,6 +4161,7 @@ fn phase11e_form_control_listbox_and_combobox_ooxml_roundtrip_and_undo() {
     wb.set_cell_input("Sheet1", 2, 3, "Gamma").unwrap();
 
     let mk_ctrl = |name: &str, ck: FormControlKind, link: &str, r0: u32| DrawingObject {
+        source: None,
         id: 0,
         name: name.to_string(),
         anchor: AnchorKind::TwoCell {
@@ -4291,6 +4314,7 @@ fn test_extended_shape_presets_ooxml_roundtrip() {
     ];
     for (idx, preset) in presets.iter().enumerate() {
         let drw = DrawingObject {
+            source: None,
             id: 0,
             name: format!("Shape_{idx}"),
             anchor: AnchorKind::OneCell {

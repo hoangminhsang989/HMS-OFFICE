@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge, col_to_letters
+from hms_excel.ui.localize import OWN_TEXT, say
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -46,7 +47,7 @@ class SortDialog(QDialog):
         for off in range(width):
             hdr = self._bridge.get_cell_display(r0, c0 + off).strip()
             col_ltr = col_to_letters(c0 + off)
-            self._col_labels.append((off, f"Column {col_ltr} ({hdr})" if hdr else f"Column {col_ltr}"))
+            self._col_labels.append((off, say(f"Column {col_ltr} ({hdr})" if hdr else f"Column {col_ltr}")))
 
         self.setWindowTitle("Sort")
         self.setFont(QFont(UI_FONT_FAMILY, UI_FONT_PT))
@@ -214,6 +215,7 @@ class SortDialog(QDialog):
         self.table.insertRow(row)
 
         col_cb = QComboBox(self.table)
+        col_cb.setProperty(OWN_TEXT, True)
         for off, label in self._col_labels:
             col_cb.addItem(label, off)
         idx = col_cb.findData(col_offset)

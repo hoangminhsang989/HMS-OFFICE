@@ -6,10 +6,14 @@ import math
 import re
 import sys
 import time
+import uuid
 import weakref
 from typing import TYPE_CHECKING, Any, Callable
 
 from PySide6.QtCore import (
+    QBuffer,
+    QIODevice,
+    QMimeData,
     QPoint,
     QPointF,
     QRect,
@@ -72,18 +76,20 @@ from hms_excel.bridge import (
     parse_tsv,
 )
 from hms_excel.ui.cell_editor import CellEditor
+from hms_excel.ui.rich_text import adapt_runs
 from hms_excel.ui.accessibility import install_grid_accessibility, notify_grid_accessibility
 from hms_excel.ui.cell_render_helpers import (
     FILL_BRUSH_STYLES,
     build_smooth_ink_path,
     draw_border_edge_parity,
     draw_cell_text_with_parity,
+    with_line_breaks,
     merge_hover_style_preview,
     paint_camera_picture_range,
     paint_cell_fill_parity,
     paint_cell_image_in_rect,
-    paint_shape_or_textbox_parity,
 )
+from hms_excel.ui.dml_shape import paint_drawing
 from hms_excel.ui.fill_series import resolve_series_fill_values
 from hms_excel.ui.formula_editing import (
     close_popup_menu,
@@ -91,11 +97,15 @@ from hms_excel.ui.formula_editing import (
     extract_formula_references,
     format_point_ref,
     is_formula_point_position,
+    without_array_braces,
 )
 if TYPE_CHECKING:
     from hms_excel.ui.charts.chart_renderer import ChartHitTarget
 from hms_excel.ui import theme as _ui_theme
 from hms_excel.ui.user_entry import formula_from_user, is_date_format
+from hms_excel.ui.connectors import follow
+from hms_excel.ui.dml_edit import xml_of
+from hms_excel.ui.object_drag import ObjectDrag
 from hms_excel.ui.mini_toolbar import MiniFormattingToolbar
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
@@ -160,6 +170,31 @@ def _clamp(val: int, lo: int, hi: int) -> int:
 
 def _rgb_qcolor(rgb: int) -> QColor:
     return QColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF)
+
+
+_OBJECT_FORMAT = "application/x-hms-ecell-object"
+#: The shape or picture copied last, whole; the clipboard carries its key.
+_COPIED_OBJECT: dict[str, Any] | None = None
+
+
+def _png_of(image: QImage) -> bytes:
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    return bytes(buffer.data().data())
+
+
+def _object_picture(canvas: GridCanvas, drw: dict[str, Any]) -> QImage:
+    """An object drawn alone, twice as fine as the screen."""
+    _x, _y, w, h = drw["rect"]
+    image = QImage(max(1, round(w * 2)), max(1, round(h * 2)), QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    painter.scale(2.0 / canvas._zoom, 2.0 / canvas._zoom)
+    rect = QRectF(0.0, 0.0, w * canvas._zoom, h * canvas._zoom)
+    (canvas._paint_picture_drawing if drw["kind"] == "picture" else canvas._paint_shape_or_textbox)(painter, drw, rect)
+    painter.end()
+    return image
 
 
 class GridCanvas(QWidget):
@@ -300,7 +335,7 @@ class GridCanvas(QWidget):
         self._chart_hit_targets: dict[int, list[ChartHitTarget]] = {}
         self._slicer_item_rects: dict[tuple[int, str], QRectF] = {}
         self._slicer_clear_rects: dict[int, QRectF] = {}
-        self._picture_pixmap_cache: dict[int, QPixmap] = {}
+        self._picture_cache: dict[int, QImage] = {}
         self._cell_image_qimage_cache: dict[bytes, QImage] = {}
         self._float_drag_kind: str | None = None
         self._float_drag_id: int | None = None
@@ -308,6 +343,7 @@ class GridCanvas(QWidget):
         self._float_drag_origin_pos: QPointF = QPointF()
         self._float_drag_start_rect: tuple[float, float, float, float] = (0.0, 0.0, 100.0, 100.0)
         self._float_drag_preview_rect: tuple[float, float, float, float] | None = None
+        self.object_drag = ObjectDrag(self)
 
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -338,6 +374,7 @@ class GridCanvas(QWidget):
         self.editor.set_defined_name_provider(self._paste_name_items)
         self.editor.commit_requested.connect(self._on_editor_commit)
         self.editor.batch_commit_requested.connect(self._on_editor_batch_commit)
+        self.editor.array_commit_requested.connect(self.commit_array_edit)
         self.editor.cancel_requested.connect(self._on_editor_cancel)
         self.editor.textEdited.connect(self._on_editor_text_edited)
         self.editor.content_size_changed.connect(self._on_editor_content_size_changed)
@@ -1385,7 +1422,11 @@ class GridCanvas(QWidget):
             fm = QFontMetricsF(font)
             if display and style["alignment"].get("wrap_text", False):
                 col_w = max(8.0, self._bridge.get_col_width(c) - 8.0)
-                br = fm.boundingRect(QRectF(0.0, 0.0, col_w, 10000.0), Qt.TextFlag.TextWordWrap, display)
+                br = fm.boundingRect(
+                    QRectF(0.0, 0.0, col_w, 10000.0),
+                    Qt.TextFlag.TextWordWrap | Qt.TextFlag.TextWrapAnywhere,
+                    with_line_breaks(display),
+                )
                 h = br.height() + 6.0
             elif display and "\n" in display:
                 h = fm.lineSpacing() * max(1, len(display.splitlines())) + 6.0
@@ -2046,7 +2087,21 @@ class GridCanvas(QWidget):
         width = QFontMetricsF(font).horizontalAdvance(self._bridge.get_cell_display(r, c)) + 12.0
         self._bridge.set_col_width(c, max(DEFAULT_COL_WIDTH, min(600.0, math.ceil(width))))
 
-    def _commit_cell_text(self, r: int, c: int, text: str) -> None:
+    def _commit_cell_text(
+        self, r: int, c: int, text: str, runs: list[dict[str, Any]] | None = None
+    ) -> None:
+        """Enters ``text``; ``runs`` are its character formats, None to keep those the cell has."""
+        if runs is None:
+            old = self._bridge.rich_text_runs(r, c, r, c).get((r, c))
+            runs = adapt_runs(old, text) if old else []
+        if not runs or text.startswith("="):
+            self._commit_plain_text(r, c, text)
+            return
+        with self._bridge.undo_group("Edit Cell"):
+            self._commit_plain_text(r, c, text)
+            self._bridge.set_rich_texts([(r, c, runs)])
+
+    def _commit_plain_text(self, r: int, c: int, text: str) -> None:
         if "\n" in text and not text.startswith("="):
             prot = self._bridge.get_protection_status()
             protected = bool(prot.get("sheet_protected", False))
@@ -2073,6 +2128,7 @@ class GridCanvas(QWidget):
         self._active_formula_text = None
         self.editor._point_ref_span = None
         self._point_anchor_valid = False
+        runs = self.editor.rich_runs() if self._editing_active and text == self.editor.text() else None
         if self._editing_active:
             r, c = self._edit_cell if self._edit_cell is not None else self.editor.editing_coord()
             if not self._check_cell_editable(r, c):
@@ -2105,7 +2161,7 @@ class GridCanvas(QWidget):
                 self.update()
                 return
         try:
-            self._commit_cell_text(r, c, text)
+            self._commit_cell_text(r, c, text, runs)
         except ValueError as exc:
             self.status_notice.emit(str(exc))
         self.update()
@@ -2141,7 +2197,9 @@ class GridCanvas(QWidget):
         self.ensure_visible(r, c)
         r1c1 = self._bridge.get_r1c1_mode()
         self.editor.set_r1c1_mode(r1c1)
-        text = self._bridge.get_cell_display_raw(r, c) if initial_text is None else initial_text
+        text = initial_text
+        if text is None:
+            text = without_array_braces(self._bridge.formula_bar_text(r, c))
         self._editing_active = True
         self._edit_cell = (r, c)
         is_plain_entry = initial_text is None or not initial_text.startswith("=")
@@ -2149,6 +2207,10 @@ class GridCanvas(QWidget):
             self._pick_list_items_for(r, c) if is_plain_entry else None
         )
         self.editor.start_edit(r, c, text, mode=mode, zoom=self._zoom)
+        self.editor.set_rich_runs(
+            self._bridge.rich_text_runs(r, c, r, c).get((r, c), []) if initial_text is None else [],
+            self._bridge.get_cell_style(r, c).get("font", {}),
+        )
         if mode == "enter" and initial_text and is_plain_entry:
             self.editor.try_inline_text_autocomplete()
         self._position_editor(r, c)
@@ -2297,6 +2359,8 @@ class GridCanvas(QWidget):
     def copy_selection(self, *, cut: bool = False) -> str:
         """Copy or mark Cut on the current selection, preserving rich cells, styles, and TSV."""
         global _GLOBAL_CLIPBOARD_SNAPSHOT, _GLOBAL_CLIPBOARD_OS_OWNED, _SETTING_CLIPBOARD_DEPTH
+        if self._selected_drawing_id is not None and self.copy_object(cut=cut):
+            return ""
         snap = self._bridge.copy_rich_snapshot(self.selection_range(), cut=cut)
         self._clipboard_snapshot = snap
         _GLOBAL_CLIPBOARD_SNAPSHOT = snap
@@ -2350,7 +2414,11 @@ class GridCanvas(QWidget):
     def paste_from_clipboard(self, *, clear_marquee: bool | None = None) -> bool:
         """Paste internal rich snapshot (moving on Cut, shifting formulas) or external TSV."""
         global _GLOBAL_CLIPBOARD_SNAPSHOT
+        if self._copied_object() is not None:
+            return self.paste_object()
         snap, clip_text = self._resolve_clipboard_snapshot()
+        if snap is None and not clip_text and self.paste_object():
+            return True
         if snap is not None and not snap.get("too_large"):
             try:
                 rect = self._paste_snapshot(snap, paste_mode="all")
@@ -2581,16 +2649,28 @@ class GridCanvas(QWidget):
                     else:
                         edits.append((dst_r, dst_c, raw))
 
+        runs = self._bridge.rich_text_runs(r0, c0, r1, c1)
+        rich: list[tuple[int, int, list[dict[str, Any]]]] = []
+        if runs:
+            for dst_r, dst_c, text in edits:
+                along = src_start + ((dst_r if vertical else dst_c) - src_start) % src_span
+                src = (along, dst_c) if vertical else (dst_r, along)
+                if src in runs and text == self._bridge.get_cell_raw(*src):
+                    rich.append((dst_r, dst_c, runs[src]))
+
         if edits or style_coords:
             try:
                 with self._bridge.undo_group("AutoFill"):
-                    if edits:
-                        self._bridge.set_range_inputs(edits)
+                    # Formats first: in cells of the Text format "007" stays as it is.
                     for sid, coords in style_coords.items():
                         self._bridge.apply_style_ranges(
                             coalesce_coords_to_ranges(coords, exact_threshold=0),
                             self._bridge.get_style_by_id(sid),
                         )
+                    if edits:
+                        self._bridge.set_range_inputs(edits)
+                    if rich:
+                        self._bridge.set_rich_texts(rich)
             except ValueError as exc:
                 self.status_notice.emit(str(exc))
                 return False
@@ -2658,6 +2738,13 @@ class GridCanvas(QWidget):
             return False
 
         edits: list[tuple[int, int, str]] = []
+        # Formats go along with the contents, those of single characters too.
+        first, last = outer_range[0], outer_range[-1]
+        line = (src_fixed, first, src_fixed, last) if vertical else (first, src_fixed, last, src_fixed)
+        styles = {(r, c): int(sid) for r, c, _d, _n, sid, _k, _t in self._bridge.iter_styled_cells(*line)}
+        runs = self._bridge.rich_text_runs(*line)
+        looks: dict[int, list[tuple[int, int]]] = {}
+        rich: list[tuple[int, int, list[dict[str, Any]]]] = []
         for fixed in outer_range:
             src_r, src_c = (src_fixed, fixed) if vertical else (fixed, src_fixed)
             raw = self._bridge.get_cell_raw(src_r, src_c)
@@ -2671,11 +2758,22 @@ class GridCanvas(QWidget):
                     else raw
                 )
                 edits.append((dst_r, dst_c, val))
+                looks.setdefault(styles.get((src_r, src_c), 0), []).append((dst_r, dst_c))
+                if (src_r, src_c) in runs:
+                    rich.append((dst_r, dst_c, runs[(src_r, src_c)]))
 
         if not edits:
             return False
         try:
-            self._bridge.set_range_inputs(edits)
+            with self._bridge.undo_group("Fill"):
+                for sid, coords in looks.items():
+                    self._bridge.apply_style_ranges(
+                        coalesce_coords_to_ranges(coords, exact_threshold=0),
+                        self._bridge.get_style_by_id(sid),
+                    )
+                self._bridge.set_range_inputs(edits)
+                if rich:
+                    self._bridge.set_rich_texts(rich)
             self.update()
             return True
         except ValueError as exc:
@@ -3309,7 +3407,7 @@ class GridCanvas(QWidget):
         self._style_cache.clear()
         if not preserve_view:
             self._sheet_scroll_state.clear()
-        self._picture_pixmap_cache.clear()
+        self._picture_cache.clear()
         self._clipboard_marquee = None
         self._hovered_comment_cell = None
         self._hovered_chart_target = None
@@ -3353,8 +3451,9 @@ class GridCanvas(QWidget):
         self._editing_active = False
         self._edit_cell = None
         self.editor.hide()
+        runs = self.editor.rich_runs() if text == self.editor.text() else None
         try:
-            self._commit_cell_text(r, c, text)
+            self._commit_cell_text(r, c, text, runs)
         except ValueError as exc:
             self.editing_finished.emit(False)
             self.status_notice.emit(str(exc))
@@ -3364,6 +3463,43 @@ class GridCanvas(QWidget):
         self.editing_finished.emit(True)
         self.setFocus(Qt.FocusReason.OtherFocusReason)
         self._advance_after_commit(dr, dc)
+        self._emit_nav_mode()
+        self.update()
+
+    def commit_array_edit(self, text: str) -> None:
+        """Excel's ``Ctrl+Shift+Enter``: one formula for all selected cells."""
+        text = without_array_braces(text)
+        if not text.startswith("="):
+            self.commit_batch_edit(text)
+            return
+        was_editing = self._editing_active and self._edit_cell is not None
+        row, col = self._edit_cell if was_editing else self.active_cell()
+        r0, c0, r1, c1 = self.selection_range()
+        block = self._bridge.array_block(row, col)
+        if block is not None and block[0] <= r0 and block[1] <= c0 and r1 <= block[2] and c1 <= block[3]:
+            r0, c0, r1, c1 = block
+        elif not (r0 <= row <= r1 and c0 <= col <= c1):
+            r0, c0, r1, c1 = row, col, row, col
+        self.cancel_clipboard_marquee()
+        self._active_formula_text = None
+        self.editor._dismiss_popups()
+        self.editor._point_ref_span = None
+        self._point_anchor_valid = False
+        self._editing_active = False
+        self._edit_cell = None
+        self.editor.hide()
+        raw = formula_from_user(text)
+        if self._bridge.get_r1c1_mode():
+            raw = r1c1_formula_to_a1_py(raw, row, col)
+        done = self._check_range_editable(r0, c0, r1, c1)
+        if done:
+            try:
+                self._bridge.set_array_formula(r0, c0, r1, c1, raw)
+            except ValueError as exc:
+                done = False
+                self.status_notice.emit(str(exc))
+        self.editing_finished.emit(done)
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
         self._emit_nav_mode()
         self.update()
 
@@ -3806,6 +3942,7 @@ class GridCanvas(QWidget):
         hover_ranges = self._bridge.selection_ranges() if hover_patch else []
 
         styled_entries = self._bridge.iter_shown_cells(vr0, vc0, vr1, vc1)
+        rich_runs = self._bridge.rich_text_runs(vr0, vc0, vr1, vc1)
         styled_map = {
             (r, c): (disp, num_val, sid, color_rgb, kind)
             for r, c, disp, num_val, sid, color_rgb, kind in styled_entries
@@ -4056,6 +4193,7 @@ class GridCanvas(QWidget):
                     eff_color,
                     eff_kind,
                     force_left=force_left,
+                    runs=rich_runs.get((r, c)),
                 )
 
         for mr0, mc0, mr1, mc1 in vis_merges:
@@ -4136,6 +4274,12 @@ class GridCanvas(QWidget):
                         eff_color,
                         eff_kind,
                         force_left=force_left,
+                        runs=rich_runs.get((mr0, mc0))
+                        or (
+                            self._bridge.rich_text_runs(mr0, mc0, mr0, mc0).get((mr0, mc0))
+                            if mr0 < vr0 or mc0 < vc0
+                            else None
+                        ),
                     )
 
         # 6. Cell & merged borders
@@ -4664,6 +4808,7 @@ class GridCanvas(QWidget):
         value_kind: str,
         *,
         force_left: bool = False,
+        runs: list[dict[str, Any]] | None = None,
     ) -> None:
         draw_cell_text_with_parity(
             painter,
@@ -4678,6 +4823,7 @@ class GridCanvas(QWidget):
             force_left=force_left,
             pad_x=max(2.0, 4.0 * self._zoom),
             pad_y=max(1.0, 1.0 * self._zoom),
+            runs=runs,
         )
 
     def _paint_edge_line(
@@ -6350,6 +6496,9 @@ class GridCanvas(QWidget):
         super().focusOutEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._drag_mode is None and self.object_drag.pending is not None:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+            return
         pos = event.position()
         if self._drag_mode == "ink_stroke":
             sx, sy = self._screen_to_sheet_point(pos)
@@ -6390,17 +6539,8 @@ class GridCanvas(QWidget):
             self._drag_preview_size = max(MIN_ROW_HEIGHT, self._drag_start_size + delta)
             self.update()
             return
-        if self._drag_mode == "float_move" and self._float_drag_preview_rect is not None:
-            dx = (pos.x() - self._float_drag_origin_pos.x()) / max(self._zoom, 0.1)
-            if self._right_to_left:
-                dx = -dx
-            dy = (pos.y() - self._float_drag_origin_pos.y()) / max(self._zoom, 0.1)
-            sx, sy, sw, sh = self._float_drag_start_rect
-            self._float_drag_preview_rect = (max(0.0, sx + dx), max(0.0, sy + dy), sw, sh)
-            self.update()
-            return
-        if self._drag_mode == "float_resize" and self._float_drag_handle is not None:
-            self._update_float_resize_preview(pos)
+        if self._drag_mode in ("float_move", "float_resize") and self._float_drag_preview_rect is not None:
+            self._move_float_drag(pos, event.modifiers())
             self.update()
             return
         if self._drag_mode == "timeline_drag_select" and self._timeline_drag_select is not None:
@@ -6603,7 +6743,7 @@ class GridCanvas(QWidget):
                 elif dest is not None:
                     self._execute_border_move(dest, copy=copy_mode, src_range=src_rng)
             elif mode in ("float_move", "float_resize"):
-                self._commit_float_drag()
+                self._commit_float_drag(copy=bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier))
             elif mode == "timeline_drag_select":
                 drag = self._timeline_drag_select
                 self._timeline_drag_select = None
@@ -7101,6 +7241,10 @@ class GridCanvas(QWidget):
     def _cancel_active_drag(self) -> bool:
         """Cancel any in-progress mouse drag (`Escape`) without committing partial changes."""
         mode = self._drag_mode
+        if mode is None and self.object_drag.pending is not None:
+            self.object_drag.pending = None
+            self.unsetCursor()
+            return True
         if mode is None:
             return False
         self._drag_mode = None
@@ -7123,6 +7267,7 @@ class GridCanvas(QWidget):
         self._float_drag_id = None
         self._float_drag_handle = None
         self._float_drag_preview_rect = None
+        self.object_drag.end()
         self._timeline_drag_select = None
         if mode in ("formula_point", "formula_point_external"):
             self._point_anchor_valid = False
@@ -7183,7 +7328,10 @@ class GridCanvas(QWidget):
                     event.accept()
                     return
                 if ctrl and not alt:
-                    self.commit_batch_edit(self.editor.text())
+                    if shift:
+                        self.commit_array_edit(self.editor.text())
+                    else:
+                        self.commit_batch_edit(self.editor.text())
                     event.accept()
                     return
                 self._on_editor_commit(self.editor.text(), -1 if shift else 1, 0)
@@ -7226,6 +7374,10 @@ class GridCanvas(QWidget):
                 event.accept()
                 return
             super().keyPressEvent(event)
+            return
+
+        if self._selected_drawing_id is not None and self._object_key(key, ctrl, shift, alt):
+            event.accept()
             return
 
         if (shift and key == Qt.Key.Key_F10 and not ctrl and not alt) or key == Qt.Key.Key_Menu:
@@ -7754,6 +7906,8 @@ class GridCanvas(QWidget):
             self._add_context_cmd(menu, "Paste", "clipboard.paste")
             self._add_context_cmd(menu, "Paste Special...", "clipboard.paste_special")
             menu.addSeparator()
+            self._add_context_cmd(menu, "Insert...", "cells.insert_cells")
+            self._add_context_cmd(menu, "Delete...", "cells.delete_cells")
             self._add_context_cmd(menu, "Insert Row(s)", "cells.insert_rows")
             self._add_context_cmd(menu, "Insert Column(s)", "cells.insert_cols")
             self._add_context_cmd(menu, "Delete Row(s)", "cells.delete_rows")
@@ -7982,6 +8136,8 @@ class GridCanvas(QWidget):
             return
         self._selected_slicer_id = None
         self._selected_timeline_id = None
+        if self.object_drag.crop_id != int(drawing_id):
+            self.object_drag.crop_id = None
         self._selected_drawing_id = int(drawing_id)
         self.slicer_selection_changed.emit(None)
         self.timeline_selection_changed.emit(None)
@@ -8131,8 +8287,8 @@ class GridCanvas(QWidget):
         rect = QRectF(
             fx,
             ch_h + (sy - oy_eff) * z,
-            max(4.0, sw * z),
-            max(4.0, sh * z),
+            max(0.0 if obj.get("kind") == "shape" else 4.0, sw * z),
+            max(0.0 if obj.get("kind") == "shape" else 4.0, sh * z),
         )
         if self._right_to_left:
             clip_right = grid_right if frozen_col else (grid_right - freeze_x * z)
@@ -8239,7 +8395,7 @@ class GridCanvas(QWidget):
                     )
                     return {
                         k: hr
-                        for k, hr in self._handles_for_rect(r).items()
+                        for k, hr in self.object_drag.handles(d, r).items()
                         if clip_r.contains(hr.center())
                     }
             return {}
@@ -8743,17 +8899,23 @@ class GridCanvas(QWidget):
     def _paint_shape_or_textbox(
         self, painter: QPainter, drw: dict[str, Any], rect: QRectF
     ) -> None:
-        f = QFont(UI_FONT_FAMILY, max(7, int(round(9 * self._zoom))))
-        style = drw.get("style") or {}
-        if style.get("bold"):
-            f.setBold(True)
-        paint_shape_or_textbox_parity(
+        paint_drawing(
             painter,
             drw,
             rect,
-            text_font=f,
-            scale=float(self._zoom),
+            pt=float(self._zoom) * 96.0 / 72.0,
+            image=self._media_image,
+            theme_xml=self._bridge.theme_xml(),
         )
+
+    def _media_image(self, media_id: int) -> QImage | None:
+        """A picture of the workbook, read once."""
+        known = self._picture_cache.get(media_id)
+        if known is None:
+            raw = self._bridge.get_media_bytes(media_id)
+            known = QImage.fromData(raw) if raw else QImage()
+            self._picture_cache[media_id] = known
+        return None if known.isNull() else known
 
     def _paint_form_control(
         self, painter: QPainter, drw: dict[str, Any], rect: QRectF
@@ -8931,27 +9093,7 @@ class GridCanvas(QWidget):
                 self._bridge.active_sheet(),
             ):
                 return
-        media_id = drw.get("media_id")
-        if media_id is None:
-            return
-        mid = int(media_id)
-        pix = self._picture_pixmap_cache.get(mid)
-        if pix is None:
-            raw = self._bridge.get_media_bytes(mid)
-            if raw:
-                img = QImage.fromData(raw)
-                if not img.isNull():
-                    pix = QPixmap.fromImage(img)
-                    self._picture_pixmap_cache[mid] = pix
-        painter.save()
-        if pix is not None and not pix.isNull():
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            painter.drawPixmap(rect.toRect(), pix)
-        else:
-            painter.setBrush(QColor("#F3F4F6"))
-            painter.setPen(QPen(QColor("#9CA3AF"), 1.0, Qt.PenStyle.DashLine))
-            painter.drawRect(rect)
-        painter.restore()
+        self._paint_shape_or_textbox(painter, drw, rect)
 
     def _resolve_cell_qimage(self, raw: bytes | None) -> QImage | None:
         if not raw:
@@ -9095,7 +9237,7 @@ class GridCanvas(QWidget):
                 drw, self._effective_drawing_sheet_rect(drw), geom=geom
             )
             eff_clip = clip.intersected(obj_clip)
-            if eff_clip.isEmpty() or not rect.intersects(eff_clip):
+            if eff_clip.isEmpty() or not rect.adjusted(-60.0, -60.0, 60.0, 60.0).intersects(eff_clip):
                 continue
             is_sel = self._selected_drawing_id == did
             kind = str(drw.get("kind", ""))
@@ -9119,15 +9261,17 @@ class GridCanvas(QWidget):
                 except Exception:
                     pass
             elif kind == "picture":
-                self._paint_picture_drawing(painter, drw, rect)
+                self._paint_picture_drawing(painter, self.object_drag.shown(drw), rect)
             elif kind == "form_control":
                 self._paint_form_control(painter, drw, rect)
             else:
-                self._paint_shape_or_textbox(painter, drw, rect)
+                self._paint_shape_or_textbox(painter, self.object_drag.shown(drw), rect)
 
             if is_sel:
-                self._paint_selection_handles(painter, rect)
+                self.object_drag.paint_handles(painter, drw, rect, QColor("#4338CA"))
             painter.restore()
+
+        self.object_drag.paint(painter, clip)
 
         for sl in slicers:
             sid = int(sl["id"])
@@ -9601,7 +9745,7 @@ class GridCanvas(QWidget):
             r, clip_r = self._float_screen_rect_and_clip(
                 drw, self._effective_drawing_sheet_rect(drw), geom=geom
             )
-            if clip_r.contains(pos) and r.contains(pos):
+            if clip_r.contains(pos) and self.object_drag.hit(drw, r, pos):
                 return drw
         return None
 
@@ -9635,7 +9779,148 @@ class GridCanvas(QWidget):
                 return tl
         return None
 
+    def draw_shape(self, preset: str) -> None:
+        """The next drag on the sheet draws ``preset``; Escape gives it up."""
+        self.object_drag.pending = preset
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setFocus()
+
+    def _sheet_point(self, pos: QPointF) -> tuple[float, float]:
+        """The point of the sheet, in pixels at 100 %, under a point of the window."""
+        fr, fc, freeze_x, freeze_y, scroll_dx, scroll_dy = self._float_scroll_geometry()
+        left, right, _ = self._grid_bounds(self._viewport_rect(), int(self._row_header_width()), int(self._col_header_height()))
+        x = (right - pos.x() if self._right_to_left else pos.x() - left) / self._zoom
+        y = (pos.y() - self._col_header_height()) / self._zoom
+        return x + (scroll_dx if not fc or x >= freeze_x else 0.0), y + (scroll_dy if not fr or y >= freeze_y else 0.0)
+
+    def _copied_object(self) -> dict[str, Any] | None:
+        """The shape or picture on the clipboard, if it was copied here."""
+        clipboard = QApplication.clipboard()
+        data = clipboard.mimeData() if clipboard is not None else None
+        if _COPIED_OBJECT is None or data is None or not data.hasFormat(_OBJECT_FORMAT):
+            return None
+        return _COPIED_OBJECT if bytes(data.data(_OBJECT_FORMAT).data()).decode() == _COPIED_OBJECT["key"] else None
+
+    def copy_object(self, *, cut: bool = False) -> bool:
+        """Copies the selected shape or picture; other programs get it as a picture."""
+        global _COPIED_OBJECT
+        drw = self.selected_drawing()
+        if drw is None or drw.get("kind") not in ("shape", "picture") or drw.get("camera_range"):
+            return False
+        look = _object_picture(self, drw)
+        ids = {int(m) for m in (drw.get("source_media") or {}).values()} | ({int(drw["media_id"])} if drw.get("media_id") is not None else set())
+        _COPIED_OBJECT = {
+            "key": uuid.uuid4().hex,
+            "bridge": weakref.ref(self._bridge),
+            "sheet": self._bridge.active_sheet(),
+            "drawing": dict(drw),
+            "media": self._bridge.get_media_bytes(ids.pop()) if len(ids) == 1 else None,
+            "many": len(ids) > 1,
+            "look": look,
+        }
+        data = QMimeData()
+        data.setImageData(look)
+        data.setData(_OBJECT_FORMAT, _COPIED_OBJECT["key"].encode())
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setMimeData(data)
+        self._clipboard_marquee = None
+        if cut:
+            self._delete_selected_float()
+        self.update()
+        return True
+
+    def paste_object(self) -> bool:
+        """Puts the copied object, or a picture of another program, at the active cell."""
+        held = self._copied_object()
+        bridge = self._bridge
+        row, col = bridge.active_cell()
+        x, y = bridge.sheet_scroll_offset(col, row)
+        if held is None:
+            clipboard = QApplication.clipboard()
+            data = clipboard.mimeData() if clipboard is not None else None
+            image = clipboard.image() if data is not None and data.hasImage() and not data.hasText() else None
+            if image is None or image.isNull():
+                return False
+            return self._run_bridge_edit(
+                lambda: self.select_drawing(
+                    int(bridge.add_picture(_png_of(image), x=x, y=y, width=float(image.width()), height=float(image.height()))["id"])
+                )
+            )
+        drw = held["drawing"]
+        _x, _y, w, h = drw["rect"]
+
+        def put() -> None:
+            source = held["bridge"]()
+            if source is bridge and any(int(d["id"]) == int(drw["id"]) for d in bridge.list_drawings(held["sheet"])):
+                made = bridge.copy_drawing(
+                    int(drw["id"]), sheet=held["sheet"], to_sheet=bridge.active_sheet(), dx=x - _x, dy=y - _y
+                )
+            else:
+                with bridge.undo_group("Paste"):
+                    xml = xml_of(drw)
+                    if held["media"] is not None and not held["many"]:
+                        made = bridge.add_picture(held["media"], x=x, y=y, width=w, height=h, rotation_deg=float(drw.get("rotation_deg") or 0.0))
+                        xml = re.sub(r'(r:(?:embed|link)=")[^"]+"', r'\1rId1"', xml) if xml and drw["kind"] == "picture" else None
+                    elif held["many"]:
+                        made = bridge.add_picture(_png_of(held["look"]), x=x, y=y, width=w, height=h)
+                        xml = None
+                    else:
+                        made = bridge.add_shape(
+                            preset=str(drw.get("preset") or "rect"), text=str(drw.get("text") or ""), x=x, y=y, width=w, height=h,
+                            rotation_deg=float(drw.get("rotation_deg") or 0.0), style=drw.get("style"),
+                        )
+                    if xml:
+                        made = bridge.update_drawing(int(made["id"]), source_xml=xml)
+            self.select_drawing(int(made["id"]))
+
+        return self._run_bridge_edit(put)
+
+    def _object_key(self, key: int, ctrl: bool, shift: bool, alt: bool) -> bool:
+        """Keys for a selected shape or picture: arrows move, with Shift size and with Alt turn it."""
+        drw = self.selected_drawing()
+        if drw is None or drw.get("kind") not in ("shape", "picture", "textbox", "chart"):
+            return False
+        did = int(drw["id"])
+        if ctrl and not alt and not shift and key == Qt.Key.Key_D:
+            return self._run_bridge_edit(
+                lambda: self.select_drawing(int(self._bridge.copy_drawing(did, dx=16.0, dy=16.0)["id"]))
+            )
+        ways = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+        if key not in ways:
+            return False
+        dx, dy = ways[key]  # type: ignore[index]
+        x, y, w, h = drw["rect"]
+        if alt:
+            if not dx or drw.get("kind") == "chart":
+                return False
+            changes: dict[str, Any] = {"rotation_deg": (float(drw.get("rotation_deg") or 0.0) + dx * 15.0) % 360.0}
+        elif shift:
+            grow = 0.01 if ctrl else 0.1
+            changes = {"x": x, "y": y, "width": max(1.0, w * (1 + dx * grow)), "height": max(1.0, h * (1 - dy * grow))}
+        else:
+            step = 1.0 if ctrl else 5.0
+            changes = {"x": max(0.0, x + dx * step), "y": max(0.0, y + dy * step), "width": w, "height": h}
+
+        def write() -> None:
+            with self._bridge.undo_group("Object"):
+                self._bridge.update_drawing(did, **changes)
+                follow(self._bridge, [did])
+
+        return self._run_bridge_edit(write)
+
     def _handle_float_mouse_press(self, pos: QPointF, ctrl: bool) -> bool:
+        if self.object_drag.pending is not None:
+            self._clear_float_selection()
+            at = self._sheet_point(pos)
+            self.object_drag.draw(at)
+            self._drag_mode = "float_resize"
+            self._float_drag_kind = "drawing"
+            self._float_drag_id = -1
+            self._float_drag_handle = self.object_drag.handle
+            self._float_drag_origin_pos = pos
+            self._float_drag_start_rect = self._float_drag_preview_rect = self.object_drag.start
+            return True
         # 1. Resize handles on active selection take highest priority
         handles = self.selected_drawing_handles()
         for h_key, h_rect in handles.items():
@@ -9651,6 +9936,7 @@ class GridCanvas(QWidget):
                         sr = self._effective_drawing_sheet_rect(d)
                         self._float_drag_start_rect = sr
                         self._float_drag_preview_rect = sr
+                        self._begin_object_drag(d, h_key, sr)
                         return True
                 elif self._selected_slicer_id is not None:
                     sl = self._find_active_pivot_ctrl(
@@ -9810,36 +10096,66 @@ class GridCanvas(QWidget):
             sr = self._effective_drawing_sheet_rect(drw)
             self._float_drag_start_rect = sr
             self._float_drag_preview_rect = sr
+            self._begin_object_drag(drw, "move", sr)
             return True
 
         return False
 
-    def _update_float_resize_preview(self, pos: QPointF) -> None:
+    def _begin_object_drag(self, drw: dict[str, Any], handle: str, rect: tuple[float, float, float, float]) -> None:
+        if self._right_to_left and handle in ("e", "w", "ne", "nw", "se", "sw"):
+            handle = handle.translate(str.maketrans("ew", "we"))
+        self.object_drag.begin(drw, handle, rect)
+
+    def _move_float_drag(self, pos: QPointF, modifiers: Qt.KeyboardModifier) -> None:
         dx = (pos.x() - self._float_drag_origin_pos.x()) / max(self._zoom, 0.1)
         dy = (pos.y() - self._float_drag_origin_pos.y()) / max(self._zoom, 0.1)
-        sx, sy, sw, sh = self._float_drag_start_rect
-        nx, ny, nw, nh = sx, sy, sw, sh
-        h = self._float_drag_handle or ""
         if self._right_to_left:
             dx = -dx
-            h = h.translate(str.maketrans("ew", "we"))
-        if "e" in h:
-            nw = max(24.0, sw + dx)
-        if "s" in h:
-            nh = max(20.0, sh + dy)
-        if "w" in h:
-            max_dx = sw - 24.0
-            cdx = min(dx, max_dx)
-            nx = max(0.0, sx + cdx)
-            nw = max(24.0, sw - (nx - sx))
-        if "n" in h:
-            max_dy = sh - 20.0
-            cdy = min(dy, max_dy)
-            ny = max(0.0, sy + cdy)
-            nh = max(20.0, sh - (ny - sy))
-        self._float_drag_preview_rect = (nx, ny, nw, nh)
+        drag = self.object_drag
+        if drag.active:
+            if max(abs(dx), abs(dy)) * self._zoom < 2.0 and drag.rect == drag.start:
+                return
+            self._float_drag_preview_rect = drag.move(
+                dx,
+                dy,
+                shift=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                ctrl=bool(modifiers & Qt.KeyboardModifier.ControlModifier),
+                alt=bool(modifiers & Qt.KeyboardModifier.AltModifier),
+            )
+            return
+        sx, sy, sw, sh = self._float_drag_start_rect
+        handle = self._float_drag_handle or "move"
+        if handle == "move":
+            self._float_drag_preview_rect = (max(0.0, sx + dx), max(0.0, sy + dy), sw, sh)
+            return
+        if self._right_to_left:
+            handle = handle.translate(str.maketrans("ew", "we"))
+        left, top, right, bottom = sx, sy, sx + sw, sy + sh
+        if "e" in handle:
+            right = max(left + 24.0, right + dx)
+        if "s" in handle:
+            bottom = max(top + 20.0, bottom + dy)
+        if "w" in handle:
+            left = max(0.0, min(left + dx, right - 24.0))
+        if "n" in handle:
+            top = max(0.0, min(top + dy, bottom - 20.0))
+        self._float_drag_preview_rect = (left, top, right - left, bottom - top)
 
-    def _commit_float_drag(self) -> None:
+    def _commit_float_drag(self, *, copy: bool = False) -> None:
+        if self.object_drag.active:
+            self._float_drag_kind = None
+            self._float_drag_id = None
+            self._float_drag_handle = None
+            self._float_drag_preview_rect = None
+            try:
+                now = self.object_drag.commit(copy=copy)
+                if now is not None:
+                    self.select_drawing(now)
+            except ValueError as exc:
+                self.status_notice.emit(str(exc))
+            finally:
+                self.object_drag.end()
+            return
         kind = self._float_drag_kind
         fid = self._float_drag_id
         start_r = self._float_drag_start_rect
@@ -9855,17 +10171,7 @@ class GridCanvas(QWidget):
             return
         x, y, w, h = end_r
         try:
-            if kind == "drawing":
-                self._bridge.update_drawing(
-                    fid,
-                    x=x,
-                    y=y,
-                    width=w,
-                    height=h,
-                    default_col_px=DEFAULT_COL_WIDTH,
-                    default_row_px=DEFAULT_ROW_HEIGHT,
-                )
-            elif kind == "slicer":
+            if kind == "slicer":
                 self._bridge.update_pivot_slicer(
                     fid,
                     x=x,
@@ -9904,17 +10210,8 @@ class GridCanvas(QWidget):
             if h_rect.adjusted(-2.0, -2.0, 2.0, 2.0).contains(pos):
                 self._clear_comment_hover()
                 self._clear_chart_hover()
-                cur_map = {
-                    "nw": Qt.CursorShape.SizeFDiagCursor,
-                    "se": Qt.CursorShape.SizeFDiagCursor,
-                    "ne": Qt.CursorShape.SizeBDiagCursor,
-                    "sw": Qt.CursorShape.SizeBDiagCursor,
-                    "n": Qt.CursorShape.SizeVerCursor,
-                    "s": Qt.CursorShape.SizeVerCursor,
-                    "e": Qt.CursorShape.SizeHorCursor,
-                    "w": Qt.CursorShape.SizeHorCursor,
-                }
-                self.setCursor(cur_map.get(h_key, Qt.CursorShape.SizeAllCursor))
+                drw = self.selected_drawing()
+                self.setCursor(self.object_drag.cursor(drw or {"id": -1}, h_key))
                 return True
 
         timeline = self._hit_test_timelines(pos)

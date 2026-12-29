@@ -1713,9 +1713,9 @@ pub fn write_xls_bytes(wb: &Workbook, password: Option<&str>) -> Result<Vec<u8>,
                 .get_col_width_override(col)
                 .ok()
                 .flatten()
-                .map(px_to_ooxml_col_width)
+                .map(|px| px_to_ooxml_col_width(px, ws.digit_px()))
                 .filter(|&w| w > 0.0)
-                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px()));
+                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px(), ws.digit_px()));
             let coldx = (chars * 256.0).round().clamp(0.0, 65535.0) as u16;
             let ixfe = ws
                 .get_col_style_override(col)

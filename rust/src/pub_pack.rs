@@ -92,6 +92,9 @@ pub struct PubFrame {
     pub opacity: f64,
     #[serde(default)]
     pub shadow: bool,
+    /// Effects and picture colours by the names the slides use (`glow_color`, `img_blur_pt`, ...)
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub look: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
@@ -216,6 +219,7 @@ impl Default for PubFrame {
             corner_radius_mm: 0.0,
             opacity: default_opacity(),
             shadow: false,
+            look: serde_json::Map::new(),
             locked: false,
             hidden: false,
             linked_next_id: String::new(),

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from hms_excel_core import MAX_COLS, MAX_ROWS
 from hms_excel.ui.icon_engine import branding_asset_path, create_hero_banner, render_svg_pixmap
+from hms_excel.ui.localize import say
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -162,9 +163,9 @@ class HelpDialog(QDialog):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for row_idx, (cat, keys, desc) in enumerate(_SHORTCUT_ROWS):
-            self.shortcut_table.setItem(row_idx, 0, QTableWidgetItem(cat))
+            self.shortcut_table.setItem(row_idx, 0, QTableWidgetItem(say(cat)))
             self.shortcut_table.setItem(row_idx, 1, QTableWidgetItem(keys))
-            self.shortcut_table.setItem(row_idx, 2, QTableWidgetItem(desc))
+            self.shortcut_table.setItem(row_idx, 2, QTableWidgetItem(say(desc)))
         sc_layout.addWidget(self.shortcut_table)
         self.tabs.addTab(sc_tab, "Keyboard Shortcuts")
 

@@ -648,7 +648,18 @@ pub(crate) fn parse_styles_xml_full_with_num_fmts(
                 .unwrap_or_default()
         };
 
-        let raw_font = fonts.get(font_id as usize).cloned().unwrap_or_default();
+        let mut raw_font = fonts.get(font_id as usize).cloned().unwrap_or_default();
+        // A font of the theme goes by the name in the theme; the file may hold that of another
+        // language.
+        let themed = match raw_font.scheme {
+            Some(FontScheme::Major) => theme.major_font.as_deref(),
+            Some(FontScheme::Minor) => theme.minor_font.as_deref(),
+            _ => None,
+        };
+        if let Some(name) = themed.filter(|name| *name != raw_font.name) {
+            raw_font.name = name.to_string();
+            raw_font.charset = None;
+        }
         let mut font_color = raw_font
             .color
             .and_then(|c| c.resolve(theme, &indexed_palette));

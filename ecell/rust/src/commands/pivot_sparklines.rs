@@ -2877,6 +2877,7 @@ impl Command for DrillDownPivotCommand {
                     value: StoredValue::SharedText(sid),
                     formula: None,
                     style_id: 0,
+                    array: Default::default(),
                 }),
             );
         }
@@ -2940,6 +2941,7 @@ impl Command for DrillDownPivotCommand {
                             value: stored,
                             formula: None,
                             style_id: sid,
+                            array: Default::default(),
                         }),
                     );
                 }

@@ -6699,6 +6699,186 @@
           ]
         }
       ]
+    },
+    {
+      "id": "TabObjectFormat",
+      "label": "Shape Format",
+      "groups": [
+        {
+          "id": "GroupObjectStyles",
+          "label": "Shape Styles",
+          "commands": [
+            {
+              "id": "object.fill",
+              "label": "Shape Fill",
+              "action": "object.fill",
+              "icon": null,
+              "icon_key": "shape_fill",
+              "shortcut": "",
+              "tooltip": "Fill the selected shape with a color",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.outline",
+              "label": "Shape Outline",
+              "action": "object.outline",
+              "icon": null,
+              "icon_key": "shape_outline",
+              "shortcut": "",
+              "tooltip": "Color, weight, dashes and arrows of the outline",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.effects",
+              "label": "Effects",
+              "action": "object.effects",
+              "icon": null,
+              "icon_key": "shape_effects",
+              "shortcut": "",
+              "tooltip": "Shadow, reflection, glow and soft edges",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.change_shape",
+              "label": "Change Shape",
+              "action": "object.change_shape",
+              "icon": null,
+              "icon_key": "shapes",
+              "shortcut": "",
+              "tooltip": "Give the shape or picture another outline",
+              "nub_token": "FormatObjectGroupBox"
+            }
+          ]
+        },
+        {
+          "id": "GroupObjectPicture",
+          "label": "Picture",
+          "commands": [
+            {
+              "id": "object.corrections",
+              "label": "Corrections",
+              "action": "object.corrections",
+              "icon": null,
+              "icon_key": "pic_corrections",
+              "shortcut": "",
+              "tooltip": "Brightness and contrast of the picture",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.recolor",
+              "label": "Color",
+              "action": "object.recolor",
+              "icon": null,
+              "icon_key": "pic_recolor",
+              "shortcut": "",
+              "tooltip": "Recolor the picture or make one color transparent",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.transparency",
+              "label": "Transparency",
+              "action": "object.transparency",
+              "icon": null,
+              "icon_key": "pic_transparency",
+              "shortcut": "",
+              "tooltip": "Let the cells show through the picture",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.crop",
+              "label": "Crop",
+              "action": "object.crop",
+              "icon": null,
+              "icon_key": "pic_crop",
+              "shortcut": "",
+              "tooltip": "Cut off the edges of the picture",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.reset",
+              "label": "Reset Picture",
+              "action": "object.reset",
+              "icon": null,
+              "icon_key": "pic_reset",
+              "shortcut": "",
+              "tooltip": "Undo every change made to the picture",
+              "nub_token": "FormatObjectGroupBox"
+            }
+          ]
+        },
+        {
+          "id": "GroupObjectArrange",
+          "label": "Arrange",
+          "commands": [
+            {
+              "id": "object.front",
+              "label": "Bring Front",
+              "action": "object.front",
+              "icon": null,
+              "icon_key": "bring_front",
+              "shortcut": "",
+              "tooltip": "Bring the object to the front",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.back",
+              "label": "Send Back",
+              "action": "object.back",
+              "icon": null,
+              "icon_key": "send_back",
+              "shortcut": "",
+              "tooltip": "Send the object to the back",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.rotate",
+              "label": "Rotate",
+              "action": "object.rotate",
+              "icon": null,
+              "icon_key": "rotate_obj",
+              "shortcut": "",
+              "tooltip": "Rotate or flip the object",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.snap",
+              "label": "Snap",
+              "action": "object.snap",
+              "icon": null,
+              "icon_key": "snap_obj",
+              "shortcut": "",
+              "tooltip": "Guides, connection points and cell edges that catch while dragging",
+              "nub_token": "FormatObjectGroupBox"
+            }
+          ]
+        },
+        {
+          "id": "GroupObjectSize",
+          "label": "Size",
+          "commands": [
+            {
+              "id": "object.format",
+              "label": "Format Object",
+              "action": "object.format",
+              "icon": null,
+              "icon_key": "format_obj",
+              "shortcut": "",
+              "tooltip": "Exact size, rotation and text of the object",
+              "nub_token": "FormatObjectGroupBox"
+            },
+            {
+              "id": "object.delete",
+              "label": "Delete",
+              "action": "object.delete",
+              "icon": null,
+              "icon_key": "delete_obj",
+              "shortcut": "",
+              "tooltip": "Delete the object",
+              "nub_token": "FormatObjectGroupBox"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

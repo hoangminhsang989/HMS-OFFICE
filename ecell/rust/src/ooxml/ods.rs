@@ -1202,6 +1202,7 @@ fn parse_ods_content(
                                                     value: val,
                                                     formula: Some(f.clone()),
                                                     style_id: sid,
+                                                    array: Default::default(),
                                                 }),
                                             );
                                             all_formulas.push((ws.name().to_string(), coord, f));
@@ -1212,6 +1213,7 @@ fn parse_ods_content(
                                                     value: val,
                                                     formula: None,
                                                     style_id: sid,
+                                                    array: Default::default(),
                                                 }),
                                             );
                                         }
@@ -1304,7 +1306,7 @@ fn write_meta_xml<W: Write>(w: &mut W) -> Result<(), GridError> {
     let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
 <office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
 xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\" office:version=\"1.3\">\
-<office:meta><meta:generator>HMS-ECELL/0.1.7</meta:generator></office:meta>\
+<office:meta><meta:generator>HMS-ECELL/0.1.8</meta:generator></office:meta>\
 </office:document-meta>";
     w.write_all(xml.as_bytes())
         .map_err(|e| GridError::Io(e.to_string()))

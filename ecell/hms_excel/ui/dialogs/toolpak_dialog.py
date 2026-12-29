@@ -33,6 +33,7 @@ from hms_excel.data_tools.analysis_toolpak import (
     ttest_two_sample,
     write_toolpak_report,
 )
+from hms_excel.ui.localize import CHOICES
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -83,6 +84,7 @@ class DataAnalysisDialog(QDialog):
 
         root.addWidget(QLabel("Analysis Tools:", self))
         self.tool_list = QListWidget(self)
+        self.tool_list.setProperty(CHOICES, True)
         for label, key in self.TOOLS:
             item = QListWidgetItem(label, self.tool_list)
             item.setData(Qt.ItemDataRole.UserRole, key)

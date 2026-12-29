@@ -221,7 +221,7 @@ impl ValidationRule {
         min_row: Option<u32>,
         min_col: Option<u16>,
         delta: i32,
-        del_start: Option<u32>,
+        scope: crate::formula::ShiftScope,
     ) {
         if delta == 0 {
             return;
@@ -250,7 +250,7 @@ impl ValidationRule {
                     min_row,
                     min_col,
                     delta,
-                    del_start,
+                    scope,
                 );
                 *f = if has_eq {
                     shifted

@@ -390,6 +390,7 @@ fn test_macro_recorder_covers_all_major_commands_and_python_script_rendering() {
             Box::new(AddDrawingCommand::new(
                 "Sheet1",
                 DrawingObject {
+                    source: None,
                     id: 0,
                     name: "NoteBox".to_string(),
                     anchor: AnchorKind::Absolute {

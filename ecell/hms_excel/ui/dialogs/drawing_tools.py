@@ -3,9 +3,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -27,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge
-from hms_excel.ui.cell_render_helpers import paint_shape_or_textbox_parity
+from hms_excel.ui import connectors, dml_edit
+from hms_excel.ui.dml_shape import paint_drawing
 from hms_excel.ui.theme import GRID_LINE_COLOR, HEADER_BG_COLOR
 
 SHAPE_PRESET_CHOICES: tuple[tuple[str, str], ...] = (
@@ -49,13 +51,27 @@ SHAPE_PRESET_CHOICES: tuple[tuple[str, str], ...] = (
     ("Text Box", "textbox"),
 )
 
+_LINES: tuple[tuple[str, str], ...] = (
+    ("Line", "line"),
+    ("Line Arrow", "straightConnector1>"),
+    ("Line Arrow: Double", "straightConnector1<>"),
+    ("Connector: Elbow", "bentConnector3"),
+    ("Connector: Elbow Arrow", "bentConnector3>"),
+    ("Connector: Elbow Double-Arrow", "bentConnector3<>"),
+    ("Connector: Curved", "curvedConnector3"),
+    ("Connector: Curved Arrow", "curvedConnector3>"),
+    ("Connector: Curved Double-Arrow", "curvedConnector3<>"),
+)
+
 _SHAPES_GALLERY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "Lines & Rectangles",
         (
-            ("Line", "line"),
+            *_LINES,
             ("Rectangle", "rect"),
             ("Rounded Rectangle", "roundRect"),
+            ("Rectangle: Single Corner Snipped", "snip1Rect"),
+            ("Rectangle: Top Corners Rounded", "round2SameRect"),
             ("Text Box", "textbox"),
         ),
     ),
@@ -64,10 +80,31 @@ _SHAPES_GALLERY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
         (
             ("Oval", "ellipse"),
             ("Triangle", "triangle"),
+            ("Right Triangle", "rtTriangle"),
+            ("Parallelogram", "parallelogram"),
+            ("Trapezoid", "trapezoid"),
             ("Diamond", "diamond"),
-            ("Pentagon", "pentagon"),
+            ("Arrow: Pentagon", "pentagon"),
             ("Hexagon", "hexagon"),
+            ("Octagon", "octagon"),
             ("Plus", "plus"),
+            ("Cylinder", "can"),
+            ("Cube", "cube"),
+            ("Frame", "frame"),
+            ("Circle: Hollow", "donut"),
+            ("Not Allowed Symbol", "noSmoking"),
+            ("Block Arc", "blockArc"),
+            ("Arc", "arc"),
+            ("Heart", "heart"),
+            ("Lightning Bolt", "lightningBolt"),
+            ("Sun", "sun"),
+            ("Moon", "moon"),
+            ("Cloud", "cloud"),
+            ("Smiley Face", "smileyFace"),
+            ("Double Bracket", "bracketPair"),
+            ("Double Brace", "bracePair"),
+            ("Left Brace", "leftBrace"),
+            ("Right Brace", "rightBrace"),
         ),
     ),
     (
@@ -77,32 +114,73 @@ _SHAPES_GALLERY_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = 
             ("Left Arrow", "leftArrow"),
             ("Up Arrow", "upArrow"),
             ("Down Arrow", "downArrow"),
+            ("Left-Right Arrow", "leftRightArrow"),
+            ("Up-Down Arrow", "upDownArrow"),
+            ("Quad Arrow", "quadArrow"),
+            ("Left-Right-Up Arrow", "leftRightUpArrow"),
+            ("Left-Up Arrow", "leftUpArrow"),
+            ("Bent-Up Arrow", "bentUpArrow"),
+            ("Striped Right Arrow", "stripedRightArrow"),
+            ("Notched Right Arrow", "notchedRightArrow"),
+            ("Bent Arrow", "bentArrow"),
+            ("U-Turn Arrow", "uturnArrow"),
+            ("Chevron", "chevron"),
+        ),
+    ),
+    (
+        "Flowchart",
+        (
+            ("Flowchart: Process", "flowChartProcess"),
+            ("Flowchart: Decision", "flowChartDecision"),
+            ("Flowchart: Data", "flowChartInputOutput"),
+            ("Flowchart: Document", "flowChartDocument"),
+            ("Flowchart: Terminator", "flowChartTerminator"),
+            ("Flowchart: Connector", "flowChartConnector"),
+            ("Flowchart: Magnetic Disk", "flowChartMagneticDisk"),
         ),
     ),
     (
         "Stars & Callouts",
         (
+            ("4-Point Star", "star4"),
             ("5-Point Star", "star5"),
+            ("6-Point Star", "star6"),
+            ("8-Point Star", "star8"),
+            ("Explosion", "irregularSeal1"),
+            ("Ribbon: Tilted Up", "ribbon2"),
+            ("Ribbon: Tilted Down", "ribbon"),
+            ("Scroll: Vertical", "verticalScroll"),
+            ("Scroll: Horizontal", "horizontalScroll"),
+            ("Wave", "wave"),
             ("Rectangular Callout", "callout_rect"),
+            ("Rounded Rectangular Callout", "wedgeRoundRectCallout"),
+            ("Oval Callout", "wedgeEllipseCallout"),
+            ("Thought Bubble: Cloud", "cloudCallout"),
+            ("Callout: Line", "borderCallout1"),
+            ("Callout: Bent Line", "borderCallout2"),
         ),
     ),
 )
 
 
 def _make_shape_preview_icon(preset: str, *, size: int = 24) -> QIcon:
-    """Render a crisp HiDPI thumbnail of ``preset`` using ``paint_shape_or_textbox_parity``."""
+    """Render a crisp HiDPI thumbnail of ``preset`` drawn as on the sheet."""
     pm = QPixmap(size * 2, size * 2)
     pm.fill(Qt.GlobalColor.transparent)
     pm.setDevicePixelRatio(2.0)
     painter = QPainter(pm)
     try:
-        drw = {
-            "preset": preset,
-            "kind": "textbox" if preset == "textbox" else "shape",
-            "text": "Aa" if preset == "textbox" else "",
-            "style": {"fill_rgb": 0xD9E1F2, "line_rgb": 0x2F5597, "line_width_pt": 1.3},
-        }
-        paint_shape_or_textbox_parity(painter, drw, QRectF(3.0, 3.0, size - 6.0, size - 6.0), scale=0.8)
+        known, _text, style, xml = dml_edit.new_shape(preset, "Aa" if preset == "textbox" else "", accent=0x5B6B8C)
+        line = known == "line"
+
+        def look(root: Any) -> None:
+            dml_edit.set_line(root, rgb=0x2F5597, width_pt=1.0)
+            if not line:
+                dml_edit.set_fill(root, 0xD9E1F2)
+
+        drw = {"kind": "shape", "preset": known, "text": "", "style": style, "source": dml_edit.edit(xml, look)}
+        inset = 5.0 if line else 3.0
+        paint_drawing(painter, drw, QRectF(inset, inset, size - 2 * inset, size - 2 * inset), pt=0.8, image=lambda _id: None)
     finally:
         painter.end()
     return QIcon(pm)
@@ -112,6 +190,7 @@ def populate_shapes_gallery_menu(
     menu: QMenu,
     *,
     on_pick: Callable[[str, str], None],
+    lines: bool = True,
 ) -> None:
     """Populate a categorized Excel-style visual Shapes gallery ``QMenu``."""
     container = QWidget(menu)
@@ -130,7 +209,7 @@ def populate_shapes_gallery_menu(
         grid = QGridLayout()
         grid.setContentsMargins(2, 0, 2, 0)
         grid.setSpacing(3)
-        for idx, (label, preset) in enumerate(items):
+        for idx, (label, preset) in enumerate(i for i in items if lines or i not in _LINES):
             btn = QToolButton(container)
             btn.setObjectName(f"shape_gallery_{preset}")
             btn.setAutoRaise(True)
@@ -148,7 +227,7 @@ def populate_shapes_gallery_menu(
                 on_pick(p, lbl)
 
             btn.clicked.connect(_triggered)
-            grid.addWidget(btn, idx // 6, idx % 6)
+            grid.addWidget(btn, idx // 9, idx % 9)
         root.addLayout(grid)
 
     wact = QWidgetAction(menu)
@@ -260,7 +339,8 @@ class ShapeEditDialog(QDialog):
 
         st = (self._cur or {}).get("style") or {}
         self._fill_rgb = st.get("fill_rgb")
-        self._line_rgb = st.get("line_rgb")
+        self._line_rgb = st.get("stroke_rgb")
+        self._before = (self._fill_rgb, self._line_rgb)
 
         clr_row = QHBoxLayout()
         self.fill_btn = QPushButton("Fill Color...", self)
@@ -272,14 +352,34 @@ class ShapeEditDialog(QDialog):
         form.addRow("Colors:", clr_row)
 
         self.line_width_spin = QDoubleSpinBox(self)
-        self.line_width_spin.setRange(0.25, 20.0)
-        self.line_width_spin.setValue(float(st.get("line_width_pt") or 1.25))
+        self.line_width_spin.setRange(0.0, 20.0)
+        self.line_width_spin.setValue(float(st.get("stroke_width_pt") or 1.0))
         form.addRow("Line Width (pt):", self.line_width_spin)
 
         self.rot_spin = QDoubleSpinBox(self)
         self.rot_spin.setRange(0.0, 359.9)
         self.rot_spin.setValue(float((self._cur or {}).get("rotation_deg") or 0.0))
         form.addRow("Rotation (deg):", self.rot_spin)
+
+        rect = (self._cur or {}).get("rect") or (0.0, 0.0, 96.0, 96.0)
+        self._box = connectors.upright(tuple(rect), self.rot_spin.value())
+        self.width_spin, self.height_spin = QDoubleSpinBox(self), QDoubleSpinBox(self)
+        for spin, px in ((self.width_spin, self._box[2]), (self.height_spin, self._box[3])):
+            spin.setRange(0.0, 400.0)
+            spin.setDecimals(2)
+            spin.setSuffix(" cm")
+            spin.setValue(px * 2.54 / 96.0)
+        self.keep_ratio = QCheckBox("Lock aspect ratio", self)
+        self.keep_ratio.setChecked((self._cur or {}).get("kind") == "picture")
+        self.width_spin.valueChanged.connect(lambda cm: self._follow_ratio(self.height_spin, cm, self._box[2], self._box[3]))
+        self.height_spin.valueChanged.connect(lambda cm: self._follow_ratio(self.width_spin, cm, self._box[3], self._box[2]))
+        form.addRow("Width:", self.width_spin)
+        form.addRow("Height:", self.height_spin)
+        form.addRow("", self.keep_ratio)
+        self._start = self._values()
+        if (self._cur or {}).get("kind") == "picture":
+            for field in (self.text_edit, self.preset_combo):
+                form.setRowVisible(field, False)
         root.addLayout(form)
 
         buttons = QDialogButtonBox(
@@ -290,6 +390,20 @@ class ShapeEditDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
+
+    def _values(self) -> dict[str, Any]:
+        return {
+            "text": self.text_edit.toPlainText(),
+            "preset": str(self.preset_combo.currentData()),
+            "rotation_deg": self.rot_spin.value(),
+            "size": (self.width_spin.value(), self.height_spin.value()),
+            "stroke_width_pt": self.line_width_spin.value(),
+        }
+
+    def _follow_ratio(self, other: QDoubleSpinBox, cm: float, own_px: float, other_px: float) -> None:
+        if self.keep_ratio.isChecked() and own_px > 0:
+            with QSignalBlocker(other):
+                other.setValue(cm * other_px / own_px)
 
     def _pick_fill(self) -> None:
         base = self._fill_rgb if self._fill_rgb is not None else 0x4472C4
@@ -305,19 +419,33 @@ class ShapeEditDialog(QDialog):
 
     def accept(self) -> None:
         try:
-            style: dict[str, Any] = {"line_width_pt": self.line_width_spin.value()}
-            if self._fill_rgb is not None:
-                style["fill_rgb"] = self._fill_rgb
-            if self._line_rgb is not None:
-                style["line_rgb"] = self._line_rgb
-            self._bridge.update_drawing(
-                self._drawing_id,
-                sheet=self._sheet,
-                text=self.text_edit.toPlainText(),
-                preset=str(self.preset_combo.currentData()),
-                rotation_deg=self.rot_spin.value(),
-                style=style,
-            )
+            # Only what was changed here: the rest stays as the file has it.
+            now = self._values()
+            changes: dict[str, Any] = {
+                key: now[key] for key in ("text", "preset", "rotation_deg") if now[key] != self._start[key]
+            }
+            style: dict[str, Any] = {}
+            if now["stroke_width_pt"] != self._start["stroke_width_pt"]:
+                style["stroke_width_pt"] = now["stroke_width_pt"]
+            for key, rgb, before in zip(("fill_rgb", "stroke_rgb"), (self._fill_rgb, self._line_rgb), self._before):
+                if rgb != before:
+                    style[key] = rgb
+            if style and (self._cur or {}).get("kind") == "picture":
+                xml = dml_edit.xml_of(self._cur or {})
+                if xml:
+                    changes["source_xml"] = dml_edit.follow_fields(xml, text=None, preset=None, style=style)
+            elif style:
+                changes["style"] = style
+            if now["size"] != self._start["size"] or "rotation_deg" in changes:
+                w, h = (cm * 96.0 / 2.54 for cm in now["size"])
+                if now["size"] == self._start["size"]:
+                    w, h = self._box[2:]
+                turned = connectors.upright((self._box[0], self._box[1], w, h), now["rotation_deg"])
+                changes.update(x=max(0.0, turned[0]), y=max(0.0, turned[1]), width=turned[2], height=turned[3])
+            if changes:
+                with self._bridge.undo_group("Format Object"):
+                    self._bridge.update_drawing(self._drawing_id, sheet=self._sheet, **changes)
+                    connectors.follow(self._bridge, [self._drawing_id], sheet=self._sheet)
         except Exception as exc:
             QMessageBox.warning(self, "Shape Edit Error", str(exc))
             return

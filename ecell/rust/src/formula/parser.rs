@@ -268,6 +268,26 @@ struct ShiftTargetCtx<'a> {
     formula_sheet: &'a str,
     target_sheet: &'a str,
     del_start: Option<u32>,
+    band: Option<(u32, u32)>,
+}
+
+/// Which references a structural shift changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShiftScope {
+    /// First row or column taken away when something is deleted.
+    pub del_start: Option<u32>,
+    /// Only these columns (rows, when cells go sideways) are shifted. A reference follows when all
+    /// of it lies in there, as in Excel.
+    pub band: Option<(u32, u32)>,
+}
+
+impl From<Option<u32>> for ShiftScope {
+    fn from(del_start: Option<u32>) -> Self {
+        Self {
+            del_start,
+            band: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -331,11 +351,12 @@ pub fn shift_formula_structural(
     min_row: Option<u32>,
     min_col: Option<u16>,
     delta: i32,
-    del_start: Option<u32>,
+    scope: impl Into<ShiftScope>,
 ) -> String {
     if delta == 0 {
         return formula.to_string();
     }
+    let ShiftScope { del_start, band } = scope.into();
     let (dr, dc) = if min_row.is_some() {
         (delta, 0)
     } else if min_col.is_some() {
@@ -356,6 +377,7 @@ pub fn shift_formula_structural(
                 formula_sheet,
                 target_sheet,
                 del_start,
+                band,
             }),
         },
     )
@@ -484,12 +506,30 @@ fn shift_range_axis_u32(spec: AxisShiftSpec) -> Option<(u32, u32)> {
     Some((shift_single(a1, abs1)?, shift_single(a2, abs2)?))
 }
 
+/// True when the reference lies in the columns (or rows) whose cells are shifted.
+fn is_in_band(c1: RefCoord, c2: RefCoord, opts: ShiftAxisOpts<'_>) -> bool {
+    let Some((lo, hi)) = opts.target.and_then(|t| t.band) else {
+        return true;
+    };
+    let across = |c: RefCoord| {
+        if opts.min_row.is_some() {
+            c.col as u32
+        } else {
+            c.row
+        }
+    };
+    (lo..=hi).contains(&across(c1)) && (lo..=hi).contains(&across(c2))
+}
+
 fn shift_ref_coord_with_opts(
     coord: RefCoord,
     dr: i32,
     dc: i32,
     opts: ShiftAxisOpts<'_>,
 ) -> Option<RefCoord> {
+    if !is_in_band(coord, coord, opts) {
+        return Some(coord);
+    }
     let del_row = if opts.min_row.is_some() {
         opts.target.and_then(|t| t.del_start)
     } else {
@@ -531,6 +571,9 @@ fn shift_range_coords_with_opts(
     dc: i32,
     opts: ShiftAxisOpts<'_>,
 ) -> Option<(RefCoord, RefCoord)> {
+    if !is_in_band(c1, c2, opts) {
+        return Some((c1, c2));
+    }
     let del_row = if opts.min_row.is_some() {
         opts.target.and_then(|t| t.del_start)
     } else {
@@ -772,6 +815,10 @@ fn shift_formula_impl(formula: &str, dr: i32, dc: i32, opts: ShiftAxisOpts<'_>) 
                 parse_col_token(&tokens[ref_idx]),
                 parse_col_token(&tokens[rhs_idx]),
             ) {
+                if opts.target.is_some_and(|t| t.band.is_some()) {
+                    idx = rhs_idx + 1;
+                    continue;
+                }
                 // Ensure rhs isn't followed by `(` or `!`
                 let rhs_next = next_non_ws(&tokens, rhs_idx + 1);
                 let rhs_is_plain = !rhs_next
@@ -834,6 +881,10 @@ fn shift_formula_impl(formula: &str, dr: i32, dc: i32, opts: ShiftAxisOpts<'_>) 
                 parse_row_token(&tokens[ref_idx]),
                 parse_row_token(&tokens[rhs_idx]),
             ) {
+                if opts.target.is_some_and(|t| t.band.is_some()) {
+                    idx = rhs_idx + 1;
+                    continue;
+                }
                 let replace_start = if has_sheet_prefix {
                     prefix_start
                 } else {

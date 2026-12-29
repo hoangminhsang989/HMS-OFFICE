@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hms_excel.i18n import tr
+from hms_excel.ui import localize
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -89,7 +91,7 @@ class PasteSpecialDialog(QDialog):
         self._op_radios: dict[str, QRadioButton] = {}
         for key, label in (
             ("none", "None"),
-            ("add", "Add"),
+            ("add", tr("Cộng", "Add", "더하기") if localize.enabled else "Add"),
             ("subtract", "Subtract"),
             ("multiply", "Multiply"),
             ("divide", "Divide"),

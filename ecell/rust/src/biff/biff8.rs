@@ -16,11 +16,11 @@ use super::{
     resolve_indexed_color, resolve_loaded_style_id, sanitize_margins,
 };
 use crate::grid::{
-    AlignmentStyle, BorderEdge, BordersStyle, CalcMode, CellComment, CellCoord, CellHyperlink,
-    CellRecord, CellStyle, CellValue, DefinedName, FileSharingSpec, FillStyle, FontStyle,
-    GridError, HorizontalAlign, PageOrientation, PageSetupSpec, PaperSize, PasswordVerifier,
-    PrintOrder, ProtectionStyle, SheetProtection, SheetVisibility, StoredValue, UnderlineStyle,
-    VerticalAlign, WindowViewMode, Workbook, WorkbookProtection, Worksheet,
+    AlignmentStyle, ArrayExtent, BorderEdge, BordersStyle, CalcMode, CellComment, CellCoord,
+    CellHyperlink, CellRecord, CellStyle, CellValue, DefinedName, FileSharingSpec, FillStyle,
+    FontStyle, GridError, HorizontalAlign, PageOrientation, PageSetupSpec, PaperSize,
+    PasswordVerifier, PrintOrder, ProtectionStyle, SheetProtection, SheetVisibility, StoredValue,
+    UnderlineStyle, VerticalAlign, WindowViewMode, Workbook, WorkbookProtection, Worksheet,
 };
 use crate::ooxml::theme::{
     ColorSpec, IndexedPalette, RawColorSpec, ThemePalette, DEFAULT_INDEXED_COLORS,
@@ -1816,6 +1816,8 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
         ws.set_visibility(bs.visibility);
         let default_style_id = *xf_style_ids.first().unwrap_or(&0);
         let _ = ws.set_default_style_id(default_style_id);
+        let normal = &wb.styles().get(default_style_id).font;
+        let digit_px = crate::grid::screen_digit_px(&normal.name, normal.size);
 
         let mut def_row_height_pt = 15.0f64;
         let mut ps = PageSetupSpec::default();
@@ -1897,7 +1899,10 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                     let cstyle = xf_style_ids.get(ixfe as usize).copied();
                     for col in c0..=c1.min(MAX_COLS - 1) {
                         if width_chars > 0.0 {
-                            let _ = ws.set_col_width(col, Some(ooxml_col_width_to_px(width_chars)));
+                            let _ = ws.set_col_width(
+                                col,
+                                Some(ooxml_col_width_to_px(width_chars, digit_px)),
+                            );
                         }
                         if hidden {
                             let _ = ws.set_col_hidden(col, true);
@@ -2128,6 +2133,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                                     value: StoredValue::SharedText(sid),
                                     formula,
                                     style_id,
+                                    array: Default::default(),
                                 }),
                             );
                         }
@@ -2495,6 +2501,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                 base_col: pf.coord.col,
                 codepage,
             };
+            let mut extent = ArrayExtent::default();
             let formula_opt = match decompile_rpn(&ctx, &pf.rgce, &pf.extra) {
                 Ok(DecompiledRpn::Formula(f)) => Some(f),
                 Ok(DecompiledRpn::SharedMaster { base_row, base_col }) => {
@@ -2508,6 +2515,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                         }
                         let (rows, cols) = (last.row - first.row + 1, last.col - first.col + 1);
                         ws.register_spill_metadata(first, rows, cols);
+                        extent = ArrayExtent::new(rows, cols).unwrap_or_default();
                     }
                     let shr = shrfmlas.get(&(base_row, base_col)).or_else(|| {
                         shrfmla_ranges.iter().find_map(|((r0, r1, c0, c1), s)| {
@@ -2547,6 +2555,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
                             value,
                             formula: Some(f.clone()),
                             style_id,
+                            array: extent,
                         }),
                     );
                     all_formulas.push((bs.name.clone(), pf.coord, f));
@@ -2602,7 +2611,7 @@ pub fn read_xls_bytes(bytes: &[u8], password: Option<&str>) -> Result<Workbook, 
             Some(crate::ooxml::row_height_pt_to_px(def_row_height_pt)),
             None,
         );
-        ws.set_normal_cell(default_style_id, col_px, row_px);
+        ws.set_normal_cell(default_style_id, digit_px, col_px, row_px);
         sheets.push(ws);
     }
 
@@ -2632,6 +2641,7 @@ fn set_biff8_cell(
             value,
             formula: None,
             style_id: resolved,
+            array: Default::default(),
         }),
     );
 }

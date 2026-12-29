@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import coord_to_a1
+from hms_excel.ui.localize import CHOICES
 from hms_excel.security import (
     inspect_workbook_state,
     list_store_certificates,
@@ -327,6 +328,7 @@ class AccessibilityCheckerDialog(QDialog):
         self.summary_label = QLabel("", self)
         root.addWidget(self.summary_label)
         self.findings_list = QListWidget(self)
+        self.findings_list.setProperty(CHOICES, True)
         root.addWidget(self.findings_list, 1)
 
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, Qt.Orientation.Horizontal, self)

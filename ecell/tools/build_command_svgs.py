@@ -429,6 +429,67 @@ _INSERT_CHARTS: dict[str, str] = {
         '<rect x="13.1" y="8" width="2.6" height="3.8" fill="{{ACCENT}}"/>'
         '<rect x="16.9" y="8" width="2.6" height="3.8" fill="{{ACCENT}}"/>'
     ),
+    "shape_fill": _wrap(
+        '<path d="M5 11.5 L12 4.5 L18.5 11 L11.5 18 Z" fill="{{TINT}}" stroke="{{FG}}" stroke-width="1.5" stroke-linejoin="round"/>'
+        '<path d="M6 11.5 L17.8 11.5 L11.5 17.3 Z" fill="{{ACCENT}}"/>'
+        '<path d="M20 14 C21.6 16.4 21.6 18.6 20 18.6 C18.4 18.6 18.4 16.4 20 14 Z" fill="{{BLUE}}"/>'
+        '<rect x="3" y="20" width="18" height="2.6" rx="0.6" fill="{{ACCENT}}"/>'
+    ),
+    "shape_outline": _wrap(
+        '<rect x="3.5" y="6" width="12" height="11" rx="1.6" fill="{{SURFACE}}" stroke="{{ACCENT}}" stroke-width="2.2"/>'
+        '<path d="M11.5 14.5 L18.8 4.6 L21.4 6.6 L14 16.2 L10.9 17.2 Z" fill="{{GOLD}}" stroke="{{FG}}" stroke-width="1.2" stroke-linejoin="round"/>'
+        '<rect x="3" y="20" width="18" height="2.6" rx="0.6" fill="{{ACCENT}}"/>'
+    ),
+    "shape_effects": _wrap(
+        '<rect x="7.5" y="8" width="13" height="12" rx="2.4" fill="{{MUTED}}" opacity="0.45"/>'
+        '<rect x="4" y="4.5" width="13" height="12" rx="2.4" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.6"/>'
+        '<path d="M10.5 7 L11.6 9.6 L14.2 10.5 L11.6 11.4 L10.5 14 L9.4 11.4 L6.8 10.5 L9.4 9.6 Z" fill="{{GOLD}}"/>'
+    ),
+    "pic_corrections": _wrap(
+        '<circle cx="12" cy="12" r="4.6" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.5"/>'
+        '<path d="M12 7.4 A4.6 4.6 0 0 1 12 16.6 Z" fill="{{ACCENT}}"/>'
+        '<path d="M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7 7 M17 17 L18.7 18.7 M18.7 5.3 L17 7 M7 17 L5.3 18.7" stroke="{{GOLD}}" stroke-width="1.7" stroke-linecap="round"/>'
+    ),
+    "pic_recolor": _wrap(
+        '<rect x="3" y="5" width="18" height="14" rx="1.8" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.4"/>'
+        '<path d="M4 17.5 L9 11 L12 14.4 V17.5 Z" fill="{{MUTED}}"/>'
+        '<path d="M12 14.4 L12.5 15 L15 12.5 L20 17.5 H12 Z" fill="{{ACCENT}}"/>'
+        '<circle cx="16.5" cy="8.8" r="1.7" fill="{{GOLD}}"/>'
+        '<line x1="12" y1="5" x2="12" y2="19" stroke="{{DANGER}}" stroke-width="1.4"/>'
+    ),
+    "pic_transparency": _wrap(
+        '<rect x="3" y="5" width="18" height="14" rx="1.8" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.4"/>'
+        '<path d="M4 6 H8 V10 H4 Z M12 6 H16 V10 H12 Z M8 10 H12 V14 H8 Z M16 10 H20 V14 H16 Z M4 14 H8 V18 H4 Z M12 14 H16 V18 H12 Z" fill="{{MUTED}}" opacity="0.6"/>'
+        '<path d="M4 18 L20 6 V18 Z" fill="{{ACCENT}}" opacity="0.75"/>'
+    ),
+    "pic_crop": _wrap(
+        '<path d="M7 2.5 V17 H21.5" fill="none" stroke="{{FG}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M2.5 7 H17 V21.5" fill="none" stroke="{{ACCENT}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<path d="M8.5 15.5 L11.5 11.5 L13.5 13.5 L15.5 11.8 V15.5 Z" fill="{{BLUE}}"/>'
+    ),
+    "pic_reset": _wrap(
+        '<rect x="3" y="5" width="18" height="14" rx="1.8" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.4"/>'
+        '<path d="M4 17.5 L9 11 L12.5 15 L15 12.5 L20 17.5 Z" fill="{{ACCENT}}"/>'
+        '<circle cx="17.5" cy="17.5" r="5" fill="{{SURFACE}}" stroke="{{BLUE}}" stroke-width="1.3"/>'
+        '<path d="M15.2 17.8 A2.4 2.4 0 1 0 16.2 15.6 M16.6 14 L15.7 15.9 L17.6 16.7" fill="none" stroke="{{BLUE}}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "rotate_obj": _wrap(
+        '<rect x="3.5" y="11" width="11" height="9.5" rx="1.6" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.6"/>'
+        '<path d="M8 6.5 C13 3 19.5 5.5 19.5 13" fill="none" stroke="{{BLUE}}" stroke-width="1.8" stroke-linecap="round"/>'
+        '<path d="M16.8 11.5 L19.5 14.6 L22 11.5" fill="none" stroke="{{BLUE}}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
+    "snap_obj": _wrap(
+        '<line x1="5" y1="2.5" x2="5" y2="21.5" stroke="{{DANGER}}" stroke-width="1.5" stroke-dasharray="2.6 1.8"/>'
+        '<rect x="5" y="4" width="9" height="6" rx="1" fill="{{SURFACE}}" stroke="{{FG}}" stroke-width="1.4"/>'
+        '<rect x="5" y="14" width="14.5" height="6" rx="1" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.6"/>'
+        '<circle cx="14" cy="7" r="1.8" fill="{{BLUE}}"/>'
+        '<circle cx="19.5" cy="17" r="1.8" fill="{{BLUE}}"/>'
+    ),
+    "format_obj": _wrap(
+        '<rect x="6.5" y="6.5" width="14" height="11" rx="1.6" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.6"/>'
+        '<path d="M6.5 3 H20.5 M6.5 1.8 V4.2 M20.5 1.8 V4.2 M3 6.5 V17.5 M1.8 6.5 H4.2 M1.8 17.5 H4.2" fill="none" stroke="{{BLUE}}" stroke-width="1.4" stroke-linecap="round"/>'
+        '<path d="M10 14.5 L13.5 9 L17 14.5 M11.2 12.8 H15.8" fill="none" stroke="{{FG}}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+    ),
     "bring_front": _wrap(
         '<rect x="9.5" y="9.5" width="11" height="11" rx="2" fill="{{SURFACE}}" stroke="{{MUTED}}" stroke-width="1.4"/>'
         '<rect x="3.5" y="3.5" width="12.5" height="12.5" rx="2" fill="{{TINT}}" stroke="{{ACCENT}}" stroke-width="1.7"/>'
@@ -977,7 +1038,7 @@ def build_command_svgs(repo_root: Path | None = None) -> list[Path]:
         assert "<text" not in svg_txt.lower(), key
         ET.fromstring(svg_txt)
         p = out_dir / f"{key}.svg"
-        p.write_text(svg_txt, encoding="utf-8")
+        p.write_text(svg_txt, encoding="utf-8", newline="\n")
         written.append(p)
     return written
 

@@ -4082,10 +4082,10 @@ class PPointMainWindow(PPointExtras, OfficeAppMainWindow):
         if target is None or target.get("kind") != "image":
             return {}
         target["lock_aspect_ratio"] = bool(lock_aspect_ratio)
-        target["crop_left"] = round(max(0.0, min(0.49, float(crop_left))), 6)
-        target["crop_top"] = round(max(0.0, min(0.49, float(crop_top))), 6)
-        target["crop_right"] = round(max(0.0, min(0.49, float(crop_right))), 6)
-        target["crop_bottom"] = round(max(0.0, min(0.49, float(crop_bottom))), 6)
+        target["crop_left"] = round(max(0.0, min(0.99, float(crop_left))), 6)
+        target["crop_top"] = round(max(0.0, min(0.99, float(crop_top))), 6)
+        target["crop_right"] = round(max(0.0, min(0.99, float(crop_right))), 6)
+        target["crop_bottom"] = round(max(0.0, min(0.99, float(crop_bottom))), 6)
         self.set_dirty(True)
         self._refresh_all()
         return {

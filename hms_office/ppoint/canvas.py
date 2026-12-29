@@ -45,8 +45,13 @@ from PySide6.QtWidgets import (
 )
 
 import hms_office_core
+from hms_office.common.box_drag import PULL_PX, START_PX, TURN_GAP_PX, BoxDrag, around, cursor_of, handle_at, inside, middle_of, turn_handle, turned
 from hms_office.common.i18n import get_suite_language, tr
+from hms_office.common.picture_look import with_look
 from hms_office.common.printing import DrawnPages, PrintJob, PrintPages, inside_margins
+from hms_office.common.snapping import Guide, Page, nearest_point, paint_guides, paint_points, snap_move
+from hms_office.common.soft_effects import effects_of, paint_effects
+from hms_office.ppoint.connect import distance, ends_of, follow, is_line, rect_of, set_ends, sites_of, turn_of
 from hms_office.ppoint.slide_look import (
     Paragraph,
     Run,
@@ -167,121 +172,6 @@ def _format_auto_num_prefix(seq_n: int, num_type: str) -> str:
     return f"{seq_n}."
 
 
-def _box_blur_rgba(buf: bytearray, w: int, h: int, radius: int) -> bytearray:
-    """Fast 2-pass separable box blur for PowerPoint 16 <a:blur rad='...'/> artistic blur."""
-    if radius <= 0 or w < 3 or h < 3:
-        return buf
-    r = min(radius, max(1, min(w, h) // 4))
-    tmp = bytearray(len(buf))
-    out = bytearray(len(buf))
-    win = 2 * r + 1
-    for y in range(h):
-        row_off = y * w * 4
-        for c in range(4):
-            acc = 0
-            for dx in range(-r, r + 1):
-                sx = max(0, min(w - 1, dx))
-                acc += buf[row_off + sx * 4 + c]
-            for x in range(w):
-                tmp[row_off + x * 4 + c] = acc // win
-                x_out = max(0, x - r)
-                x_in = min(w - 1, x + r + 1)
-                acc += buf[row_off + x_in * 4 + c] - buf[row_off + x_out * 4 + c]
-    for x in range(w):
-        col_off = x * 4
-        for c in range(4):
-            acc = 0
-            for dy in range(-r, r + 1):
-                sy = max(0, min(h - 1, dy))
-                acc += tmp[sy * w * 4 + col_off + c]
-            for y in range(h):
-                out[y * w * 4 + col_off + c] = acc // win
-                y_out = max(0, y - r)
-                y_in = min(h - 1, y + r + 1)
-                acc += tmp[y_in * w * 4 + col_off + c] - tmp[y_out * w * 4 + col_off + c]
-    return out
-
-
-def _apply_image_color_effects(im: QImage, el: dict[str, Any]) -> QImage:
-    """Apply PowerPoint 16 DrawingML blip effects (<a:alphaModFix>, <a:clrChange>, <a:duotone>, <a:blur>, <a:grayscl>, <a:biLevel>, <a:lum>)."""
-    gray = bool(el.get("img_grayscale", False))
-    bilevel = max(0, min(100, int(el.get("img_bilevel_thresh") or 0)))
-    bright = max(-100, min(100, int(el.get("img_brightness_pct") or 0)))
-    contrast = max(-100, min(100, int(el.get("img_contrast_pct") or 0)))
-    blur_pt = max(0.0, float(el.get("img_blur_pt", 0.0) or 0.0))
-    alpha_pct = float(el.get("img_alpha_pct", 0.0) or 0.0)
-    has_alpha = 0.5 <= alpha_pct < 99.95
-    tc_raw = str(el.get("img_transparent_color") or "").strip()
-    tc_rgb: tuple[int, int, int] | None = None
-    if tc_raw:
-        tc_c = QColor(tc_raw if tc_raw.startswith("#") else f"#{tc_raw}")
-        if tc_c.isValid():
-            tc_rgb = (tc_c.red(), tc_c.green(), tc_c.blue())
-    cr_from_s = str(el.get("img_clr_repl_from") or "").strip()
-    cr_to_s = str(el.get("img_clr_repl_to") or "").strip()
-    cr_pair: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None
-    if cr_from_s and cr_to_s:
-        c_fr = QColor(cr_from_s if cr_from_s.startswith("#") else f"#{cr_from_s}")
-        c_to = QColor(cr_to_s if cr_to_s.startswith("#") else f"#{cr_to_s}")
-        if c_fr.isValid() and c_to.isValid():
-            cr_pair = ((c_fr.red(), c_fr.green(), c_fr.blue()), (c_to.red(), c_to.green(), c_to.blue()))
-    dt_dark_s = str(el.get("img_duotone_dark") or "").strip()
-    dt_light_s = str(el.get("img_duotone_light") or "").strip()
-    dt_pair: tuple[tuple[int, int, int], tuple[int, int, int]] | None = None
-    if dt_dark_s and dt_light_s:
-        c_dk = QColor(dt_dark_s if dt_dark_s.startswith("#") else f"#{dt_dark_s}")
-        c_lt = QColor(dt_light_s if dt_light_s.startswith("#") else f"#{dt_light_s}")
-        if c_dk.isValid() and c_lt.isValid():
-            dt_pair = ((c_dk.red(), c_dk.green(), c_dk.blue()), (c_lt.red(), c_lt.green(), c_lt.blue()))
-    if not (gray or bilevel > 0 or bright != 0 or contrast != 0 or tc_rgb is not None or cr_pair is not None or dt_pair is not None or blur_pt > 0.05 or has_alpha):
-        return im
-    rgba = im.convertToFormat(QImage.Format.Format_RGBA8888)
-    w_im, h_im = rgba.width(), rgba.height()
-    if w_im <= 0 or h_im <= 0:
-        return im
-    ptr = rgba.constBits()
-    nbytes = w_im * h_im * 4
-    buf = bytearray(ptr[:nbytes])
-    b_off = bright * 2.55
-    c_fac = max(0.05, 1.0 + contrast / 100.0)
-    lut = [max(0, min(255, int(round((v - 128.0) * c_fac + 128.0 + b_off)))) for v in range(256)]
-    thr = int(round(bilevel * 2.55))
-    has_lum = bright != 0 or contrast != 0
-    alpha_scale = max(0.01, min(1.0, alpha_pct / 100.0)) if has_alpha else 1.0
-    for idx in range(0, nbytes, 4):
-        r0, g0, b0 = buf[idx], buf[idx + 1], buf[idx + 2]
-        if tc_rgb is not None and abs(r0 - tc_rgb[0]) <= 24 and abs(g0 - tc_rgb[1]) <= 24 and abs(b0 - tc_rgb[2]) <= 24:
-            buf[idx + 3] = 0
-            continue
-        r, g, b = r0, g0, b0
-        if cr_pair is not None:
-            fr_c, to_c = cr_pair
-            if abs(r - fr_c[0]) <= 28 and abs(g - fr_c[1]) <= 28 and abs(b - fr_c[2]) <= 28:
-                r, g, b = to_c
-        if has_lum:
-            r, g, b = lut[r], lut[g], lut[b]
-        if dt_pair is not None:
-            lum = (77 * r + 150 * g + 29 * b) >> 8
-            t = lum / 255.0
-            dk, lt = dt_pair
-            buf[idx] = max(0, min(255, int(round(dk[0] + (lt[0] - dk[0]) * t))))
-            buf[idx + 1] = max(0, min(255, int(round(dk[1] + (lt[1] - dk[1]) * t))))
-            buf[idx + 2] = max(0, min(255, int(round(dk[2] + (lt[2] - dk[2]) * t))))
-        elif gray or bilevel > 0:
-            lum = (77 * r + 150 * g + 29 * b) >> 8
-            if bilevel > 0:
-                lum = 255 if lum >= thr else 0
-            buf[idx] = buf[idx + 1] = buf[idx + 2] = lum
-        else:
-            buf[idx], buf[idx + 1], buf[idx + 2] = r, g, b
-        if has_alpha:
-            buf[idx + 3] = max(0, min(255, int(round(buf[idx + 3] * alpha_scale))))
-    if blur_pt > 0.05:
-        rad_px = max(1, min(6, int(round(blur_pt * 0.65))))
-        buf = _box_blur_rgba(buf, w_im, h_im, rad_px)
-    return QImage(bytes(buf), w_im, h_im, w_im * 4, QImage.Format.Format_RGBA8888).copy()
-
-
 def _make_stroke_pen(
     stroke: str,
     stroke_pt: float,
@@ -318,6 +208,39 @@ def _make_stroke_pen(
     return pen
 
 
+def _neck(rect: QRectF) -> float:
+    """Where the head of a ``rightArrow`` begins."""
+    return rect.right() - min(rect.width(), rect.height()) * 0.5
+
+
+# Room for words within a shape: left, top, right and bottom as parts of its box
+_ROOM = {
+    "ellipse": (0.14645, 0.14645, 0.85355, 0.85355),
+    "triangle": (0.25, 0.5, 0.75, 1.0),
+    "diamond": (0.25, 0.25, 0.75, 0.75),
+    "star5": (0.30902, 0.38196, 0.69098, 0.76393),
+}
+
+
+def _room(kind: str, rect: QRectF) -> QRectF:
+    if kind == "rightArrow":
+        return QRectF(rect.x(), rect.y() + rect.height() * 0.25, rect.width() - min(rect.width(), rect.height()) * 0.25, rect.height() * 0.5)
+    left, top, right, bottom = _ROOM.get(kind, (0.0, 0.0, 1.0, 1.0))
+    return QRectF(QPointF(rect.x() + rect.width() * left, rect.y() + rect.height() * top), QPointF(rect.x() + rect.width() * right, rect.y() + rect.height() * bottom))
+
+
+def _star(rect: QRectF) -> QPolygonF:
+    """Star with five points that fills ``rect``, as the ``star5`` of the file format does."""
+    half_w, half_h = rect.width() * 0.5 * 1.05146, rect.height() * 0.5 * 1.10557
+    cx, cy = rect.center().x(), rect.y() + half_h
+    points = []
+    for k in range(10):
+        part = 1.0 if k % 2 == 0 else 0.38196
+        ang = -pi / 2 + k * pi / 5
+        points.append(QPointF(cx + half_w * part * cos(ang), cy + half_h * part * sin(ang)))
+    return QPolygonF(points)
+
+
 def _build_shape_clip_path(kind: str, rect: QRectF, el: dict[str, Any]) -> QPainterPath:
     """Build exact QPainterPath for a PowerPoint shape for clipped pattern fills & inner shadows."""
     path = QPainterPath()
@@ -341,22 +264,15 @@ def _build_shape_clip_path(kind: str, rect: QRectF, el: dict[str, Any]) -> QPain
     elif kind == "rightArrow":
         path.addPolygon(
             QPolygonF([
-                QPointF(x, y + h * 0.25), QPointF(x + w * 0.65, y + h * 0.25),
-                QPointF(x + w * 0.65, y), QPointF(x + w, y + h * 0.5),
-                QPointF(x + w * 0.65, y + h), QPointF(x + w * 0.65, y + h * 0.75),
+                QPointF(x, y + h * 0.25), QPointF(_neck(rect), y + h * 0.25),
+                QPointF(_neck(rect), y), QPointF(x + w, y + h * 0.5),
+                QPointF(_neck(rect), y + h), QPointF(_neck(rect), y + h * 0.75),
                 QPointF(x, y + h * 0.75),
             ])
         )
         path.closeSubpath()
     elif kind == "star5":
-        pts = []
-        cx, cy = x + w * 0.5, y + h * 0.5
-        r_out, r_in = min(w, h) * 0.5, min(w, h) * 0.22
-        for k in range(10):
-            ang = -pi / 2 + k * pi / 5
-            rad = r_out if k % 2 == 0 else r_in
-            pts.append(QPointF(cx + rad * cos(ang), cy + rad * sin(ang)))
-        path.addPolygon(QPolygonF(pts))
+        path.addPolygon(_star(rect))
         path.closeSubpath()
     else:
         path.addRect(rect)
@@ -567,6 +483,10 @@ def _rich_run(p: QPainter, run: dict[str, Any], el: dict[str, Any], fonts: Seque
     )
 
 
+_NO_EFFECTS = {"shadow": False, "preset_shadow": "", "glow_color": "", "glow_radius_pt": 0.0, "soft_edge_pt": 0.0, "reflection": False}
+_KEPT_WHEN_PAINTED = {"id", "x_pt", "y_pt", "w_pt", "h_pt", "rotation_deg", "hyperlink", "click_action", "animation", "animation_motion_path", "lock_aspect_ratio"}
+
+
 def paint_slide(
     p: QPainter,
     target_rect: QRectF,
@@ -741,169 +661,27 @@ def paint_slide(
             if dash_str == "dash"
             else (Qt.PenStyle.DotLine if dash_str == "dot" else Qt.PenStyle.SolidLine)
         )
-        has_shadow = bool(el.get("shadow", False))
-        prst_shdw = str(el.get("preset_shadow") or "").strip()
-        prst_shdw_col = str(el.get("preset_shadow_color") or "").strip()
-        glow_col_s = str(el.get("glow_color") or "").strip()
-        glow_rad_pt = float(el.get("glow_radius_pt", 0.0) or 0.0)
-        soft_edge_pt = float(el.get("soft_edge_pt", 0.0) or 0.0)
-        has_reflection = bool(el.get("reflection", False))
+        effects = effects_of(el, rot_deg) if kind not in ("table", "chart") else None
+        if effects:
+            # The object alone, straight and without effects; the painter is turned already.
+            plain = {**el, **_NO_EFFECTS, "rotation_deg": 0.0}
+
+            def draw_plain(q: QPainter, plain: dict[str, Any] = plain) -> None:
+                paint_slide(q, QRectF(0, 0, slide_w, slide_h), {"elements": [plain]}, slide_w, slide_h, media, slide_number=slide_number, elements_only=True, looks=looks)
+
+            if paint_effects(p, rect, draw_plain, effects):
+                # Painted with its soft edges; what follows adds the handles and signs only.
+                kind = "textbox"
+                fill = stroke = ""
+                flip_h = flip_v = False
+                el = {k: v for k, v in el.items() if k in _KEPT_WHEN_PAINTED}
+            else:
+                el = {**el, **_NO_EFFECTS}
         if (flip_h or flip_v) and kind not in ("table", "chart"):
             p.save()
             p.translate(cx_el, cy_el)
             p.scale(-1.0 if flip_h else 1.0, -1.0 if flip_v else 1.0)
             p.translate(-cx_el, -cy_el)
-        if glow_col_s and glow_rad_pt > 0.2 and kind not in ("image", "table", "line", "chart"):
-            gc_base = QColor(glow_col_s)
-            if gc_base.isValid():
-                p.setPen(Qt.PenStyle.NoPen)
-                for step in (3, 2, 1):
-                    pad = glow_rad_pt * (step / 2.2)
-                    grect = rect.adjusted(-pad, -pad, pad, pad)
-                    gc = QColor(gc_base)
-                    gc.setAlpha(int(26 * (4 - step)))
-                    p.setBrush(gc)
-                    if kind == "ellipse":
-                        p.drawEllipse(grect)
-                    elif kind == "roundRect":
-                        cr_pct = float(el.get("corner_radius_pct", 0.0) or 0.0)
-                        cr_rad = (min(w, h) * max(0.0, min(50.0, cr_pct)) / 100.0) if cr_pct > 0.05 else 12.0
-                        p.drawRoundedRect(grect, cr_rad + pad * 0.5, cr_rad + pad * 0.5)
-                    else:
-                        p.drawRect(grect)
-        if has_reflection and kind not in ("image", "table", "line", "chart") and fill:
-            rf_h = min(h * 0.42, 46.0)
-            rgrad = QLinearGradient(x, y + h + 2.0, x, y + h + 2.0 + rf_h)
-            rc0 = QColor(fill)
-            rc0.setAlpha(82)
-            rc1 = QColor(fill)
-            rc1.setAlpha(0)
-            rgrad.setColorAt(0.0, rc0)
-            rgrad.setColorAt(1.0, rc1)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(rgrad)
-            rf_rect = QRectF(x, y + h + 2.0, w, rf_h)
-            if kind == "roundRect":
-                p.drawRoundedRect(rf_rect, 10.0, 10.0)
-            elif kind == "ellipse":
-                p.drawEllipse(rf_rect)
-            else:
-                p.drawRect(rf_rect)
-        if soft_edge_pt > 0.2 and kind not in ("image", "table", "line", "chart") and fill:
-            sc_base = QColor(fill)
-            if sc_base.isValid():
-                p.setPen(Qt.PenStyle.NoPen)
-                for step in (3, 2, 1):
-                    pad = soft_edge_pt * (step / 2.5)
-                    srect_se = rect.adjusted(-pad, -pad, pad, pad)
-                    sc = QColor(sc_base)
-                    sc.setAlpha(int(28 * (4 - step)))
-                    p.setBrush(sc)
-                    if kind == "ellipse":
-                        p.drawEllipse(srect_se)
-                    elif kind == "roundRect":
-                        p.drawRoundedRect(srect_se, 12.0 + pad * 0.4, 12.0 + pad * 0.4)
-                    else:
-                        p.drawRect(srect_se)
-        if (has_shadow or prst_shdw) and kind not in ("image", "table", "line") and (fill or stroke):
-            if prst_shdw:
-                dx_sh, dy_sh, alpha_sh = (7.0, 8.0, 88) if prst_shdw in ("shdw14", "shdw13", "shdw19", "shdw20") else (5.0, 6.0, 72)
-                srect = rect.translated(dx_sh, dy_sh)
-                sc_p = QColor(prst_shdw_col) if (prst_shdw_col and QColor(prst_shdw_col).isValid()) else QColor(15, 23, 42)
-                sc_p.setAlpha(alpha_sh)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(sc_p)
-            else:
-                srect = rect.translated(4.0, 5.0)
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(15, 23, 42, 62))
-            if kind == "roundRect":
-                cr_pct = float(el.get("corner_radius_pct", 0.0) or 0.0)
-                cr_rad = (min(w, h) * max(0.0, min(50.0, cr_pct)) / 100.0) if cr_pct > 0.05 else 12.0
-                p.drawRoundedRect(srect, cr_rad, cr_rad)
-            elif kind == "ellipse":
-                p.drawEllipse(srect)
-            elif kind == "triangle":
-                p.drawPolygon(QPolygonF([QPointF(srect.left() + w * 0.5, srect.top()), QPointF(srect.right(), srect.bottom()), QPointF(srect.left(), srect.bottom())]))
-            elif kind == "diamond":
-                p.drawPolygon(QPolygonF([QPointF(srect.left() + w * 0.5, srect.top()), QPointF(srect.right(), srect.top() + h * 0.5), QPointF(srect.left() + w * 0.5, srect.bottom()), QPointF(srect.left(), srect.top() + h * 0.5)]))
-            elif kind == "rightArrow":
-                sx0, sy0 = srect.left(), srect.top()
-                p.drawPolygon(QPolygonF([
-                    QPointF(sx0, sy0 + h * 0.25), QPointF(sx0 + w * 0.65, sy0 + h * 0.25),
-                    QPointF(sx0 + w * 0.65, sy0), QPointF(sx0 + w, sy0 + h * 0.5),
-                    QPointF(sx0 + w * 0.65, sy0 + h), QPointF(sx0 + w * 0.65, sy0 + h * 0.75),
-                    QPointF(sx0, sy0 + h * 0.75),
-                ]))
-            elif kind == "freeform" or bool(el.get("custom_path")):
-                cpath_cmds = el.get("custom_path") or []
-                if cpath_cmds:
-                    sx0, sy0 = srect.left(), srect.top()
-                    ff_sh = QPainterPath()
-                    started_sh = False
-                    for cmd in cpath_cmds:
-                        if not isinstance(cmd, dict):
-                            continue
-                        op = str(cmd.get("op") or "L").strip().upper()
-                        raw_pts = cmd.get("pts") or []
-                        if op == "Z":
-                            ff_sh.closeSubpath()
-                            continue
-                        if op == "C" and len(raw_pts) >= 3:
-                            c1x = sx0 + max(0.0, min(1.0, float(raw_pts[0][0]))) * w
-                            c1y = sy0 + max(0.0, min(1.0, float(raw_pts[0][1]))) * h
-                            c2x = sx0 + max(0.0, min(1.0, float(raw_pts[1][0]))) * w
-                            c2y = sy0 + max(0.0, min(1.0, float(raw_pts[1][1]))) * h
-                            px_c = sx0 + max(0.0, min(1.0, float(raw_pts[2][0]))) * w
-                            py_c = sy0 + max(0.0, min(1.0, float(raw_pts[2][1]))) * h
-                            if not started_sh:
-                                ff_sh.moveTo(c1x, c1y)
-                                started_sh = True
-                            ff_sh.cubicTo(c1x, c1y, c2x, c2y, px_c, py_c)
-                        elif op == "Q" and len(raw_pts) >= 2:
-                            qx = sx0 + max(0.0, min(1.0, float(raw_pts[0][0]))) * w
-                            qy = sy0 + max(0.0, min(1.0, float(raw_pts[0][1]))) * h
-                            px_c = sx0 + max(0.0, min(1.0, float(raw_pts[1][0]))) * w
-                            py_c = sy0 + max(0.0, min(1.0, float(raw_pts[1][1]))) * h
-                            if not started_sh:
-                                ff_sh.moveTo(qx, qy)
-                                started_sh = True
-                            ff_sh.quadTo(qx, qy, px_c, py_c)
-                        elif op == "A" and len(raw_pts) >= 2:
-                            arx = max(1.0, abs(float(raw_pts[0][0])) * w)
-                            ary = max(1.0, abs(float(raw_pts[0][1])) * h)
-                            st_deg = float(raw_pts[1][0])
-                            sw_deg = float(raw_pts[1][1])
-                            cur_pt = ff_sh.currentPosition() if started_sh else QPointF(sx0 + w * 0.5, sy0 + h * 0.5)
-                            if not started_sh:
-                                ff_sh.moveTo(cur_pt)
-                                started_sh = True
-                            st_rad = st_deg * pi / 180.0
-                            acx = cur_pt.x() - arx * cos(st_rad)
-                            acy = cur_pt.y() - ary * sin(st_rad)
-                            ff_sh.arcTo(QRectF(acx - arx, acy - ary, 2.0 * arx, 2.0 * ary), -st_deg, -sw_deg)
-                        elif len(raw_pts) >= 1:
-                            px_c = sx0 + max(0.0, min(1.0, float(raw_pts[0][0]))) * w
-                            py_c = sy0 + max(0.0, min(1.0, float(raw_pts[0][1]))) * h
-                            if op == "M" or not started_sh:
-                                ff_sh.moveTo(px_c, py_c)
-                                started_sh = True
-                            else:
-                                ff_sh.lineTo(px_c, py_c)
-                    p.drawPath(ff_sh)
-                else:
-                    p.drawRect(srect)
-            elif kind == "star5":
-                spts = []
-                scx, scy = srect.left() + w * 0.5, srect.top() + h * 0.5
-                r_out, r_in = min(w, h) * 0.5, min(w, h) * 0.22
-                for k in range(10):
-                    ang = -pi / 2 + k * pi / 5
-                    rad = r_out if k % 2 == 0 else r_in
-                    spts.append(QPointF(scx + rad * cos(ang), scy + rad * sin(ang)))
-                p.drawPolygon(QPolygonF(spts))
-            else:
-                p.drawRect(srect)
         exact = own_paint(el)
         if fill:
             fcol = QColor(fill)
@@ -963,17 +741,11 @@ def paint_slide(
                 try:
                     im = tinted_picture(b64, ())
                     if not im.isNull():
-                        im = _apply_image_color_effects(im, el)
-                        cl = max(0.0, min(0.49, float(el.get("crop_left", 0.0) or 0.0)))
-                        ct = max(0.0, min(0.49, float(el.get("crop_top", 0.0) or 0.0)))
-                        cr = max(0.0, min(0.49, float(el.get("crop_right", 0.0) or 0.0)))
-                        cb = max(0.0, min(0.49, float(el.get("crop_bottom", 0.0) or 0.0)))
-                        if bool(el.get("shadow", False)):
-                            p.save()
-                            p.setPen(Qt.PenStyle.NoPen)
-                            p.setBrush(QColor(15, 23, 42, 58))
-                            p.drawRoundedRect(rect.translated(4.5, 5.5), 2.0, 2.0)
-                            p.restore()
+                        im = with_look(im, el, w)
+                        cl = max(0.0, min(0.99, float(el.get("crop_left", 0.0) or 0.0)))
+                        ct = max(0.0, min(0.99, float(el.get("crop_top", 0.0) or 0.0)))
+                        cr = max(0.0, min(0.99, float(el.get("crop_right", 0.0) or 0.0)))
+                        cb = max(0.0, min(0.99, float(el.get("crop_bottom", 0.0) or 0.0)))
                         if cl > 0.0005 or ct > 0.0005 or cr > 0.0005 or cb > 0.0005:
                             iw, ih = float(im.width()), float(im.height())
                             src_r = QRectF(
@@ -2844,9 +2616,9 @@ def paint_slide(
                 p.drawPolygon(poly)
             elif kind == "rightArrow":
                 poly = QPolygonF([
-                    QPointF(x, y + h * 0.25), QPointF(x + w * 0.65, y + h * 0.25),
-                    QPointF(x + w * 0.65, y), QPointF(x + w, y + h * 0.5),
-                    QPointF(x + w * 0.65, y + h), QPointF(x + w * 0.65, y + h * 0.75),
+                    QPointF(x, y + h * 0.25), QPointF(_neck(rect), y + h * 0.25),
+                    QPointF(_neck(rect), y), QPointF(x + w, y + h * 0.5),
+                    QPointF(_neck(rect), y + h), QPointF(_neck(rect), y + h * 0.75),
                     QPointF(x, y + h * 0.75),
                 ])
                 p.drawPolygon(poly)
@@ -2920,14 +2692,7 @@ def paint_slide(
                 else:
                     p.drawRect(rect)
             elif kind == "star5":
-                pts = []
-                cx, cy = x + w * 0.5, y + h * 0.5
-                r_out, r_in = min(w, h) * 0.5, min(w, h) * 0.22
-                for k in range(10):
-                    ang = -pi / 2 + k * pi / 5
-                    rad = r_out if k % 2 == 0 else r_in
-                    pts.append(QPointF(cx + rad * cos(ang), cy + rad * sin(ang)))
-                p.drawPolygon(QPolygonF(pts))
+                p.drawPolygon(_star(rect))
             elif kind in ("wedgeRoundRectCallout", "wedgeRectCallout", "wedgeEllipseCallout"):
                 bh_body = h * 0.76
                 rad_c = min(w, bh_body) * 0.16 if kind == "wedgeRoundRectCallout" else 0.0
@@ -3030,7 +2795,8 @@ def paint_slide(
                     end_ang = 0.0
                     start_ang = pi
                 elif kind in ("connector_curved", "curvedConnector3"):
-                    path_cx.cubicTo(QPointF(x + w * 0.58, y), QPointF(x + w * 0.42, y + h), p1)
+                    path_cx.cubicTo(QPointF(x + w * 0.25, y), QPointF(x + w * 0.5, y + h * 0.25), QPointF(x + w * 0.5, y + h * 0.5))
+                    path_cx.cubicTo(QPointF(x + w * 0.5, y + h * 0.75), QPointF(x + w * 0.75, y + h), p1)
                     end_ang = 0.0
                     start_ang = pi
                 else:
@@ -3057,11 +2823,11 @@ def paint_slide(
                     _draw_rot_arrow(p0, start_ang)
                 if has_ea:
                     _draw_rot_arrow(p1, end_ang)
-                if str(el.get("start_conn_id") or "").strip():
+                if marks and str(el.get("start_conn_id") or "").strip():
                     p.setPen(QPen(QColor("#FFFFFF"), 1.0))
                     p.setBrush(QColor("#10B981"))
                     p.drawEllipse(p0, 3.6, 3.6)
-                if str(el.get("end_conn_id") or "").strip():
+                if marks and str(el.get("end_conn_id") or "").strip():
                     p.setPen(QPen(QColor("#FFFFFF"), 1.0))
                     p.setBrush(QColor("#10B981"))
                     p.drawEllipse(p1, 3.6, 3.6)
@@ -3423,7 +3189,7 @@ def paint_slide(
                 pad_b = (mb if mb > 0.05 else 6.0) + extra_inset
                 if rich:
                     pad_l, pad_t, pad_r, pad_b = (margin + extra_inset for margin in rich["margins"])
-                text_rect = rect.adjusted(pad_l, pad_t, -pad_r, -pad_b)
+                text_rect = _room(kind, rect).adjusted(pad_l, pad_t, -pad_r, -pad_b)
                 if kind == "cloudCallout":
                     text_rect = QRectF(x + w * 0.14, y + h * 0.12, max(12.0, w * 0.72), max(12.0, h * 0.56))
                 elif kind in ("wedgeRoundRectCallout", "wedgeRectCallout", "wedgeEllipseCallout"):
@@ -3766,13 +3532,19 @@ def paint_slide(
                         p.restore()
 
         if selected_id and str(el.get("id")) == selected_id:
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor("#D6246E"), 1.6, Qt.PenStyle.DashLine))
-            p.drawRect(rect.adjusted(-2, -2, 2, 2))
-            p.setBrush(QColor("#FFFFFF"))
             p.setPen(QPen(QColor("#D6246E"), 1.5))
-            for pt_h in _element_handle_points(x, y, w, h).values():
-                p.drawRect(QRectF(pt_h.x() - 4.5, pt_h.y() - 4.5, 9.0, 9.0))
+            if is_line(el):
+                p.setBrush(QColor("#FFFFFF"))
+                for at_end in ends_of({**el, "rotation_deg": 0.0}):
+                    p.drawEllipse(QPointF(*at_end), 4.5, 4.5)
+            else:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor("#D6246E"), 1.6, Qt.PenStyle.DashLine))
+                p.drawRect(rect.adjusted(-2, -2, 2, 2))
+                p.setBrush(QColor("#FFFFFF"))
+                p.setPen(QPen(QColor("#D6246E"), 1.5))
+                for pt_h in _element_handle_points(x, y, w, h).values():
+                    p.drawRect(QRectF(pt_h.x() - 4.5, pt_h.y() - 4.5, 9.0, 9.0))
         # Signs that tell the author of links and animations; the audience and the paper do not get them.
         if marks and str(el.get("hyperlink") or "").strip():
             badge = QRectF(x + w - 20.0, y + 4.0, 16.0, 14.0)
@@ -3990,7 +3762,12 @@ class SlideCanvasWidget(QWidget):
         self._drag_mode: str = ""
         self._drag_origin = QPointF()
         self._dragged = False
-        self._orig_geom = (0.0, 0.0, 0.0, 0.0)
+        self._drag: BoxDrag | None = None
+        self._was_at: dict[str, Any] = {}  # place of the dragged element, for the lines that hold on to it
+        self._smart_guides: list[Guide] = []
+        self._sites: list[tuple[float, float]] = []
+        self._site: tuple[float, float] | None = None
+        self.setMouseTracking(True)
         self.surround_bg = QColor("#E2E8F0")
         self.frame_border = QColor("#CBD5E1")
         self.show_grid = False
@@ -4069,7 +3846,33 @@ class SlideCanvasWidget(QWidget):
         )
         p.setPen(QPen(self.frame_border, 1.0))
         p.drawRect(cr)
+        self._paint_tools(p)
         p.end()
+
+    def _on_screen(self, x: float, y: float) -> QPointF:
+        cr = self._canvas_rect()
+        return QPointF(cr.left() + x * cr.width() / self._slide_w, cr.top() + y * cr.height() / self._slide_h)
+
+    def _px(self, pixels: float) -> float:
+        """A length on the screen in points of the slide."""
+        return pixels * self._slide_w / max(1.0, self._canvas_rect().width())
+
+    def _paint_tools(self, p: QPainter) -> None:
+        """The handle that turns the selected object, guides and connection points."""
+        sel = self._find_el(self._selected_id)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if sel is not None and not self.read_only and self._can_turn(sel) and self._drag_mode in ("", "turn"):
+            rect, turn = rect_of(sel), turn_of(sel)
+            top = turned((rect[0] + rect[2] / 2.0, rect[1]), middle_of(rect), turn)
+            at = self._on_screen(*turn_handle(rect, turn, self._px(TURN_GAP_PX)))
+            p.setPen(QPen(QColor("#D6246E"), 1.3))
+            p.drawLine(self._on_screen(*top), at)
+            p.setBrush(QColor("#FFFFFF"))
+            p.drawEllipse(at, 5.0, 5.0)
+        if self._smart_guides:
+            paint_guides(p, self._smart_guides, self._on_screen)
+        if self._sites:
+            paint_points(p, self._sites, self._on_screen, active=self._site)
 
     def _find_el(self, el_id: str | None) -> dict[str, Any] | None:
         if not el_id:
@@ -4079,12 +3882,48 @@ class SlideCanvasWidget(QWidget):
                 return el
         return None
 
+    @staticmethod
+    def _can_turn(el: dict[str, Any]) -> bool:
+        return not is_line(el) and el.get("kind") not in ("table", "chart")
+
     def _hit_handle(self, pt: QPointF, el: dict[str, Any]) -> str:
-        pts = _element_handle_points(float(el["x_pt"]), float(el["y_pt"]), float(el["w_pt"]), float(el["h_pt"]))
-        for name, hpt in pts.items():
-            if abs(pt.x() - hpt.x()) <= 10.0 and abs(pt.y() - hpt.y()) <= 10.0:
-                return name
-        return ""
+        reach = max(5.0, min(12.0, self._px(8.0)))
+        if is_line(el):
+            for name, end in zip(("start", "end"), ends_of(el)):
+                if math.hypot(pt.x() - end[0], pt.y() - end[1]) <= reach:
+                    return name
+            return ""
+        gap = self._px(TURN_GAP_PX) if self._can_turn(el) else None
+        return handle_at(pt, rect_of(el), turn_of(el), reach, gap)
+
+    def _element_at(self, pt: QPointF) -> dict[str, Any] | None:
+        for el in reversed(self._slide.get("elements") or []):
+            if el.get("hidden"):
+                continue
+            if distance((pt.x(), pt.y()), el) <= self._px(6.0) if is_line(el) else inside(pt, rect_of(el), turn_of(el)):
+                return el
+        return None
+
+    def _lines_of_slide(self) -> Page:
+        lines: dict[bool, list[float]] = {True: [], False: []}
+        for g in self._guides:
+            if isinstance(g, dict):
+                lines[str(g.get("orient") or "vert").strip().lower().startswith("h")].append(float(g.get("pos_pt") or 0.0))
+        return Page((0.0, 0.0, self._slide_w, self._slide_h), lines[False], lines[True])
+
+    def _others(self, el: dict[str, Any]) -> list[tuple[float, float, float, float]]:
+        return [around(rect_of(o), turn_of(o)) for o in self._slide.get("elements") or [] if o is not el and not o.get("hidden") and not is_line(o)]
+
+    def _begin_drag(self, el: dict[str, Any], handle: str, pt: QPointF) -> None:
+        self._dragged = False
+        self._drag_mode = handle if handle in ("move", "turn", "start", "end") else f"resize:{handle}"
+        self._drag_origin = pt
+        self._was_at = {**el}
+        ratio = el.get("kind") == "image" and bool(el.get("lock_aspect_ratio", True)) or bool(el.get("lock_aspect_ratio", False))
+        self._drag = BoxDrag(
+            rect_of(el), handle, pt, others=self._others(el), page=self._lines_of_slide(),
+            turn=turn_of(el), min_size=(24.0, 20.0), keep_ratio=ratio,
+        )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() not in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
@@ -4094,25 +3933,14 @@ class SlideCanvasWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton and not self.read_only and sel is not None:
             handle = self._hit_handle(pt, sel)
             if handle:
-                self._dragged = False
-                self._drag_mode = f"resize:{handle}"
-                self._drag_origin = pt
-                self._orig_geom = (float(sel["x_pt"]), float(sel["y_pt"]), float(sel["w_pt"]), float(sel["h_pt"]))
+                self._begin_drag(sel, handle, pt)
                 return
 
-        hit: dict[str, Any] | None = None
-        for el in reversed(self._slide.get("elements") or []):
-            r = QRectF(float(el["x_pt"]), float(el["y_pt"]), float(el["w_pt"]), float(el["h_pt"]))
-            if r.contains(pt):
-                hit = el
-                break
+        hit = self._element_at(pt)
         self._selected_id = str(hit["id"]) if hit is not None else None
         self.element_selected.emit(hit)
         if event.button() == Qt.MouseButton.LeftButton and hit is not None and not self.read_only:
-            self._dragged = False
-            self._drag_mode = "move"
-            self._drag_origin = pt
-            self._orig_geom = (float(hit["x_pt"]), float(hit["y_pt"]), float(hit["w_pt"]), float(hit["h_pt"]))
+            self._begin_drag(hit, "move", pt)
         self.update()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -4147,56 +3975,88 @@ class SlideCanvasWidget(QWidget):
             super().keyPressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self.read_only or not self._drag_mode or self._selected_id is None:
+        pt = self._to_slide_pt(event.position())
+        if not self._drag_mode or self._drag is None:
+            self._show_cursor(pt)
             return
         el = self._find_el(self._selected_id)
-        if el is None:
+        if self.read_only or el is None:
             return
-        pt = self._to_slide_pt(event.position())
-        dx = pt.x() - self._drag_origin.x()
-        dy = pt.y() - self._drag_origin.y()
         if not self._dragged:
-            # A click often moves the mouse a little
-            scale = self._canvas_rect().width() / max(1.0, self._slide_w)
-            if math.hypot(dx, dy) * scale < 3.0:
+            if math.hypot(pt.x() - self._drag_origin.x(), pt.y() - self._drag_origin.y()) < self._px(START_PX):
                 return
             self._dragged = True
             self.mutation_starting.emit()
-        ox, oy, ow, oh = self._orig_geom
-        if self._drag_mode == "move":
-            nx = max(0.0, min(self._slide_w - 20.0, ox + dx))
-            ny = max(0.0, min(self._slide_h - 20.0, oy + dy))
-            if self.show_grid:
-                if abs((nx + ow * 0.5) - self._slide_w * 0.5) <= 8.0:
-                    nx = self._slide_w * 0.5 - ow * 0.5
-                if abs((ny + oh * 0.5) - self._slide_h * 0.5) <= 8.0:
-                    ny = self._slide_h * 0.5 - oh * 0.5
-            el["x_pt"] = round(nx, 1)
-            el["y_pt"] = round(ny, 1)
-        elif self._drag_mode.startswith("resize"):
-            handle = self._drag_mode.split(":", 1)[1] if ":" in self._drag_mode else "br"
-            nx, ny, nw, nh = ox, oy, ow, oh
-            if "r" in handle:
-                nw = max(24.0, ow + dx)
-            if "b" in handle:
-                nh = max(20.0, oh + dy)
-            if "l" in handle:
-                delta_l = min(dx, ow - 24.0)
-                nx = max(0.0, ox + delta_l)
-                nw = max(24.0, ow - (nx - ox))
-            if "t" in handle:
-                delta_t = min(dy, oh - 20.0)
-                ny = max(0.0, oy + delta_t)
-                nh = max(20.0, oh - (ny - oy))
-            el["x_pt"] = round(nx, 1)
-            el["y_pt"] = round(ny, 1)
-            el["w_pt"] = round(nw, 1)
-            el["h_pt"] = round(nh, 1)
+            el = self._find_el(self._selected_id) or el
+        self._smart_guides = []
+        if self._drag_mode in ("start", "end"):
+            self._drag_end(el, pt, event.modifiers())
+        else:
+            before = (rect_of(el), turn_of(el))
+            rect, turn = self._drag.to(pt, self._px(PULL_PX), event.modifiers())
+            self._smart_guides = self._drag.guides
+            if self._drag_mode == "move":
+                # Some of it always stays on the slide, where the mouse can take it again
+                rect = (max(20.0 - rect[2], min(self._slide_w - 20.0, rect[0])), max(20.0 - rect[3], min(self._slide_h - 20.0, rect[1])), rect[2], rect[3])
+                el["x_pt"], el["y_pt"] = round(rect[0], 2), round(rect[1], 2)
+                if is_line(el):
+                    self._let_go(el)
+            elif self._drag_mode == "turn":
+                el["rotation_deg"] = turn
+            else:
+                el["x_pt"], el["y_pt"], el["w_pt"], el["h_pt"] = (round(v, 2) for v in rect)
+            follow(self._slide.get("elements") or [], el, before)
         self.update()
+
+    @staticmethod
+    def _let_go(el: dict[str, Any], ends: tuple[str, ...] = ("start", "end")) -> None:
+        for end in ends:
+            if el.get(f"{end}_conn_id"):
+                el[f"{end}_conn_id"] = ""
+                el[f"{end}_conn_idx"] = 0
+
+    def _drag_end(self, el: dict[str, Any], pt: QPointF, modifiers: Qt.KeyboardModifier) -> None:
+        """One end of a line: on a connection point it holds on, else guides and Shift catch it."""
+        which = self._drag_mode
+        ends = ends_of(self._was_at)
+        at = (pt.x(), pt.y())
+        fixed = ends[1] if which == "start" else ends[0]
+        free = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+        shapes = [(o, sites_of(o)) for o in self._slide.get("elements") or [] if not is_line(o) and not o.get("hidden")]
+        near = self._px(24.0)
+        self._sites = [] if free else [
+            s for o, sites in shapes if inside(QPointF(*at), around(rect_of(o), turn_of(o)), 0.0) or any(math.hypot(s[0] - at[0], s[1] - at[1]) <= near for s in sites) for s in sites
+        ]
+        taken = None if free else nearest_point(at, shapes, self._px(10.0))
+        self._site = taken[2] if taken else None
+        self._let_go(el, (which,))
+        if taken:
+            el[f"{which}_conn_id"], el[f"{which}_conn_idx"] = str(taken[0].get("id") or ""), taken[1]  # type: ignore[attr-defined]
+            at = taken[2]
+        elif modifiers & Qt.KeyboardModifier.ShiftModifier:
+            dx, dy = at[0] - fixed[0], at[1] - fixed[1]
+            angle = round(math.atan2(dy, dx) / (pi / 12)) * (pi / 12)
+            long = dx * cos(angle) + dy * sin(angle)
+            at = (fixed[0] + long * cos(angle), fixed[1] + long * sin(angle))
+        elif not free:
+            others = [*self._others(el), (*fixed, 0.0, 0.0)]
+            spot, self._smart_guides = snap_move((*at, 0.0, 0.0), others, tol=self._px(PULL_PX), page=self._lines_of_slide())
+            at = spot[:2]
+        set_ends(el, *((at, fixed) if which == "start" else (fixed, at)))
+
+    def _show_cursor(self, pt: QPointF) -> None:
+        handle, sel = "", self._find_el(self._selected_id)
+        if not self.read_only:
+            handle = self._hit_handle(pt, sel) if sel is not None else ""
+            handle = handle or ("move" if self._element_at(pt) is not None else "")
+        self.setCursor(cursor_of(handle, turn_of(sel) if sel is not None else 0.0))
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._drag_mode:
             self._drag_mode = ""
+            self._drag = None
+            self._smart_guides, self._sites, self._site = [], [], None
+            self.update()
             if self._dragged:
                 self._dragged = False
                 self.slide_mutated.emit()

@@ -1058,6 +1058,7 @@ impl Command for SortRangeCommand {
         };
         if !self.spec.has_header || tl.row < br.row {
             wb.ensure_range_editable(&canonical, data_tl, br)?;
+            wb.sheet(&canonical)?.ensure_no_arrays(data_tl, br)?;
         }
 
         if self.spec.keys.is_empty() {

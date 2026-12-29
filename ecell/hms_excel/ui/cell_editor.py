@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt, Signal
-from PySide6.QtGui import QFocusEvent, QKeyEvent, QMouseEvent, QMoveEvent, QResizeEvent, QTextCursor
+from PySide6.QtGui import QFocusEvent, QKeyEvent, QMouseEvent, QMoveEvent, QResizeEvent, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QApplication, QCompleter, QFrame, QMenu, QPlainTextEdit, QWidget
 
 from hms_excel.ui.formula_editing import (
@@ -16,6 +16,7 @@ from hms_excel.ui.formula_editing import (
     load_default_function_names,
     open_paste_name_menu,
 )
+from hms_excel.ui import rich_text
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -31,6 +32,7 @@ class CellEditor(QPlainTextEdit):
 
     commit_requested = Signal(str, int, int)
     batch_commit_requested = Signal(str)
+    array_commit_requested = Signal(str)
     cancel_requested = Signal()
     textEdited = Signal(str)
     content_size_changed = Signal()
@@ -40,6 +42,8 @@ class CellEditor(QPlainTextEdit):
         self._row = 0
         self._col = 0
         self._edit_mode = "enter"
+        self._zoom = 1.0
+        self._cell_font = rich_text.cell_font_run({})
         self._r1c1_mode = False
         self._point_ref_span: tuple[int, int] | None = None
         self._suppress_text_edited = False
@@ -362,7 +366,9 @@ class CellEditor(QPlainTextEdit):
         self._edit_mode = mode
         self._point_ref_span = None
         self._allow_text_autocomplete = False
+        self._zoom = zoom
         self.setFont(make_cell_font(zoom))
+        self.setCurrentCharFormat(QTextCharFormat())
         self.setText(text)
         if cursor_at_end:
             self.setCursorPosition(len(text))
@@ -370,6 +376,50 @@ class CellEditor(QPlainTextEdit):
         self.raise_()
         self.setFocus(Qt.FocusReason.OtherFocusReason)
         self._update_screen_tip()
+
+    def set_rich_runs(self, runs: list[dict], cell_font: dict) -> None:
+        """Shows the text of the cell with the formats its characters have."""
+        self._cell_font = rich_text.cell_font_run(cell_font)
+        if runs and "".join(str(r["text"]) for r in runs) == self.text():
+            prev = self._suppress_text_edited
+            self._suppress_text_edited = True
+            try:
+                rich_text.load_runs(self.document(), runs, self._zoom)
+            finally:
+                self._suppress_text_edited = prev
+
+    def rich_runs(self) -> list[dict]:
+        """Formats of the characters as they are now; empty for a text of one look."""
+        return [] if self.text().startswith("=") else rich_text.read_runs(self.document())
+
+    def can_format_characters(self) -> bool:
+        """Font commands go to characters while a text (not a formula) is being typed."""
+        return bool(self.text()) and not self.text().startswith("=")
+
+    def current_font(self) -> dict:
+        """Settings of the selected characters, or of the next one to be typed."""
+        cur = self.textCursor()
+        if cur.hasSelection():
+            return rich_text.format_at(cur, self._cell_font)
+        return rich_text.read_format(self.currentCharFormat()) or dict(self._cell_font)
+
+    def apply_font(self, font_patch: dict) -> None:
+        """Gives the selected characters, or the ones typed from now on, another look."""
+        patch = rich_text.font_patch_to_run(font_patch)
+        if not patch:
+            return
+        prev = self._suppress_text_edited
+        self._suppress_text_edited = True
+        try:
+            cur = self.textCursor()
+            if cur.hasSelection():
+                rich_text.change_selection(cur, patch, self._cell_font, self._zoom)
+            else:
+                run = {**self.current_font(), **patch}
+                self.setCurrentCharFormat(rich_text.run_format(run, self._zoom))
+        finally:
+            self._suppress_text_edited = prev
+        self.content_size_changed.emit()
 
     def editing_coord(self) -> tuple[int, int]:
         return self._row, self._col
@@ -436,7 +486,9 @@ class CellEditor(QPlainTextEdit):
                 return
             self._dismiss_popups()
             if ctrl and not alt:
-                self.batch_commit_requested.emit(self.text())
+                (self.array_commit_requested if shift else self.batch_commit_requested).emit(
+                    self.text()
+                )
                 event.accept()
                 return
             self.commit_requested.emit(self.text(), -1 if shift else 1, 0)

@@ -68,6 +68,7 @@ from hms_office.common.printing import PrintPages, TextPages, text_area
 from hms_office.common.ribbon import RibbonCommandDef, RibbonGroupDef, RibbonTabDef
 from hms_office.common.runtime_paths import SuiteRuntimePaths
 from hms_office.common.safe_files import atomic_path, write_text_file
+from hms_office.common.snapping import Guide, Page, along_axis, paint_guides, snap_move, snap_resize
 from hms_office.onote import extras, notebook_state as state
 from hms_office.onote.extras import ONoteExtras
 
@@ -85,6 +86,7 @@ class _NoteContainerBox(QFrame):
         self._dragging = False
         self._resizing = False
         self._drag_offset = QPoint()
+        self._drag_from = QPoint()
         self._resize_start_x = 0
         self._resize_start_w = 0
         self.text_fields: list[tuple[dict[str, Any], str, QLineEdit | QPlainTextEdit]] = []
@@ -102,6 +104,7 @@ class _NoteContainerBox(QFrame):
             if event.position().y() <= 34:
                 self._dragging = True
                 self._drag_offset = event.position().toPoint()
+                self._drag_from = self.pos()
                 self.raise_()
                 event.accept()
                 return
@@ -111,14 +114,20 @@ class _NoteContainerBox(QFrame):
         if self._resizing and not self._read_only:
             dx = int(event.globalPosition().x()) - self._resize_start_x
             nw = max(200, min(780, self._resize_start_w + dx))
+            rect = self._caught((self.x(), self.y(), nw, self.height()), "e", event)
+            nw = max(200, min(780, round(rect[2])))
             self.resize(nw, self.height())
             self._blk["w"] = float(nw)
             event.accept()
             return
         if self._dragging and not self._read_only:
             parent_pos = self.mapToParent(event.position().toPoint()) - self._drag_offset
-            nx = max(4, parent_pos.x())
-            ny = max(4, parent_pos.y())
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                dx, dy = along_axis(parent_pos.x() - self._drag_from.x(), parent_pos.y() - self._drag_from.y())
+                parent_pos = self._drag_from + QPoint(int(dx), int(dy))
+            rect = self._caught((parent_pos.x(), parent_pos.y(), self.width(), self.height()), "", event)
+            nx = max(4, round(rect[0]))
+            ny = max(4, round(rect[1]))
             self.move(nx, ny)
             self._blk["x"] = float(nx)
             self._blk["y"] = float(ny)
@@ -130,7 +139,29 @@ class _NoteContainerBox(QFrame):
             self.unsetCursor()
         super().mouseMoveEvent(event)
 
+    def _caught(self, rect: tuple[float, float, float, float], side: str, event: QMouseEvent) -> tuple[float, float, float, float]:
+        """The place or width pulled to the other notes, whose lines the page shows; Alt lets go."""
+        page = self.parentWidget()
+        if not isinstance(page, _InkOverlayCanvas) or event.modifiers() & (Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ShiftModifier):
+            self._show_guides([])
+            return rect
+        others = [tuple(map(float, b.geometry().getRect())) for b in page.findChildren(_NoteContainerBox) if b is not self and b.isVisibleTo(page)]
+        lines = Page(None, (40.0,), (40.0,))  # where a new note is put
+        if side:
+            rect, guides = snap_resize(rect, side, others, tol=6.0, page=lines, min_size=200.0)
+        else:
+            rect, guides = snap_move(rect, others, tol=6.0, page=lines)
+        self._show_guides(guides)
+        return rect
+
+    def _show_guides(self, guides: list[Guide]) -> None:
+        page = self.parentWidget()
+        if isinstance(page, _InkOverlayCanvas) and page.smart_guides != guides:
+            page.smart_guides = guides
+            page.update()
+
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        self._show_guides([])
         if self._resizing:
             self._resizing = False
             self.resized.emit(int(self._blk["w"]))
@@ -168,6 +199,7 @@ class _InkOverlayCanvas(QFrame):
         self.read_only = False
         self._is_dark = False
         self._drawing = False
+        self.smart_guides: list[Guide] = []
         self._containers: list[QWidget] = []
 
     def set_theme_dark(self, is_dark: bool) -> None:
@@ -545,6 +577,7 @@ class _InkOverlayCanvas(QFrame):
                 for x in range(24, self.width() - 24, step):
                     p.drawLine(x, 24, x, self.height() - 24)
         self.paint_drawing(p, self._page)
+        paint_guides(p, self.smart_guides, QPointF)
         p.end()
 
     @staticmethod

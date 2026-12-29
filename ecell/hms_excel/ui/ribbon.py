@@ -175,6 +175,11 @@ from hms_excel.ui.icon_engine import clear_icon_cache as _clear_svg_icon_cache
 from hms_excel.ui.icon_engine import render_command_icon as _render_svg_command_icon
 
 
+def _color_icon(cmd_id: str) -> str:
+    """Icon of a button that shows the color it gives."""
+    return {"object.fill": "shape_fill"}.get(cmd_id, "fill_color" if cmd_id.endswith("fill_color") else "font_color")
+
+
 def make_command_icon(
     icon_key: str,
     *,
@@ -894,7 +899,7 @@ class ExcelRibbon(QWidget):
         btn = self._command_buttons.raw_get(cmd_id)
         if btn is not None:
             pal = getattr(self, "_theme_palette", None) or get_palette()
-            icon_key = "fill_color" if cmd_id.endswith("fill_color") else "font_color"
+            icon_key = _color_icon(cmd_id)
             btn.setIcon(make_command_icon(icon_key, light=pal.is_dark, indicator_rgb=rgb, theme_name=pal.name))
 
     def apply_theme(self, palette: ThemePalette | None = None) -> None:
@@ -1000,7 +1005,7 @@ class ExcelRibbon(QWidget):
             if btn.property("ribbon_checkbox"):
                 self._sync_checkbox_btn_icon(btn, btn.isChecked())
             elif cmd_id in self._color_indicators:
-                icon_key = "fill_color" if cmd_id.endswith("fill_color") else "font_color"
+                icon_key = _color_icon(cmd_id)
                 btn.setIcon(
                     make_command_icon(
                         icon_key,
@@ -1836,6 +1841,14 @@ class ExcelRibbon(QWidget):
         if leg_btn is not None and leg_btn.isCheckable():
             with QSignalBlocker(leg_btn):
                 leg_btn.setChecked(bool(show_legend))
+
+    def set_object_context(self, kind: str | None) -> None:
+        """Show the tab for a selected shape or picture; commands for pictures only work on one."""
+        self._set_contextual_tab_visible("TabObjectFormat", kind is not None)
+        for cid in ("object.corrections", "object.recolor", "object.transparency", "object.crop", "object.reset"):
+            btn = self._command_buttons.raw_get(cid)
+            if btn is not None:
+                btn.setEnabled(kind == "picture")
 
     def set_pivot_context(self, visible: bool) -> None:
         """Show or hide the contextual ``TabPivotAnalyze`` ribbon tab (for Slicer/Pivot selection)."""

@@ -1608,6 +1608,7 @@ fn test_runtime_guards_allow_edit_range_permissions_hidden_formula_and_undo() {
             Box::new(AddDrawingCommand::new(
                 "Sheet1",
                 DrawingObject {
+                    source: None,
                     id: 0,
                     name: String::new(),
                     anchor: AnchorKind::OneCell {

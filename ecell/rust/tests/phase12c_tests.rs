@@ -246,6 +246,7 @@ fn test_camera_picture_ooxml_shift_axis_and_rename_sheet() {
         DEFAULT_ROW_HEIGHT,
     );
     let obj = DrawingObject {
+        source: None,
         id: 1,
         name: "Picture 1".to_string(),
         anchor,
@@ -371,6 +372,7 @@ fn test_phase12c_delete_sheet_cleans_and_undoes_custom_views_and_ignores_outside
         DEFAULT_ROW_HEIGHT,
     );
     let p_obj = DrawingObject {
+        source: None,
         id: 1,
         name: "Primary".to_string(),
         anchor: p_anchor,

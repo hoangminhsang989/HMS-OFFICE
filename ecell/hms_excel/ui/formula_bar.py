@@ -49,6 +49,7 @@ from hms_excel.ui.formula_editing import (
     extract_function_prefix,
     is_formula_point_position,
     load_default_function_names,
+    without_array_braces,
     open_paste_name_menu,
 )
 from hms_excel.ui.theme import (
@@ -127,6 +128,7 @@ class FormulaTextEdit(QPlainTextEdit):
 
     commit_requested = Signal()
     batch_commit_requested = Signal()
+    array_commit_requested = Signal()
     cancel_requested = Signal()
     expand_requested = Signal()
     focus_lost = Signal(object)
@@ -151,6 +153,11 @@ class FormulaTextEdit(QPlainTextEdit):
 
     def focusInEvent(self, event: QFocusEvent) -> None:
         self._formula_edit_active = True
+        text = self.toPlainText()
+        if (plain := without_array_braces(text)) != text:
+            # Excel takes the braces away while an array formula is edited.
+            self.setPlainText(plain)
+            self.document().setModified(False)
         super().focusInEvent(event)
         self.focus_gained.emit()
 
@@ -186,7 +193,10 @@ class FormulaTextEdit(QPlainTextEdit):
             elif (mods & Qt.KeyboardModifier.ControlModifier) and not (
                 mods & Qt.KeyboardModifier.AltModifier
             ):
-                self.batch_commit_requested.emit()
+                if mods & Qt.KeyboardModifier.ShiftModifier:
+                    self.array_commit_requested.emit()
+                else:
+                    self.batch_commit_requested.emit()
             else:
                 self.commit_requested.emit()
             event.accept()
@@ -375,6 +385,7 @@ class FormulaBar(QWidget):
         )
         self.fx_input.commit_requested.connect(self._on_commit_clicked)
         self.fx_input.batch_commit_requested.connect(self._on_batch_commit_clicked)
+        self.fx_input.array_commit_requested.connect(self._on_array_commit)
         self.fx_input.cancel_requested.connect(self._on_cancel_clicked)
         self.fx_input.expand_requested.connect(self._ensure_expanded)
         self.fx_input.textChanged.connect(self._on_fx_text_changed)
@@ -841,7 +852,7 @@ class FormulaBar(QWidget):
             return ""
         if self._bridge.is_cell_formula_hidden(row, col):
             return ""
-        return self._bridge.get_cell_display_raw(row, col)
+        return self._bridge.formula_bar_text(row, col)
 
     def _sync_address_from_bridge(self) -> None:
         if self._bridge is None or self._active_drag_dimensions:
@@ -939,7 +950,7 @@ class FormulaBar(QWidget):
         self.screen_tip.dismiss()
         if self._grid_canvas is not None:
             self._grid_canvas.set_active_formula_text(None)
-        text = self.fx_input.toPlainText()
+        text = without_array_braces(self.fx_input.toPlainText())
         self.formula_committed.emit(text)
         if self._grid_canvas is not None:
             self._grid_canvas.commit_edit(text)
@@ -957,17 +968,23 @@ class FormulaBar(QWidget):
         if self.fx_input._formula_edit_active and self.fx_input.document().isModified():
             self._on_commit_clicked()
 
-    def _on_batch_commit_clicked(self) -> None:
+    def _on_array_commit(self) -> None:
+        self._on_batch_commit_clicked(array=True)
+
+    def _on_batch_commit_clicked(self, *, array: bool = False) -> None:
         self.fx_input._formula_edit_active = False
         self.fx_input._point_ref_span = None
         self.screen_tip.dismiss()
         if self._grid_canvas is not None:
             self._grid_canvas.set_active_formula_text(None)
         self.fx_input.document().setModified(False)
-        text = self.fx_input.toPlainText()
+        text = without_array_braces(self.fx_input.toPlainText())
         self.batch_formula_committed.emit(text)
         if self._grid_canvas is not None:
-            self._grid_canvas.commit_batch_edit(text)
+            if array:
+                self._grid_canvas.commit_array_edit(text)
+            else:
+                self._grid_canvas.commit_batch_edit(text)
             if self._grid_canvas.isVisible():
                 self._grid_canvas.setFocus(Qt.FocusReason.OtherFocusReason)
         elif self._bridge is not None:

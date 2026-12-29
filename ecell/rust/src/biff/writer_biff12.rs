@@ -640,9 +640,9 @@ fn build_sheet_bin_and_rels(
                 .get_col_width_override(col)
                 .ok()
                 .flatten()
-                .map(px_to_ooxml_col_width)
+                .map(|px| px_to_ooxml_col_width(px, ws.digit_px()))
                 .filter(|&w| w > 0.0)
-                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px()));
+                .unwrap_or(px_to_ooxml_col_width(ws.default_col_px(), ws.digit_px()));
             let coldx = (chars * 256.0).round().clamp(0.0, u32::MAX as f64) as u32;
             let ixfe = ws.get_col_style_override(col).ok().flatten().unwrap_or(0);
             let mut cflags = 0u16;
@@ -751,7 +751,12 @@ fn build_sheet_bin_and_rels(
                     d.extend_from_slice(&0x0002u16.to_le_bytes()); // fCalcOnLoad
                     push_rpn(&mut d, &fmla);
                     if let CellRpn::Array { rpn, last } = cell_rpn {
-                        push_brt(&mut out, 0x0031, &1u32.to_le_bytes()); // BrtCellMeta: dynamic
+                        let fixed = ws
+                            .get_record(*coord)
+                            .is_some_and(|rec| rec.array.get().is_some());
+                        if !fixed {
+                            push_brt(&mut out, 0x0031, &1u32.to_le_bytes()); // BrtCellMeta: dynamic
+                        }
                         push_brt(&mut out, record, &d);
                         let mut a = Vec::with_capacity(32 + rpn.rgce.len() + rpn.extra.len());
                         for edge in [coord.row, last.row, coord.col as u32, last.col as u32] {

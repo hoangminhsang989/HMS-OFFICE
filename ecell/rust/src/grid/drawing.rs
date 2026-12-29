@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{MAX_COLS, MAX_ROWS};
@@ -546,6 +548,41 @@ pub enum DrawingKind {
     },
 }
 
+/// A part of the file that the XML of an object names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrawingSourceRel {
+    pub id: String,
+    pub rel_type: String,
+    /// Path of the part in the file, or the outside address.
+    pub target: String,
+    pub external: bool,
+    /// The picture in the workbook, for a picture of a known kind.
+    pub media_id: Option<u32>,
+}
+
+/// XML of an object as its file holds it, with all that the other fields cannot tell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrawingSource {
+    pub xml: String,
+    pub rels: Vec<DrawingSourceRel>,
+    /// Place, turn and lock the XML was written for.
+    pub anchor: AnchorKind,
+    pub rotation_deg: f64,
+    pub client_data: String,
+    pub locked: bool,
+    /// What a SmartArt looks like, from its own part.
+    pub diagram_xml: Option<String>,
+}
+
+impl DrawingSource {
+    /// Whether the object is a group, a SmartArt or ink, which the other fields do not describe.
+    pub fn stands_alone(&self) -> bool {
+        let tag = self.xml.trim_start_matches('<');
+        let tag = tag.split([' ', '>', '/']).next().unwrap_or(tag);
+        !matches!(tag.rsplit(':').next(), Some("sp" | "cxnSp" | "pic"))
+    }
+}
+
 /// Floating drawing item stored per worksheet in Z-order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DrawingObject {
@@ -557,6 +594,8 @@ pub struct DrawingObject {
     pub hidden: bool,
     pub locked: bool,
     pub kind: DrawingKind,
+    #[serde(default)]
+    pub source: Option<Arc<DrawingSource>>,
 }
 
 impl DrawingObject {
@@ -647,10 +686,60 @@ pub struct DrawingUpdate {
     pub step: Option<i32>,
     pub input_range: Option<Option<String>>,
     pub camera_range: Option<String>,
+    /// New XML of the object, written to agree with the other changes.
+    pub source_xml: Option<String>,
 }
 
 impl DrawingUpdate {
+    /// Whether the look or the text changes, which the kept XML then no longer tells.
+    fn changes_look(&self) -> bool {
+        self.preset.is_some()
+            || self.text.is_some()
+            || self.fill_rgb.is_some()
+            || self.fill_alpha.is_some()
+            || self.stroke_rgb.is_some()
+            || self.stroke_width_pt.is_some()
+            || self.font_rgb.is_some()
+            || self.font_size_pt.is_some()
+            || self.bold.is_some()
+            || self.h_align.is_some()
+    }
+
+    fn apply_source(&self, obj: &mut DrawingObject) {
+        if let Some(ref xml) = self.source_xml {
+            let mut source = match obj.source.take() {
+                Some(kept) => Arc::unwrap_or_clone(kept),
+                None => DrawingSource {
+                    xml: String::new(),
+                    rels: match obj.kind {
+                        DrawingKind::Picture { media_id, .. } => vec![DrawingSourceRel {
+                            id: "rId1".to_string(),
+                            rel_type: crate::ooxml::REL_IMAGE.to_string(),
+                            target: String::new(),
+                            external: false,
+                            media_id: Some(media_id),
+                        }],
+                        _ => Vec::new(),
+                    },
+                    anchor: obj.anchor.clone(),
+                    rotation_deg: obj.rotation_deg,
+                    client_data: String::new(),
+                    locked: obj.locked,
+                    diagram_xml: None,
+                },
+            };
+            source.xml = xml.clone();
+            obj.source = Some(Arc::new(source));
+        } else if self.changes_look()
+            && matches!(obj.kind, DrawingKind::Shape { .. })
+            && obj.source.as_ref().is_some_and(|s| !s.stands_alone())
+        {
+            obj.source = None;
+        }
+    }
+
     pub fn apply_to(&self, obj: &mut DrawingObject) -> Result<(), GridError> {
+        self.apply_source(obj);
         if let Some(ref name) = self.name {
             obj.name = name.clone();
         }

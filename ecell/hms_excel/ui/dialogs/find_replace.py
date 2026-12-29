@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from hms_excel.bridge import WorkbookBridge
+from hms_excel.ui.localize import say
 from hms_excel.ui.theme import (
     CELL_TEXT_COLOR,
     EXCEL_GREEN,
@@ -205,8 +206,8 @@ class FindReplaceDialog(QDialog):
         ):
             self.status_label.setText("Replacing in cell comments is not supported.")
         elif self.status_label.text() in (
-            "Cell comments are not yet supported",
             "Replacing in cell comments is not supported.",
+            say("Replacing in cell comments is not supported."),
         ):
             self.status_label.clear()
 

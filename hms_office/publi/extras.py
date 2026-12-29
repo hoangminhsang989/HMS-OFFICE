@@ -88,6 +88,50 @@ def shape_group(lang: str) -> RibbonGroupDef:
     )
 
 
+TONES = {
+    "none": ("", "", ("Màu gốc", "Original colors", "원래 색")),
+    "gray": ("", "", ("Đen trắng", "Grayscale", "회색조")),
+    "sepia": ("#3B2314", "#FBF0D9", ("Nâu cổ điển", "Sepia", "세피아")),
+    "blue": ("#0B2545", "#DCEBFA", ("Xanh dương", "Blue", "파랑")),
+    "green": ("#12331F", "#E0F5E6", ("Xanh lá", "Green", "녹색")),
+    "orange": ("#4A1F05", "#FDE9D9", ("Cam", "Orange", "주황")),
+    "purple": ("#2A1145", "#EFE3FA", ("Tím", "Purple", "보라")),
+}
+
+
+def picture_tab(lang: str) -> RibbonTabDef:
+    def cmd(key: str, vi: str, en: str, ko: str, icon: str, large: bool = False) -> RibbonCommandDef:
+        return RibbonCommandDef(f"pub.{key}", tr(vi, en, ko, lang=lang), icon, large=large)
+
+    return RibbonTabDef(
+        "picture",
+        tr("Ảnh, Hiệu ứng", "Picture, Effects", "그림, 효과", lang=lang),
+        (
+            RibbonGroupDef(
+                tr("Ảnh", "Picture", "그림", lang=lang),
+                (
+                    cmd("pic_crop", "Cắt ảnh", "Crop", "자르기", "crop", True),
+                    cmd("pic_light", "Sáng / Tương phản", "Brightness", "밝기/대비", "brightness", True),
+                    cmd("pic_tone", "Phủ màu ảnh", "Recolor", "다시 칠하기", "pic_recolor", True),
+                    cmd("pic_clear", "Độ trong của ảnh", "Transparency", "투명도", "pic_transparency", True),
+                    cmd("pic_key", "Xóa màu nền ảnh", "Transparent Color", "투명한 색 설정", "remove_bg_color"),
+                    cmd("pic_blur", "Làm mờ ảnh", "Blur", "흐리게", "opacity"),
+                ),
+            ),
+            RibbonGroupDef(
+                tr("Hiệu ứng", "Effects", "효과", lang=lang),
+                (
+                    cmd("fx_shadow", "Đổ bóng", "Shadow", "그림자", "shadow", True),
+                    cmd("fx_glow", "Phát sáng", "Glow", "네온", "glow", True),
+                    cmd("fx_soft", "Mờ cạnh", "Soft Edges", "부드러운 가장자리", "soft_edges", True),
+                    cmd("fx_reflection", "Phản chiếu", "Reflection", "반사", "reflection", True),
+                    cmd("fx_none", "Bỏ mọi hiệu ứng", "Reset", "모든 효과 제거", "pic_reset", True),
+                ),
+            ),
+        ),
+    )
+
+
 def parts_group(lang: str) -> RibbonGroupDef:
     return RibbonGroupDef(
         tr("Khối dùng lại", "Page Parts", "페이지 요소", lang=lang),
@@ -161,6 +205,17 @@ class PubliExtras:
             "pub.callout": lambda: self._shape_with_text(self.insert_callout_frame),
             "pub.ribbon": lambda: self._shape_with_text(self.insert_ribbon_banner),
             "pub.arch": lambda: self._shape_with_text(self.insert_arch_banner),
+            "pub.pic_crop": lambda: self._on_look(self._crop_form, picture=True),
+            "pub.pic_light": lambda: self._on_look(self._light_form, picture=True),
+            "pub.pic_tone": lambda: self._on_look(self._recolor_form, picture=True),
+            "pub.pic_clear": lambda: self._on_look(self._clear_form, picture=True),
+            "pub.pic_key": lambda: self._on_look(self._key_color_form, picture=True),
+            "pub.pic_blur": lambda: self._on_look(self._blur_form, picture=True),
+            "pub.fx_shadow": lambda: self._on_look(lambda: self._put_look(shadow=not self._selected_frame.get("shadow"))),
+            "pub.fx_glow": lambda: self._on_look(self._glow_form),
+            "pub.fx_soft": lambda: self._on_look(self._soft_form),
+            "pub.fx_reflection": lambda: self._on_look(lambda: self._put_look(reflection=not self._look().get("reflection"))),
+            "pub.fx_none": lambda: self._on_look(self._no_look),
             "pub.part_save": self._save_part,
             "pub.part_insert": self._insert_part,
             "pub.part_delete": self._delete_part,
@@ -189,6 +244,113 @@ class PubliExtras:
         if self._read_only:
             return None
         return ask_form(self, tr(*title, lang=self._lang), fields, lang=self._lang, note=tr(*note, lang=self._lang) if note else "")
+
+    # Pictures and effects
+
+    def _look(self) -> dict[str, Any]:
+        return dict((self._selected_frame or {}).get("look") or {})
+
+    def _on_look(self, act: Callable[[], object], *, picture: bool = False) -> None:
+        frame = self._selected_frame
+        if self._read_only:
+            return
+        if frame is None or (picture and frame.get("kind") != "image"):
+            what = ("một ảnh", "a picture", "그림을") if picture else ("một ảnh hoặc hình", "a picture or shape", "그림이나 도형을")
+            self._say(f"Hãy chọn {what[0]} trước.", f"Select {what[1]} first.", f"먼저 {what[2]} 선택하세요.")
+        elif frame.get("locked"):
+            self._say("Khung này đang khóa.", "This frame is locked.", "이 프레임은 잠겨 있습니다.")
+        elif frame.get("kind") in ("text", "table", "line"):
+            self._say("Hiệu ứng này dùng cho ảnh và hình, không dùng cho khung chữ, bảng và đường kẻ.", "These effects are for pictures and shapes, not for text boxes, tables and lines.", "이 효과는 그림과 도형에만 사용할 수 있습니다.")
+        else:
+            act()
+
+    def _put_look(self, **values: Any) -> None:
+        """One step to undo; ``shadow`` and the cut are settings of the frame itself."""
+        self._push_undo_snapshot()
+        frame, look = self._selected_frame, self._look()
+        for key, value in values.items():
+            if key == "shadow" or key.startswith("crop_") or key.endswith("_mm"):
+                frame[key] = value
+            elif value:
+                look[key] = value
+            else:
+                look.pop(key, None)
+        frame["look"] = look
+        self._on_mutated()
+
+    def _no_look(self) -> None:
+        self._put_look(shadow=False, **dict.fromkeys(self._look()))
+
+    def _crop_form(self) -> None:
+        f = self._selected_frame
+        sides = {"left": ("Trái:", "Left:", "왼쪽:"), "top": ("Trên:", "Top:", "위쪽:"), "right": ("Phải:", "Right:", "오른쪽:"), "bottom": ("Dưới:", "Bottom:", "아래쪽:")}
+        now = {k: float(f.get(f"crop_{k}") or 0.0) for k in sides}
+        got = self._form(("Cắt ảnh", "Crop Picture", "그림 자르기"), [Field(k, tr(*t, lang=self._lang), round(now[k] * 100, 1), 0, 45, " %") for k, t in sides.items()])
+        if not got:
+            return
+        new = {k: got[k] / 100.0 for k in now}
+        # What is left of the picture keeps its size and place on the page.
+        w = float(f["w_mm"]) / max(0.02, 1 - now["left"] - now["right"])
+        h = float(f["h_mm"]) / max(0.02, 1 - now["top"] - now["bottom"])
+        self._put_look(
+            **{f"crop_{k}": round(v, 4) for k, v in new.items()},
+            x_mm=round(float(f["x_mm"]) + w * (new["left"] - now["left"]), 2), y_mm=round(float(f["y_mm"]) + h * (new["top"] - now["top"]), 2),
+            w_mm=round(w * (1 - new["left"] - new["right"]), 2), h_mm=round(h * (1 - new["top"] - new["bottom"]), 2),
+        )
+
+    def _light_form(self) -> None:
+        l, look = self._lang, self._look()
+        got = self._form(("Sáng và tương phản", "Brightness and Contrast", "밝기 및 대비"), [
+            Field("img_brightness_pct", tr("Độ sáng:", "Brightness:", "밝기:", lang=l), int(look.get("img_brightness_pct") or 0), -100, 100, " %"),
+            Field("img_contrast_pct", tr("Tương phản:", "Contrast:", "대비:", lang=l), int(look.get("img_contrast_pct") or 0), -100, 100, " %"),
+        ])
+        if got:
+            self._put_look(**got)
+
+    def _recolor_form(self) -> None:
+        l, look = self._lang, self._look()
+        now = "gray" if look.get("img_grayscale") else next((k for k, v in TONES.items() if v[0] and v[0] == look.get("img_duotone_dark")), "none")
+        got = self._form(("Phủ màu ảnh", "Recolor", "다시 칠하기"), [
+            Field("tone", tr("Màu:", "Color:", "색:", lang=l), now, options=[(k, tr(*v[2], lang=l)) for k, v in TONES.items()]),
+            Field("bw", tr("Đen trắng hai màu, ngưỡng (0 = tắt):", "Black and white at (0 = off):", "흑백 임계값 (0 = 끔):", lang=l), int(look.get("img_bilevel_thresh") or 0), 0, 100, " %"),
+        ])
+        if got:
+            dark, light, _name = TONES[got["tone"]]
+            self._put_look(img_duotone_dark=dark, img_duotone_light=light, img_grayscale=got["tone"] == "gray", img_bilevel_thresh=int(got["bw"]))
+
+    def _clear_form(self) -> None:
+        shown = float(self._look().get("img_alpha_pct") or 0.0) or 100.0
+        got = self._form(("Độ trong của ảnh", "Picture Transparency", "그림 투명도"), [Field("pct", tr("Trong suốt:", "Transparency:", "투명도:", lang=self._lang), round(100.0 - shown), 0, 99, " %")])
+        if got:
+            self._put_look(img_alpha_pct=0.0 if got["pct"] < 0.5 else 100.0 - got["pct"])
+
+    def _key_color_form(self) -> None:
+        l = self._lang
+        got = self._form(("Xóa màu nền ảnh", "Set Transparent Color", "투명한 색 설정"), [
+            Field("on", tr("Làm trong suốt một màu", "Make one color transparent", "한 가지 색을 투명하게", lang=l), True),
+            Field("color", tr("Màu:", "Color:", "색:", lang=l), str(self._look().get("img_transparent_color") or "#FFFFFF"), kind="color"),
+        ])
+        if got:
+            self._put_look(img_transparent_color=str(got["color"]).upper() if got["on"] else "")
+
+    def _blur_form(self) -> None:
+        got = self._form(("Làm mờ ảnh", "Blur", "흐리게"), [Field("pt", tr("Độ mờ (0 = tắt):", "Radius (0 = off):", "반경 (0 = 끔):", lang=self._lang), float(self._look().get("img_blur_pt") or 0.0), 0, 100, " pt")])
+        if got:
+            self._put_look(img_blur_pt=got["pt"])
+
+    def _glow_form(self) -> None:
+        l, look = self._lang, self._look()
+        got = self._form(("Phát sáng", "Glow", "네온"), [
+            Field("pt", tr("Độ rộng (0 = tắt):", "Size (0 = off):", "크기 (0 = 끔):", lang=l), float(look.get("glow_radius_pt") or 10.0), 0, 64, " pt"),
+            Field("color", tr("Màu:", "Color:", "색:", lang=l), str(look.get("glow_color") or "#F59E0B"), kind="color"),
+        ])
+        if got:
+            self._put_look(glow_radius_pt=got["pt"], glow_color=got["color"] if got["pt"] else "")
+
+    def _soft_form(self) -> None:
+        got = self._form(("Mờ cạnh", "Soft Edges", "부드러운 가장자리"), [Field("pt", tr("Độ rộng (0 = tắt):", "Size (0 = off):", "크기 (0 = 끔):", lang=self._lang), float(self._look().get("soft_edge_pt") or 0.0), 0, 64, " pt")])
+        if got:
+            self._put_look(soft_edge_pt=got["pt"])
 
     # Text of a frame
 

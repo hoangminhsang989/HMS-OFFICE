@@ -2354,8 +2354,9 @@ fn test_r26_sheet_view_zoom_formulas_zeros_and_rich_text_shared_strings_roundtri
         },
     ];
     {
+        wb.set_cell_rich_text("Sheet1", CellCoord::new(1, 0).unwrap(), runs.clone())
+            .unwrap();
         let ws = wb.sheet_mut("Sheet1").unwrap();
-        ws.set_cell_rich_text(CellCoord::new(1, 0).unwrap(), runs.clone());
         ws.set_show_formulas(true);
         ws.set_show_zeros(false);
         ws.set_window_view(WindowViewMode::PageBreakPreview);
@@ -2394,8 +2395,8 @@ fn test_r26_sheet_view_zoom_formulas_zeros_and_rich_text_shared_strings_roundtri
         rt.get_cell_value("Sheet1", 1, 0).unwrap(),
         CellValue::Text("HMS Bold Italic Red".to_string())
     );
-    let rt_runs = rws
-        .cell_rich_text(CellCoord::new(1, 0).unwrap())
+    let rt_runs = rt
+        .cell_rich_text("Sheet1", CellCoord::new(1, 0).unwrap())
         .expect("rich runs");
     assert_eq!(rt_runs.len(), 4);
     assert!(rt_runs[0].bold);
@@ -3548,6 +3549,7 @@ fn test_r39_excel16_calc_chain_and_ctrl_props_roundtrip() {
         .unwrap();
 
     let cb = DrawingObject {
+        source: None,
         id: 1,
         name: "Check Box 1".to_string(),
         rotation_deg: 0.0,
@@ -3583,6 +3585,7 @@ fn test_r39_excel16_calc_chain_and_ctrl_props_roundtrip() {
         },
     };
     let sp = DrawingObject {
+        source: None,
         id: 2,
         name: "Spinner 2".to_string(),
         rotation_deg: 0.0,
@@ -3737,10 +3740,12 @@ fn test_r40_excel16_sheet_background_picture_x14_dv_and_rph_roundtrip() {
     wb.set_cell_input("Lists", 1, 0, "Pending").unwrap();
     wb.set_cell_input("Lists", 2, 0, "Rejected").unwrap();
     wb.set_cell_input("Sheet1", 0, 0, "東京").unwrap();
-    wb.sheet_mut("Sheet1").unwrap().set_cell_phonetic(
+    wb.set_cell_phonetic(
+        "Sheet1",
         CellCoord::new(0, 0).unwrap(),
         Some("トウキョウ".to_string()),
-    );
+    )
+    .unwrap();
 
     // 1x1 valid PNG payload for worksheet background picture
     let png_bytes: Vec<u8> = vec![
@@ -3822,7 +3827,7 @@ fn test_r40_excel16_sheet_background_picture_x14_dv_and_rph_roundtrip() {
     let rt = read_xlsx_bytes(&bytes).unwrap();
     let rws = rt.sheet("Sheet1").unwrap();
     assert_eq!(
-        rws.cell_phonetic(CellCoord::new(0, 0).unwrap()),
+        rt.cell_phonetic("Sheet1", CellCoord::new(0, 0).unwrap()),
         Some("トウキョウ")
     );
     let rt_bg_mid = rws
