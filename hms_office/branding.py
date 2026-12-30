@@ -12,7 +12,7 @@ from typing import Any
 from hms_office.common.runtime_paths import portable_data_root, write_small_json
 
 SUITE_BRAND_NAME = "HMS-ESUITE"
-SUITE_VERSION = "0.1.9"
+SUITE_VERSION = "0.1.10"
 
 
 @dataclass(frozen=True, slots=True)

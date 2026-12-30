@@ -2598,15 +2598,14 @@ impl DataValidationsParser {
                                 }
                             }
                             ValidationType::List => {
-                                if !decoded.starts_with('"')
-                                    && !decoded.starts_with('=')
-                                    && !decoded.contains(',')
-                                    && (decoded.contains(':')
-                                        || decoded.contains('!')
-                                        || decoded.contains('[')
-                                        || decoded.contains('$')
-                                        || decoded.ends_with('#'))
-                                {
+                                // Typed lists stand in quotes; anything else is a range, a name
+                                // or a formula. A few programs leave the quotes out.
+                                let is_formula = || {
+                                    decoded.contains([':', '!', '[', '$', '#', '('])
+                                        || crate::formula::parse_formula(&format!("={decoded}"))
+                                            .is_ok()
+                                };
+                                if !decoded.starts_with(['"', '=']) && is_formula() {
                                     format!("={decoded}")
                                 } else {
                                     decoded

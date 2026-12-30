@@ -3410,3 +3410,66 @@ fn test_shift_rows_below_and_outline_diff_with_row_bands() {
         27.5
     );
 }
+
+fn list_rule(formula: &str) -> hms_excel_core::grid::validation::ValidationRule {
+    use hms_excel_core::grid::validation::{ValidationRule, ValidationType};
+    let a1 = CellCoord { row: 0, col: 0 };
+    let mut rule = ValidationRule::new(vec![(a1, a1)]);
+    rule.dv_type = ValidationType::List;
+    rule.formula1 = Some(formula.into());
+    rule
+}
+
+/// A list from a name or a formula must not become typed text when a file is saved again.
+#[test]
+fn lists_from_names_and_formulas_stay_formulas() {
+    use hms_excel_core::commands::SetValidationCommand;
+    for (typed, in_file, read) in [
+        ("=Ds", "Ds", "=Ds"),
+        ("=INDIRECT(B1)", "INDIRECT(B1)", "=INDIRECT(B1)"),
+        (
+            "=OFFSET($H$1,0,0,2,1)",
+            "OFFSET($H$1,0,0,2,1)",
+            "=OFFSET($H$1,0,0,2,1)",
+        ),
+        ("=H1", "H1", "=H1"),
+        ("\"a,b\"", "\"a,b\"", "\"a,b\""),
+        ("có,không", "\"có,không\"", "\"có,không\""),
+    ] {
+        let mut wb = Workbook::new();
+        let mut h = CommandHistory::new();
+        let one = SetValidationCommand::new("Sheet1", list_rule(typed));
+        h.execute(Box::new(one), &mut wb).unwrap();
+        for _ in 0..2 {
+            let bytes = write_xlsx_bytes(&wb).unwrap();
+            let xml = read_zip_entry(&bytes, "xl/worksheets/sheet1.xml");
+            let want = format!("<formula1>{in_file}</formula1>");
+            assert!(xml.replace("&quot;", "\"").contains(&want), "{xml}");
+            wb = read_xlsx_bytes(&bytes).unwrap();
+            let rule = &wb.sheet("Sheet1").unwrap().validation_rules()[0];
+            assert_eq!(rule.formula1.as_deref(), Some(read));
+        }
+    }
+}
+
+/// Files store limits without `=`; those that are cells shift, all others stay.
+#[test]
+fn limits_that_are_cells_shift() {
+    use hms_excel_core::grid::validation::ValidationType;
+    for (kind, f, after) in [
+        (ValidationType::Whole, "B1", "D4"),
+        (ValidationType::Decimal, "$B1+1", "$B4+1"),
+        (ValidationType::Whole, "=B1", "=D4"),
+        (ValidationType::Whole, "5", "5"),
+        (ValidationType::Time, "10:30", "10:30"),
+        (ValidationType::Time, "10:30 AM", "10:30 AM"),
+        (ValidationType::Date, "2026-01-05", "2026-01-05"),
+        (ValidationType::Custom, "B1>0", "D4>0"),
+        (ValidationType::List, "B1,B2", "B1,B2"),
+    ] {
+        let mut rule = list_rule(f);
+        rule.dv_type = kind;
+        rule.shift_relative_formulas(3, 2);
+        assert_eq!(rule.formula1.as_deref(), Some(after), "{kind:?} {f}");
+    }
+}

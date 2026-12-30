@@ -226,39 +226,17 @@ impl ValidationRule {
         if delta == 0 {
             return;
         }
-        let is_list = self.dv_type == ValidationType::List;
-        let is_custom = self.dv_type == ValidationType::Custom;
-        for slot in [&mut self.formula1, &mut self.formula2] {
-            let Some(ref mut f) = slot else {
-                continue;
-            };
-            let trimmed = f.trim();
-            if trimmed.is_empty() || (is_list && !trimmed.starts_with('=')) {
-                continue;
-            }
-            if trimmed.starts_with('=') || is_custom {
-                let has_eq = trimmed.starts_with('=');
-                let eq_form = if has_eq {
-                    trimmed.to_string()
-                } else {
-                    format!("={trimmed}")
-                };
-                let shifted = crate::formula::shift_formula_structural(
-                    &eq_form,
-                    formula_sheet,
-                    target_sheet,
-                    min_row,
-                    min_col,
-                    delta,
-                    scope,
-                );
-                *f = if has_eq {
-                    shifted
-                } else {
-                    shifted.strip_prefix('=').unwrap_or(&shifted).to_string()
-                };
-            }
-        }
+        self.map_formulas(&|f| {
+            crate::formula::shift_formula_structural(
+                f,
+                formula_sheet,
+                target_sheet,
+                min_row,
+                min_col,
+                delta,
+                scope,
+            )
+        });
     }
 
     /// Shifts relative formula references when the rule's top-left anchor moves by `(dr, dc)`.
@@ -266,25 +244,25 @@ impl ValidationRule {
         if dr == 0 && dc == 0 {
             return;
         }
-        let shift_opt = |slot: &mut Option<String>, is_list: bool| {
-            let Some(ref mut f) = slot else {
-                return;
-            };
-            let trimmed = f.trim();
-            if trimmed.is_empty() {
-                return;
+        self.map_formulas(&|f| shift_cf_expr_preserving_eq(f, dr, dc));
+    }
+
+    /// Changes the formulas, which `change` gets and returns with a leading `=`. Typed lists,
+    /// numbers, dates and times stay as they are.
+    fn map_formulas(&mut self, change: &dyn Fn(&str) -> String) {
+        let kind = self.dv_type;
+        for f in [&mut self.formula1, &mut self.formula2]
+            .into_iter()
+            .flatten()
+        {
+            let raw = f.trim();
+            if raw.starts_with('=') {
+                *f = change(raw);
+            } else if is_bare_formula(kind, raw) {
+                let new = change(&format!("={raw}"));
+                *f = new.strip_prefix('=').unwrap_or(&new).to_string();
             }
-            if is_list && !trimmed.starts_with('=') {
-                // Inline CSV list literal (never shifted)
-                return;
-            }
-            if trimmed.starts_with('=') || self.dv_type == ValidationType::Custom {
-                *f = shift_cf_expr_preserving_eq(f, dr, dc);
-            }
-        };
-        let is_list = self.dv_type == ValidationType::List;
-        shift_opt(&mut self.formula1, is_list);
-        shift_opt(&mut self.formula2, is_list);
+        }
     }
 }
 
@@ -394,6 +372,21 @@ pub fn validate_validation_rule(rule: &ValidationRule) -> Result<(), GridError> 
         }
     }
     Ok(())
+}
+
+/// Whether a limit without a leading `=`, as files store them, is a formula: `B1`, but not `5`,
+/// `10:30` or a typed list.
+fn is_bare_formula(kind: ValidationType, raw: &str) -> bool {
+    match kind {
+        ValidationType::Custom => !raw.is_empty(),
+        ValidationType::Any | ValidationType::List => false,
+        _ => {
+            raw.contains(|c: char| c.is_ascii_alphabetic())
+                && !raw.starts_with('"')
+                && parse_date_string_to_serial(raw, false).is_none()
+                && parse_time_string_to_fraction(raw).is_none()
+        }
+    }
 }
 
 /// Normalizes a rule's `sqref` and validates it.
