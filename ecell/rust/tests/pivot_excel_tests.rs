@@ -330,7 +330,7 @@ fn items_come_in_the_order_they_are_shown_in() {
     let mut wb = records();
     let case = TABLES
         .split("case\t")
-        .find(|c| c.starts_with("rr\n"))
+        .find(|c| c.lines().next() == Some("rr"))
         .unwrap();
     let (id, _) = make(&mut wb, case);
     let names = |wb: &Workbook, f: &str| -> Vec<String> {
@@ -359,7 +359,7 @@ fn another_source_takes_the_place_of_the_first() {
     let mut wb = records();
     let case = TABLES
         .split("case\t")
-        .find(|c| c.starts_with("rr\n"))
+        .find(|c| c.lines().next() == Some("rr"))
         .unwrap();
     let (id, rows) = make(&mut wb, case);
     wb.add_sheet_direct("New").unwrap();
