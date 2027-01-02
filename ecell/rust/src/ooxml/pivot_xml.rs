@@ -8,14 +8,14 @@ use serde::{Deserialize, Serialize};
 use crate::format::{date_to_serial, serial_to_date};
 use crate::formula::parser::parse_a1_ref;
 use crate::grid::cell::format_number;
-use crate::grid::pivot::{compute_date_group_items, compute_numeric_group_items};
+use crate::grid::pivot::{compute_date_group_items, compute_numeric_group_items, pivot_item_order};
 use crate::grid::{
     col_to_letters, AnchorKind, CellCoord, ConsolidationFunction, ExcelError, PivotCache,
     PivotCacheField, PivotCacheValue, PivotCalculatedField, PivotCalculatedItem, PivotDataField,
     PivotDateGroupingKind, PivotFieldCalculation, PivotFieldFilter, PivotFieldOrientation,
-    PivotFieldSpec, PivotFilterType, PivotGroupingSpec, PivotReportLayout, PivotSlicer, PivotTable,
-    PivotTableSourceType, PivotTableStyleInfo, SlicerCrossFilterType, SlicerSort, SortOrder,
-    Workbook,
+    PivotFieldSpec, PivotFilterType, PivotGroupingSpec, PivotLine, PivotReportLayout, PivotSlicer,
+    PivotTable, PivotTableSourceType, PivotTableStyleInfo, SlicerCrossFilterType, SlicerSort,
+    SortOrder, Workbook,
 };
 
 use super::{
@@ -1577,11 +1577,16 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
     if !pt.col_grand_totals {
         root = root.with_attribute(("colGrandTotals", "0"));
     }
+    let down = pt.values_in_rows && pt.data_fields.len() > 1;
+    if down {
+        root = root.with_attribute(("dataOnRows", "1"));
+    }
     match eff_layout {
         PivotReportLayout::Compact => {
             root = root
                 .with_attribute(("compact", "1"))
                 .with_attribute(("outline", "1"))
+                .with_attribute(("outlineData", "1"))
                 .with_attribute(("compactData", "1"));
         }
         PivotReportLayout::Outline => {
@@ -1636,24 +1641,112 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
             SchemaFieldKind::CalcField { .. } => Vec::new(),
         }
     };
+    // The order the field lists its items in. What points at an item counts in it.
+    let item_order = |xml_idx: usize| -> Vec<usize> {
+        let same = |f: &&PivotFieldSpec, base_idx: usize| {
+            f.name.eq_ignore_ascii_case(&cache.fields[base_idx].name)
+        };
+        match &schema.fields[xml_idx].kind {
+            SchemaFieldKind::Base {
+                base_idx,
+                num_group: None,
+                ..
+            } => match pt.fields.iter().find(|f| same(f, *base_idx)) {
+                Some(f) if resolve_pt_field_grouping(f, *base_idx).is_none() => {
+                    pivot_item_order(f, &cache.fields[*base_idx].shared_items, date_1904)
+                }
+                _ => (0..cache.fields[*base_idx].shared_items.len()).collect(),
+            },
+            SchemaFieldKind::Base { base_idx, .. }
+            | SchemaFieldKind::DateLevel { base_idx, .. } => {
+                let mut all: Vec<usize> = (0..field_domain_labels(xml_idx).len()).collect();
+                let spec = pt.fields.iter().find(|f| same(f, *base_idx));
+                if spec.is_some_and(|f| f.sort_order == Some(SortOrder::Descending)) {
+                    all.reverse();
+                }
+                all
+            }
+            SchemaFieldKind::CalcField { .. } => Vec::new(),
+        }
+    };
+    let ordered_labels = |xml_idx: usize| -> Vec<String> {
+        let labels = field_domain_labels(xml_idx);
+        item_order(xml_idx)
+            .into_iter()
+            .filter_map(|i| labels.get(i).cloned())
+            .collect()
+    };
+    // The one item a page shows, by its place in that order.
+    let page_item = |f: &PivotFieldSpec, xml_idx: usize| -> Option<usize> {
+        if f.hidden_items.is_empty() && f.selected_items.is_none() {
+            return None;
+        }
+        let labels = ordered_labels(xml_idx);
+        let mut shown = (0..labels.len()).filter(|&i| f.allows_item(&labels[i]));
+        let first = shown.next()?;
+        shown.next().is_none().then_some(first)
+    };
+    let sorted_by = |f: &PivotFieldSpec| -> Option<usize> {
+        let name = f.sort_by_data_field.as_ref()?;
+        let named = |d: &PivotDataField| {
+            d.caption.eq_ignore_ascii_case(name) || d.field_name.eq_ignore_ascii_case(name)
+        };
+        pt.data_fields.iter().position(named)
+    };
+    let write_sort_scope = |w: &mut Writer<&mut W>, data: usize| -> std::io::Result<()> {
+        let data = data.to_string();
+        w.create_element("autoSortScope").write_inner_content(|w| {
+            w.create_element("pivotArea")
+                .with_attribute(("dataOnly", "0"))
+                .with_attribute(("outline", "0"))
+                .with_attribute(("fieldPosition", "0"))
+                .write_inner_content(|w| {
+                    w.create_element("references")
+                        .with_attribute(("count", "1"))
+                        .write_inner_content(|w| {
+                            w.create_element("reference")
+                                .with_attribute(("field", "4294967294"))
+                                .with_attribute(("count", "1"))
+                                .with_attribute(("selected", "0"))
+                                .write_inner_content(|w| {
+                                    w.create_element("x")
+                                        .with_attribute(("v", data.as_str()))
+                                        .write_empty()?;
+                                    Ok(())
+                                })?;
+                            Ok(())
+                        })?;
+                    Ok(())
+                })?;
+            Ok(())
+        })?;
+        Ok(())
+    };
 
     root.write_inner_content(|w| {
         let (loc_tl, loc_br) = pt.location_bounds.unwrap_or((pt.top_left, pt.top_left));
         let ref_str = format_a1_range(loc_tl, loc_br);
-        let xml_fhr = if pt.first_data_row >= 1 && pt.first_header_row == 0 {
-            1
-        } else {
-            pt.first_header_row
-        };
-        let fhr = xml_fhr.to_string();
+        let fhr = pt.first_header_row.to_string();
         let fdr = pt.first_data_row.to_string();
         let fdc = pt.first_data_col.to_string();
-        w.create_element("location")
+        let pages = pt
+            .fields
+            .iter()
+            .filter(|f| f.orientation == PivotFieldOrientation::PageField)
+            .count()
+            .to_string();
+        let mut location = w
+            .create_element("location")
             .with_attribute(("ref", ref_str.as_str()))
             .with_attribute(("firstHeaderRow", fhr.as_str()))
             .with_attribute(("firstDataRow", fdr.as_str()))
-            .with_attribute(("firstDataCol", fdc.as_str()))
-            .write_empty()?;
+            .with_attribute(("firstDataCol", fdc.as_str()));
+        if pages != "0" {
+            location = location
+                .with_attribute(("rowPageCount", pages.as_str()))
+                .with_attribute(("colPageCount", "1"));
+        }
+        location.write_empty()?;
 
         struct XmlAxisLevel {
             xml_fld_idx: usize,
@@ -1680,7 +1773,7 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                             if let Some(&syn_idx) = schema.date_level_idx.get(&(base_idx, dk)) {
                                 levels.push(XmlAxisLevel {
                                     xml_fld_idx: syn_idx,
-                                    items: field_domain_labels(syn_idx),
+                                    items: ordered_labels(syn_idx),
                                 });
                             }
                         }
@@ -1688,23 +1781,13 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                     Some(PivotGroupingSpec::Numeric { .. }) => {
                         levels.push(XmlAxisLevel {
                             xml_fld_idx: base_idx,
-                            items: field_domain_labels(base_idx),
+                            items: ordered_labels(base_idx),
                         });
                     }
                     None => {
-                        let shared: Vec<String> = cache
-                            .fields
-                            .get(base_idx)
-                            .map(|cf| {
-                                cf.shared_items
-                                    .iter()
-                                    .map(|v| v.display_string(date_1904))
-                                    .collect()
-                            })
-                            .unwrap_or_default();
                         levels.push(XmlAxisLevel {
                             xml_fld_idx: base_idx,
-                            items: shared,
+                            items: ordered_labels(base_idx),
                         });
                     }
                 }
@@ -1757,15 +1840,15 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                 }
                             });
                             let mut pf = w.create_element("pivotField");
+                            if eff_layout != PivotReportLayout::Compact {
+                                pf = pf.with_attribute(("compact", "0"));
+                            }
+                            if eff_layout == PivotReportLayout::Tabular {
+                                pf = pf.with_attribute(("outline", "0"));
+                            }
                             if let Some((spec, _)) = matched_spec {
                                 if let Some(axis) = spec.orientation.as_ooxml_axis() {
                                     pf = pf.with_attribute(("axis", axis));
-                                }
-                                if eff_layout != PivotReportLayout::Compact {
-                                    pf = pf.with_attribute(("compact", "0"));
-                                }
-                                if eff_layout == PivotReportLayout::Tabular {
-                                    pf = pf.with_attribute(("outline", "0"));
                                 }
                                 if matches!(
                                     spec.orientation,
@@ -1774,7 +1857,7 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                 ) {
                                     pf = pf.with_attribute((
                                         "subtotalTop",
-                                        if eff_layout == PivotReportLayout::Tabular {
+                                        if eff_layout == PivotReportLayout::Tabular || spec.subtotals_below {
                                             "0"
                                         } else {
                                             "1"
@@ -1791,11 +1874,17 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                 if spec.insert_blank_line || (pt.insert_blank_rows && is_outer_row_level) {
                                     pf = pf.with_attribute(("insertBlankRow", "1"));
                                 }
-                                if spec.orientation == PivotFieldOrientation::PageField {
+                                if spec.orientation == PivotFieldOrientation::PageField
+                                    && !group_items.iter().all(|i| spec.allows_item(i))
+                                    && xml_fidx.and_then(|i| page_item(spec, i)).is_none()
+                                {
                                     pf = pf
                                         .with_attribute(("multipleItemSelectionAllowed", "1"));
                                 }
-                                if let Some(so) = spec.sort_order {
+                                let sorted = spec.sort_order.or_else(|| {
+ sorted_by(spec).map(|_| SortOrder::Ascending)
+ });
+ if let Some(so) = sorted {
                                     pf = pf.with_attribute((
                                         "sortType",
                                         match so {
@@ -1817,17 +1906,25 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                         | PivotFieldOrientation::PageField
                                 ) && !group_items.is_empty()
                             }) {
-                                let icnt = (group_items.len() + 1).to_string();
+                                let icnt =
+                                    (group_items.len() + usize::from(spec.show_subtotals)).to_string();
+                                let xml_fidx = schema.date_level_idx.get(&(*base_idx, *kind));
+                                let (xml_fidx, page) = (
+                                    xml_fidx.copied().unwrap_or(*base_idx),
+                                    spec.orientation == PivotFieldOrientation::PageField,
+                                );
+                                let one = page && page_item(spec, xml_fidx).is_some();
                                 pf.write_inner_content(|w| {
                                     w.create_element("items")
                                         .with_attribute(("count", icnt.as_str()))
                                         .write_inner_content(|w| {
-                                            for (i, disp) in group_items.iter().enumerate() {
+                                            for i in item_order(xml_fidx) {
+                                                let disp = &group_items[i];
                                                 let idx_s = i.to_string();
                                                 let mut it = w
                                                     .create_element("item")
                                                     .with_attribute(("x", idx_s.as_str()));
-                                                if is_last && !spec.allows_item(disp) {
+                                                if is_last && !one && !spec.allows_item(disp) {
                                                     it = it.with_attribute(("h", "1"));
                                                 }
                                                 if spec.is_item_collapsed(disp) {
@@ -1835,11 +1932,16 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                                 }
                                                 it.write_empty()?;
                                             }
-                                            w.create_element("item")
-                                                .with_attribute(("t", "default"))
-                                                .write_empty()?;
+                                            if spec.show_subtotals {
+                                                w.create_element("item")
+                                                    .with_attribute(("t", "default"))
+                                                    .write_empty()?;
+                                            }
                                             Ok(())
                                         })?;
+                                    if let Some(i) = sorted_by(spec) {
+ write_sort_scope(w, i)?;
+ }
                                     if need_fill_down {
                                         w.create_element("extLst").write_inner_content(|w| {
                                             w.create_element("ext")
@@ -1887,16 +1989,16 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                 )
                             });
                             let mut pf = w.create_element("pivotField");
+                            if eff_layout != PivotReportLayout::Compact {
+                                pf = pf.with_attribute(("compact", "0"));
+                            }
+                            if eff_layout == PivotReportLayout::Tabular {
+                                pf = pf.with_attribute(("outline", "0"));
+                            }
                             if !is_date_grouped_axis {
                                 if let Some(spec) = fspec {
                                     if let Some(axis) = spec.orientation.as_ooxml_axis() {
                                         pf = pf.with_attribute(("axis", axis));
-                                    }
-                                    if eff_layout != PivotReportLayout::Compact {
-                                        pf = pf.with_attribute(("compact", "0"));
-                                    }
-                                    if eff_layout == PivotReportLayout::Tabular {
-                                        pf = pf.with_attribute(("outline", "0"));
                                     }
                                     if matches!(
                                         spec.orientation,
@@ -1905,7 +2007,7 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                     ) {
                                         pf = pf.with_attribute((
                                             "subtotalTop",
-                                            if eff_layout == PivotReportLayout::Tabular {
+                                            if eff_layout == PivotReportLayout::Tabular || spec.subtotals_below {
                                                 "0"
                                             } else {
                                                 "1"
@@ -1923,13 +2025,21 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                     {
                                         pf = pf.with_attribute(("insertBlankRow", "1"));
                                     }
-                                    if spec.orientation == PivotFieldOrientation::PageField {
+                                    if spec.orientation == PivotFieldOrientation::PageField
+                                        && !field_domain_labels(*base_idx)
+                                            .iter()
+                                            .all(|i| spec.allows_item(i))
+                                        && page_item(spec, *base_idx).is_none()
+                                    {
                                         pf = pf.with_attribute((
                                             "multipleItemSelectionAllowed",
                                             "1",
                                         ));
                                     }
-                                    if let Some(so) = spec.sort_order {
+                                    let sorted = spec.sort_order.or_else(|| {
+ sorted_by(spec).map(|_| SortOrder::Ascending)
+ });
+ if let Some(so) = sorted {
                                         pf = pf.with_attribute((
                                             "sortType",
                                             match so {
@@ -2015,18 +2125,29 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                                 .map(|ci| (labels.len() + off, ci))
                                         })
                                         .collect();
-                                let icnt = (labels.len() + calc_items_for_field.len() + 1).to_string();
+                                let totals = spec_opt.is_none_or(|s| s.show_subtotals);
+                                let icnt = labels.len()
+                                    + calc_items_for_field.len()
+                                    + usize::from(totals);
+                                let icnt = icnt.to_string();
+                                let one = spec_opt.is_some_and(|s| {
+                                    s.orientation == PivotFieldOrientation::PageField
+                                        && page_item(s, *base_idx).is_some()
+                                });
                                 pf.write_inner_content(|w| {
                                     w.create_element("items")
                                         .with_attribute(("count", icnt.as_str()))
                                         .write_inner_content(|w| {
-                                            for (i, disp) in labels.iter().enumerate() {
+                                            for i in item_order(*base_idx) {
+                                                let Some(disp) = labels.get(i) else {
+                                                    continue;
+                                                };
                                                 let idx_s = i.to_string();
                                                 let mut it = w
                                                     .create_element("item")
                                                     .with_attribute(("x", idx_s.as_str()));
                                                 if let Some(spec) = spec_opt {
-                                                    if !spec.allows_item(disp) {
+                                                    if !one && !spec.allows_item(disp) {
                                                         it = it.with_attribute(("h", "1"));
                                                     }
                                                     if spec.is_item_collapsed(disp) {
@@ -2048,11 +2169,16 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                                 }
                                                 it.write_empty()?;
                                             }
-                                            w.create_element("item")
-                                                .with_attribute(("t", "default"))
-                                                .write_empty()?;
+                                            if totals {
+                                                w.create_element("item")
+                                                    .with_attribute(("t", "default"))
+                                                    .write_empty()?;
+                                            }
                                             Ok(())
                                         })?;
+                                    if let Some(i) = spec_opt.and_then(sorted_by) {
+ write_sort_scope(w, i)?;
+ }
                                     if need_fill_down {
                                         w.create_element("extLst").write_inner_content(|w| {
                                             w.create_element("ext")
@@ -2168,9 +2294,24 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                 let c0 = loc_tl.col + pt.first_data_col;
                 for r in (loc_tl.row + pt.first_data_row)..=loc_br.row {
                     let Some(entry) = pt.cell_entries.get(&CellCoord { row: r, col: c0 }) else {
-                        ok = false;
-                        break;
+                        let line = (r - loc_tl.row - pt.first_data_row) as usize;
+                        let blank = pt.plan.lines.get(line) == Some(&PivotLine::Blank);
+                        match r_items.last().and_then(|i| i.xs.first().copied()) {
+                            Some(x) if blank => {
+                                r_items.push(XmlAxisItem {
+                                    item_type: Some("blank"),
+                                    i_attr: None,
+                                    xs: vec![x],
+                                });
+                                continue;
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
                     };
+                    let down = pt.values_in_rows && d_len > 1;
                     if entry.is_row_grand_total {
                         let df_i = entry.data_field_idx;
                         let i_attr = (pt.values_in_rows && d_len > 1 && df_i > 0).then_some(df_i);
@@ -2204,14 +2345,14 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                             break;
                         }
                         let df_i = entry.data_field_idx;
-                        if pt.values_in_rows
-                            && d_len > 1
-                            && entry.row_items.len() == row_axis_levels.len()
-                        {
+                        if down && !entry.is_row_blank_parent && !entry.is_row_subtotal {
                             xs.push(df_i);
                         }
+                        // A total over its lines is no line of its own.
+                        let own = entry.is_row_subtotal
+                            && (down || eff_layout == PivotReportLayout::Tabular);
                         r_items.push(XmlAxisItem {
-                            item_type: entry.is_row_subtotal.then_some("default"),
+                            item_type: own.then_some("default"),
                             i_attr: (pt.values_in_rows && d_len > 1 && df_i > 0).then_some(df_i),
                             xs,
                         });
@@ -2304,7 +2445,7 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                         let df_i = entry.data_field_idx;
                         if !pt.values_in_rows
                             && d_len > 1
-                            && entry.col_items.len() == col_axis_levels.len()
+                            && !entry.is_col_subtotal
                         {
                             xs.push(df_i);
                         }
@@ -2353,17 +2494,7 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                         .unwrap_or(base_idx),
                     _ => base_idx,
                 };
-                let labels = field_domain_labels(xml_idx);
-                let mut allowed_indices = Vec::new();
-                for (i, lbl) in labels.iter().enumerate() {
-                    if f.allows_item(lbl) {
-                        allowed_indices.push(i);
-                    }
-                }
-                let single_item = (allowed_indices.len() == 1
-                    && (!f.hidden_items.is_empty() || f.selected_items.is_some()))
-                .then(|| allowed_indices[0]);
-                Some((xml_idx, f, single_item))
+                Some((xml_idx, f, page_item(f, xml_idx)))
             })
             .collect();
         if !page_entries.is_empty() {
@@ -2419,9 +2550,9 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                     el = el.with_attribute(("baseField", bf_idx_str.as_str()));
                                     let bitem_opt: Option<u32> = if let Some(ref bi) = df.base_item {
                                         if bi.eq_ignore_ascii_case("(previous)") {
-                                            Some(1_048_832)
+                                            Some(1_048_828)
                                         } else if bi.eq_ignore_ascii_case("(next)") {
-                                            Some(1_048_833)
+                                            Some(1_048_829)
                                         } else {
                                             cache.fields.get(bidx).and_then(|cf| {
                                                 cf.shared_items
@@ -2433,8 +2564,11 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
                                                                 .eq_ignore_ascii_case(bi)
                                                         })
                                                     })
-                                                    .map(|idx| idx as u32)
                                             })
+                                            .and_then(|i| {
+                                                item_order(bidx).iter().position(|&o| o == i)
+                                            })
+                                            .map(|idx| idx as u32)
                                         }
                                     } else if matches!(
                                         df.calculation,
@@ -2679,17 +2813,17 @@ pub(crate) fn write_pivot_table_xml<W: Write>(
         };
         if let Ok(json) = serde_json::to_string(&meta) {
             w.create_element("extLst").write_inner_content(|w| {
-                if pt.repeat_all_labels {
-                    w.create_element("ext")
-                        .with_attribute(("uri", "{962EF5D1-5CA2-4c93-8EF4-DBF5C05439D2}"))
-                        .with_attribute(("xmlns:x14", NS_X14))
-                        .write_inner_content(|w| {
-                            w.create_element("x14:pivotTableDefinition")
-                                .with_attribute(("fillDownLabelsDefault", "1"))
-                                .write_empty()?;
-                            Ok(())
-                        })?;
-                }
+                w.create_element("ext")
+                    .with_attribute(("uri", "{962EF5D1-5CA2-4c93-8EF4-DBF5C05439D2}"))
+                    .with_attribute(("xmlns:x14", NS_X14))
+                    .write_inner_content(|w| {
+                        let mut more = w.create_element("x14:pivotTableDefinition");
+                        if pt.repeat_all_labels {
+                            more = more.with_attribute(("fillDownLabelsDefault", "1"));
+                        }
+                        more.with_attribute(("hideValuesRow", "1")).write_empty()?;
+                        Ok(())
+                    })?;
                 w.create_element("ext")
                     .with_attribute(("uri", HMS_PIVOT_EXT_URI))
                     .with_attribute(("xmlns:hms", NS_HMS))
@@ -2730,7 +2864,11 @@ pub(crate) fn parse_pivot_table_xml(
 
     struct RawPivotField {
         show_subtotals: bool,
+        subtotals_below: bool,
         sort_order: Option<SortOrder>,
+        /// What stands on each place of the list.
+        items: Vec<usize>,
+        by_value: Option<usize>,
         hidden_item_indices: Vec<usize>,
         collapsed_item_indices: Vec<usize>,
         insert_blank_line: bool,
@@ -2752,6 +2890,7 @@ pub(crate) fn parse_pivot_table_xml(
     let mut cur_flt_attr_vals: Vec<String> = Vec::new();
     let mut cur_pfield_idx: Option<usize> = None;
     let mut in_pf_items = false;
+    let mut in_sort_scope = false;
     let mut raw_row_indices: Vec<i32> = Vec::new();
     let mut raw_col_indices: Vec<i32> = Vec::new();
     let mut raw_page_entries: Vec<(usize, Option<usize>)> = Vec::new();
@@ -2785,6 +2924,7 @@ pub(crate) fn parse_pivot_table_xml(
             Event::End(e) => {
                 match e.name().local_name().as_ref() {
                     "items" => in_pf_items = false,
+                    "autoSortScope" => in_sort_scope = false,
                     "pivotField" => {
                         in_pf_items = false;
                         cur_pfield_idx = None;
@@ -2912,7 +3052,7 @@ pub(crate) fn parse_pivot_table_xml(
                 pt.first_data_col = get_attr_u32(&e, "firstDataCol").unwrap_or(1) as u16;
             }
             "pivotField" if !e.name().as_ref().contains(':') => {
-                let _subtotal_top = get_attr_bool(&e, "subtotalTop").unwrap_or(true);
+                let subtotal_top = get_attr_bool(&e, "subtotalTop").unwrap_or(true);
                 let default_sub = get_attr_bool(&e, "defaultSubtotal").unwrap_or(true);
                 let insert_blank_line = get_attr_bool(&e, "insertBlankRow").unwrap_or(false);
                 let sort_order = get_attr(&e, "sortType").and_then(|s| {
@@ -2924,9 +3064,13 @@ pub(crate) fn parse_pivot_table_xml(
                         None
                     }
                 });
+                let outline = get_attr_bool(&e, "outline").unwrap_or(true);
                 raw_pfields.push(RawPivotField {
                     show_subtotals: default_sub,
+                    subtotals_below: outline && !subtotal_top,
                     sort_order,
+                    items: Vec::new(),
+                    by_value: None,
                     hidden_item_indices: Vec::new(),
                     collapsed_item_indices: Vec::new(),
                     insert_blank_line,
@@ -2949,6 +3093,9 @@ pub(crate) fn parse_pivot_table_xml(
             }
             "item" if in_pf_items && cur_pfield_idx.is_some() => {
                 if let Some(idx) = cur_pfield_idx {
+                    if let Some(x) = get_attr_u32(&e, "x") {
+                        raw_pfields[idx].items.push(x as usize);
+                    }
                     if get_attr_bool(&e, "h") == Some(true) {
                         if let Some(xi) = get_attr_u32(&e, "x") {
                             raw_pfields[idx].hidden_item_indices.push(xi as usize);
@@ -2959,6 +3106,12 @@ pub(crate) fn parse_pivot_table_xml(
                             raw_pfields[idx].collapsed_item_indices.push(xi as usize);
                         }
                     }
+                }
+            }
+            "autoSortScope" => in_sort_scope = !is_empty,
+            "x" if in_sort_scope => {
+                if let Some(raw) = cur_pfield_idx.and_then(|i| raw_pfields.get_mut(i)) {
+                    raw.by_value = Some(get_attr_u32(&e, "v").unwrap_or(0) as usize);
                 }
             }
             "filter" => {
@@ -3243,6 +3396,12 @@ pub(crate) fn parse_pivot_table_xml(
             let fname = res.name;
             let syn_date_opt = res.syn_date;
             let domain_labels = res.domain_labels;
+            // A page names its item by the place in the list.
+            let listed = |i: usize| match raw_pfields.get(raw_idx) {
+                Some(raw) if !raw.items.is_empty() => raw.items.get(i).copied(),
+                _ => Some(i),
+            };
+            let page_item_idx = page_item_idx.and_then(listed);
             let hidden_set: HashSet<String> = raw_pfields
                 .get(raw_idx)
                 .map(|raw| {
@@ -3267,6 +3426,7 @@ pub(crate) fn parse_pivot_table_xml(
                     if let Some(raw) = raw_pfields.get(raw_idx) {
                         prev.show_subtotals = raw.show_subtotals;
                         prev.insert_blank_line = prev.insert_blank_line || raw.insert_blank_line;
+                        prev.subtotals_below |= raw.subtotals_below;
                         prev.repeat_labels = prev.repeat_labels || raw.repeat_labels;
                         for &xi in &raw.collapsed_item_indices {
                             if let Some(lbl) = domain_labels.get(xi) {
@@ -3295,6 +3455,7 @@ pub(crate) fn parse_pivot_table_xml(
                     fs.show_subtotals = raw.show_subtotals;
                     fs.sort_order = raw.sort_order;
                     fs.insert_blank_line = raw.insert_blank_line;
+                    fs.subtotals_below = raw.subtotals_below;
                     fs.repeat_labels = raw.repeat_labels;
                     for &xi in &raw.collapsed_item_indices {
                         if let Some(lbl) = domain_labels.get(xi) {
@@ -3317,6 +3478,7 @@ pub(crate) fn parse_pivot_table_xml(
                 fs.show_subtotals = raw.show_subtotals;
                 fs.sort_order = raw.sort_order;
                 fs.insert_blank_line = raw.insert_blank_line;
+                fs.subtotals_below = raw.subtotals_below;
                 fs.repeat_labels = raw.repeat_labels;
                 for &xi in &raw.collapsed_item_indices {
                     if let Some(lbl) = domain_labels.get(xi) {
@@ -3341,6 +3503,21 @@ pub(crate) fn parse_pivot_table_xml(
             if let Some(ii) = page_item_idx {
                 if let Some(lbl) = domain_labels.get(ii) {
                     fs.selected_items = Some(HashSet::from([lbl.clone()]));
+                }
+            }
+            if let Some(raw) = raw_pfields.get(raw_idx) {
+                fs.sort_by_data_field = raw
+                    .by_value
+                    .and_then(|i| raw_dfields.get(i).map(|d| d.name.clone()));
+                let field = c.fields.iter().find(|f| f.name == fs.name);
+                if let Some(f) = field.filter(|f| f.grouping.is_none() && !raw.items.is_empty()) {
+                    if raw.sort_order.is_none()
+                        && f.shared_items.len() == domain_labels.len()
+                        && raw.items != pivot_item_order(&fs, &f.shared_items, date_1904)
+                    {
+                        let names = raw.items.iter().filter_map(|&i| domain_labels.get(i));
+                        fs.item_order = names.cloned().collect();
+                    }
                 }
             }
             fs.position = pt.fields.len();
@@ -3379,15 +3556,20 @@ pub(crate) fn parse_pivot_table_xml(
                 df.calculation = rdf.calculation;
                 df.base_field = rdf.base_field_idx.and_then(field_name_at);
                 df.base_item = match rdf.base_item_idx {
-                    Some(1_048_832) => Some("(previous)".to_string()),
-                    Some(1_048_833) => Some("(next)".to_string()),
+                    // The second of each was written by versions up to 0.1.10.
+                    Some(1_048_828 | 1_048_832) => Some("(previous)".to_string()),
+                    Some(1_048_829 | 1_048_833) => Some("(next)".to_string()),
                     Some(idx) => rdf.base_field_idx.and_then(|bidx| {
+                        let idx = match raw_pfields.get(bidx) {
+                            Some(raw) if !raw.items.is_empty() => *raw.items.get(idx as usize)?,
+                            _ => idx as usize,
+                        };
                         let kept = cache_meta
                             .and_then(|m| m.raw_to_kept_idx.get(&bidx).copied())
                             .unwrap_or(bidx);
                         c.fields
                             .get(kept)
-                            .and_then(|cf| cf.shared_items.get(idx as usize))
+                            .and_then(|cf| cf.shared_items.get(idx))
                             .map(|v| v.display_string(date_1904))
                     }),
                     None => None,

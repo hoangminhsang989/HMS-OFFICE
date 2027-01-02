@@ -1,6 +1,6 @@
 ; Inno Setup 6 installer script for complete HMS-ESUITE desktop productivity suite (including HMS-ECELL)
 #define MyAppName "HMS-ESUITE"
-#define MyAppVersion "0.1.10"
+#define MyAppVersion "0.1.11"
 #define MyAppPublisher "HMS Engineering"
 #define MyAppExeName "hms-esuite.exe"
 
@@ -9,11 +9,11 @@ AppId={{B9C3E182-7A14-4F9E-92C0-61E8F430C7D2}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=0.1.10.0
+VersionInfoVersion=0.1.11.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=HMS-ESUITE Office & PDF Productivity Suite Setup
 VersionInfoProductName={#MyAppName}
-VersionInfoProductVersion=0.1.10.0
+VersionInfoProductVersion=0.1.11.0
 VersionInfoCopyright=Copyright (C) 2026 HMS Engineering
 DefaultDirName={autopf}\HMS-ESUITE
 DefaultGroupName=HMS-ESUITE

@@ -6206,6 +6206,14 @@ impl Workbook {
         Ok(out)
     }
 
+    /// Colours of the theme of the file, in the order cells number them: paper before ink.
+    pub fn theme_colors(&self) -> Option<Vec<u32>> {
+        let mut all = self.ooxml_cache.as_ref()?.theme_palette.colors.to_vec();
+        all.swap(0, 1);
+        all.swap(2, 3);
+        Some(all)
+    }
+
     pub fn theme_accents(&self) -> Option<[u32; 6]> {
         self.ooxml_cache.as_ref().map(|c| {
             let col = &c.theme_palette.colors;

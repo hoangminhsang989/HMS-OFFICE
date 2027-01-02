@@ -80,15 +80,17 @@ pub use page_setup::{
 };
 pub use pivot::{
     build_pivot_chart_series, extract_pivot_drilldown, format_ymd_iso, is_date_num_format,
-    parse_pivot_item_date_ymd, parse_ymd_iso, refresh_pivot_cache, refresh_pivot_table,
-    resolve_getpivotdata, slicer_items_snapshot, timeline_snapshot, ConsolidationFunction,
-    PivotCache, PivotCacheField, PivotCacheValue, PivotCalculatedField, PivotCalculatedItem,
-    PivotCellEntry, PivotDataField, PivotDateGroupingKind, PivotDrillDownResult, PivotExpandButton,
+    parse_pivot_item_date_ymd, parse_ymd_iso, pivot_field_items, pivot_manner, pivot_style_names,
+    refresh_pivot_cache, refresh_pivot_table, resolve_getpivotdata, set_pivot_manner,
+    slicer_items_snapshot, timeline_snapshot, ConsolidationFunction, PivotCache, PivotCacheField,
+    PivotCacheValue, PivotCalculatedField, PivotCalculatedItem, PivotCellEntry, PivotColumn,
+    PivotDataField, PivotDateGroupingKind, PivotDrillDownResult, PivotExpandButton,
     PivotFieldCalculation, PivotFieldFilter, PivotFieldOrientation, PivotFieldSpec,
-    PivotFilterType, PivotGroupingSpec, PivotReportLayout, PivotSlicer, PivotSlicerItemState,
-    PivotSlicerUpdate, PivotTable, PivotTableSourceType, PivotTableStyleInfo, PivotTableUpdate,
-    PivotTimeline, PivotTimelineBucket, PivotTimelineSnapshot, PivotTimelineUpdate,
-    SlicerCrossFilterType, SlicerSort, TimelineGranularity,
+    PivotFilterType, PivotGroupingSpec, PivotItem, PivotLine, PivotLook, PivotManner, PivotPlan,
+    PivotReportLayout, PivotSlicer, PivotSlicerItemState, PivotSlicerUpdate, PivotTable,
+    PivotTableSourceType, PivotTableStyleInfo, PivotTableUpdate, PivotTimeline,
+    PivotTimelineBucket, PivotTimelineSnapshot, PivotTimelineUpdate, PivotWords,
+    SlicerCrossFilterType, SlicerSort, TimelineGranularity, PIVOT_ENGLISH, PIVOT_VIETNAMESE,
 };
 pub use protection::{
     format_legacy_password_hash, legacy_sheet_password_hash, parse_legacy_password_hash,

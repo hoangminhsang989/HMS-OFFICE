@@ -406,3 +406,39 @@ def test_python_bridge_delete_sheet_with_cross_sheet_slicer_signals_and_undo_red
     assert "PivotSheet" in cell_events
     assert bridge.get_cell_value(9, 0, sheet="PivotSheet") == pytest.approx(1000.0)
 
+
+
+def test_group_buttons_do_not_cover_the_names():
+    from PySide6.QtWidgets import QApplication
+
+    from hms_excel.ui.grid_canvas import GridCanvas
+
+    app = QApplication.instance() or QApplication([])
+    bridge = WorkbookBridge()
+    rows = [("Area", "Item", "Count"), ("Nam", "Pen", "1"), ("Nam", "Ink", "2"), ("Trung", "Pen", "3")]
+    for r, row in enumerate(rows):
+        for c, val in enumerate(row):
+            bridge.set_cell_input(r, c, val, sheet="Sheet1")
+    bridge.add_sheet("P", switch=True)
+    bridge.create_pivot_table(
+        source_sheet="Sheet1",
+        source_range=(0, 0, 3, 2),
+        dest_sheet="P",
+        top_left=(0, 0),
+        fields=[{"name": "Area", "orientation": "row"}, {"name": "Item", "orientation": "row"}],
+        data_fields=[{"field_name": "Count", "function": "sum"}],
+        report_layout="compact",
+    )
+    pt = bridge.list_pivot_tables()[0]
+    grand = pt["location_bounds"][2]
+    # The names of groups and of their items, not the heading or the grand total.
+    assert pt["beside_buttons"] == [(1, grand - 1)]
+    canvas = GridCanvas(bridge)
+    try:
+        assert canvas._pivot_button_room()[0][0] == (1, grand - 1)
+        with_buttons = canvas.autofit_col(0)
+        canvas._pivot_button_room = lambda: {}
+        assert with_buttons > 0 and with_buttons >= canvas.autofit_col(0)
+    finally:
+        canvas.deleteLater()
+        app.processEvents()

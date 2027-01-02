@@ -2207,6 +2207,12 @@ fn measure_calibri11_text_px_uncached(text: &str) -> Option<u32> {
 
 #[cfg(windows)]
 pub(crate) fn compare_sheet_names_excel(a: &str, b: &str) -> std::cmp::Ordering {
+    compare_text_excel(a, b, false)
+}
+
+/// The order of two texts for the user's language, as Excel sorts them (`Đ` right after `D`).
+#[cfg(windows)]
+pub(crate) fn compare_text_excel(a: &str, b: &str, case_sensitive: bool) -> std::cmp::Ordering {
     const LOCALE_USER_DEFAULT: u32 = 0x0400;
     const NORM_IGNORECASE: u32 = 0x0000_0001;
     const CSTR_LESS_THAN: i32 = 1;
@@ -2220,7 +2226,7 @@ pub(crate) fn compare_sheet_names_excel(a: &str, b: &str) -> std::cmp::Ordering 
         let rc = unsafe {
             CompareStringW(
                 LOCALE_USER_DEFAULT,
-                NORM_IGNORECASE,
+                if case_sensitive { 0 } else { NORM_IGNORECASE },
                 wa.as_ptr(),
                 wa.len() as i32,
                 wb.as_ptr(),
@@ -2933,6 +2939,15 @@ pub(crate) fn query_windows_local_ymdhms() -> Option<(i32, u32, u32, u32, u32, u
 #[cfg(not(windows))]
 pub(crate) fn query_windows_local_ymdhms() -> Option<(i32, u32, u32, u32, u32, u32, u32)> {
     None
+}
+
+#[cfg(not(windows))]
+pub(crate) fn compare_text_excel(a: &str, b: &str, case_sensitive: bool) -> std::cmp::Ordering {
+    if case_sensitive {
+        a.cmp(b)
+    } else {
+        a.to_lowercase().cmp(&b.to_lowercase())
+    }
 }
 
 #[cfg(not(windows))]

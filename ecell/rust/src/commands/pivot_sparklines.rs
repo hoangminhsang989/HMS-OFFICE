@@ -586,6 +586,7 @@ pub struct UpdatePivotTableCommand {
     pivot_id: u32,
     mode: UpdatePivotMode,
     refresh_cache: bool,
+    source: Option<PivotCreateSource>,
     prev_cache: Option<PivotCache>,
     next_cache: Option<PivotCache>,
     prev_pivot: Option<PivotTable>,
@@ -600,6 +601,7 @@ impl UpdatePivotTableCommand {
             pivot_id,
             mode: UpdatePivotMode::Patch(update),
             refresh_cache: false,
+            source: None,
             prev_cache: None,
             next_cache: None,
             prev_pivot: None,
@@ -615,6 +617,7 @@ impl UpdatePivotTableCommand {
             pivot_id,
             mode: UpdatePivotMode::Replace(Box::new(updated)),
             refresh_cache: false,
+            source: None,
             prev_cache: None,
             next_cache: None,
             prev_pivot: None,
@@ -622,6 +625,27 @@ impl UpdatePivotTableCommand {
             cell_changes: Vec::new(),
             executed_once: false,
         }
+    }
+
+    /// Takes the data from other cells from now on.
+    pub fn with_range(
+        mut self,
+        sheet: impl Into<String>,
+        start: CellCoord,
+        end: CellCoord,
+    ) -> Self {
+        let sheet = sheet.into();
+        self.source = Some(PivotCreateSource::Range { sheet, start, end });
+        self.refresh_cache = true;
+        self
+    }
+
+    /// Takes the data from a table from now on.
+    pub fn with_table(mut self, table_name: impl Into<String>) -> Self {
+        let table_name = table_name.into();
+        self.source = Some(PivotCreateSource::Table { table_name });
+        self.refresh_cache = true;
+        self
     }
 
     pub fn with_refresh_cache(mut self, refresh: bool) -> Self {
@@ -701,6 +725,30 @@ impl Command for UpdatePivotTableCommand {
         }
         let ws_before = snapshot_sheets_before(wb, &affected_sheets);
 
+        if self.source.is_some() {
+            let mut other = prev_cache.clone();
+            match &self.source {
+                Some(PivotCreateSource::Range { sheet, start, end }) => {
+                    other.source_sheet = wb.sheet(sheet)?.name().to_string();
+                    other.source_range = Some((*start, *end));
+                    (other.source_table, other.source_model_table) = (None, None);
+                }
+                Some(PivotCreateSource::Table { table_name }) => {
+                    other.source_table = Some(table_name.clone());
+                    (other.source_range, other.source_model_table) = (None, None);
+                }
+                _ => {}
+            }
+            // Fields that the new source does not have go.
+            refresh_pivot_cache(wb, &mut other)?;
+            candidate
+                .fields
+                .retain(|f| other.field_index(&f.name).is_some());
+            candidate
+                .data_fields
+                .retain(|d| other.field_index(&d.field_name).is_some());
+            wb.restore_pivot_cache_direct(other);
+        }
         wb.restore_pivot_table_direct(candidate);
         let mut touched = match refresh_pivot_table(wb, self.pivot_id, self.refresh_cache) {
             Ok(t) => t,

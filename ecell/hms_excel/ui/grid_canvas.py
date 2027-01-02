@@ -1381,6 +1381,7 @@ class GridCanvas(QWidget):
             return DEFAULT_COL_WIDTH
         (ur0, _), (ur1, _) = bounds
         merges = self._bridge.merged_ranges()
+        button_rows = self._pivot_button_room().get(c, [])
         max_w = 0.0
         for r, _c, display, _num, sid, _color, _kind in self._bridge.iter_shown_cells(ur0, c, ur1, c):
             if not display:
@@ -1401,6 +1402,8 @@ class GridCanvas(QWidget):
             else:
                 lines = display.splitlines() or [display]
                 w = max(fm.horizontalAdvance(line) for line in lines) + indent_px + 12.0
+            if any(a <= r <= b for a, b in button_rows):
+                w += 13.0
             if w > max_w:
                 max_w = w
         target = DEFAULT_COL_WIDTH if max_w <= 0.0 else max(MIN_COL_WIDTH, min(600.0, math.ceil(max_w)))
@@ -3969,6 +3972,13 @@ class GridCanvas(QWidget):
                             break
         filter_headers = self._filter_header_cells()
         pivot_expand_map = self._pivot_expand_button_map()
+        beside_buttons = {
+            (r, c)
+            for c, runs in self._pivot_button_room().items()
+            if vc0 <= c <= vc1
+            for a, b in runs
+            for r in range(max(a, vr0), min(b, vr1) + 1)
+        }
         invalid_set = set(self._bridge.find_invalid_cells()) if self._bridge.circle_invalid_data else set()
         if explicit_links is None:
             explicit_links = {
@@ -4175,6 +4185,13 @@ class GridCanvas(QWidget):
             if (r, c) in filter_headers:
                 drop_sz = min(14.0, max(10.0, h - 4.0))
                 cell_box = QRectF(x, y, max(4.0, w - max(0.0, drop_sz - 1.0)), h)
+            if (r, c) in beside_buttons:
+                room = min(min(11.0, max(8.0, h - 6.0)) + 2.0, max(0.0, w - 4.0))
+                cell_box = (
+                    cell_box.adjusted(0.0, 0.0, -room, 0.0)
+                    if self._right_to_left
+                    else cell_box.adjusted(room, 0.0, 0.0, 0.0)
+                )
             draw_text, eff_style, eff_color, text_rect = self._resolve_cell_text_appearance(
                 painter,
                 cell_box,
@@ -4522,6 +4539,24 @@ class GridCanvas(QWidget):
                     entry = dict(eb)
                     entry["pivot_id"] = pid
                     out[coord] = entry
+        return out
+
+    def _pivot_button_room(self) -> dict[int, list[tuple[int, int]]]:
+        """Rows by column whose names begin to the right of a ``[+]``/``[-]`` button, as in Excel."""
+        out: dict[int, list[tuple[int, int]]] = {}
+        try:
+            pts = self._bridge.list_pivot_tables()
+        except Exception:  # noqa: BLE001
+            return out
+        for pt in pts:
+            bounds = pt.get("location_bounds")
+            runs = pt.get("beside_buttons") or []
+            if bounds and runs:
+                out.setdefault(int(bounds[1]), []).extend((int(a), int(b)) for a, b in runs)
+            for eb in pt.get("expand_buttons") or []:
+                r, c = int(eb.get("row", -1)), int(eb.get("col", -1))
+                if r >= 0 and c >= 0:
+                    out.setdefault(c, []).append((r, r))
         return out
 
     def _paint_pivot_expand_button(

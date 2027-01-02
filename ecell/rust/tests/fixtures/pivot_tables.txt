@@ -1,0 +1,2197 @@
+# PivotTables as Excel lays them out. r: a record; case: a table; f: a field; d: values; o: options; then its rows, cells apart by tabs.
+r	Khu	Hàng	Tháng	Lượng	Tiền	Ngày
+r	Bắc		1	1	2.0	45662
+r	Nam	Vở	4	5	57.5	45685
+r	Trung	Tẩy	3	9	38.0	45708
+r	Bắc	Kéo	2	4	18.5	45731
+r	Nam	Bút	1	8	74.0	45754
+r	Trung	Vở	4	3	54.5	45777
+r	Bắc	Tẩy	3	7	35.0	45800
+r	Nam	Kéo	2	2	15.5	45823
+r	Trung	Bút	1	6	71.0	45846
+r	Bắc	Vở	4	1	51.5	45869
+r	Nam	Tẩy	3	5	32.0	45892
+r	Trung		2	9	12.5	45915
+r	Bắc	Bút	1	4	68.0	45938
+r	Nam	Vở	4	8	48.5	45961
+r	Trung	Tẩy	3	3	29.0	45984
+r	Bắc	Kéo	2	7	9.5	46007
+r	Nam	Bút	1	2	65.0	46030
+r	Trung	Vở	4	6	45.5	46053
+r	Bắc	Tẩy	3	1	26.0	46076
+r	Nam	Kéo	2	5	6.5	46099
+r	Trung	Bút	1	9	62.0	46122
+r	Bắc	Vở	4	4	42.5	46145
+r	Nam		3	8	23.0	46168
+r	Trung	Kéo	2	3	3.5	46191
+r	Bắc	Bút	1	7	59.0	46214
+r	Nam	Vở	4	2	39.5	46237
+r	Trung	Tẩy	3	6	20.0	46260
+r	Bắc	Kéo	2	1	75.5	46283
+r	Nam	Bút	1	5	56.0	46306
+r	Trung	Vở	4	9	36.5	46329
+r	Bắc	Tẩy	3	4	17.0	46352
+r	Nam	Kéo	2	8	72.5	46375
+r	Trung	Bút	1	3	53.0	46398
+r	Bắc		4	7	33.5	46421
+r	Nam	Tẩy	3	2	14.0	46444
+r	Trung	Kéo	2	6	69.5	46467
+r	Bắc	Bút	1	1	50.0	46490
+r	Nam	Vở	4	5	30.5	46513
+r	Trung	Tẩy	3	9	11.0	46536
+r	Bắc	Kéo	2	4	66.5	46559
+case	r1
+f	Khu	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	53.0
+4	Nam	65.0
+5	Trung	81.0
+6	Grand Total	199.0
+case	rc
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	13.0	16.0	12.0	12.0	53.0
+5	Nam	15.0	15.0	15.0	20.0	65.0
+6	Trung	18.0	18.0	27.0	18.0	81.0
+7	Grand Total	46.0	49.0	54.0	50.0	199.0
+case	rr
+f	Khu	row
+f	Hàng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	53.0
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Vở	5.0
+8	(blank)	8.0
+9	Nam	65.0
+10	Bút	15.0
+11	Kéo	15.0
+12	Tẩy	7.0
+13	Vở	20.0
+14	(blank)	8.0
+15	Trung	81.0
+16	Bút	18.0
+17	Kéo	9.0
+18	Tẩy	27.0
+19	Vở	18.0
+20	(blank)	9.0
+21	Grand Total	199.0
+case	rr_out
+f	Khu	row
+f	Hàng	row
+d	Lượng	sum			
+o	outline	2	-	totals
+2	Khu	Hàng	Sum of Lượng
+3	Bắc		53.0
+4		Bút	12.0
+5		Kéo	16.0
+6		Tẩy	12.0
+7		Vở	5.0
+8		(blank)	8.0
+9	Nam		65.0
+10		Bút	15.0
+11		Kéo	15.0
+12		Tẩy	7.0
+13		Vở	20.0
+14		(blank)	8.0
+15	Trung		81.0
+16		Bút	18.0
+17		Kéo	9.0
+18		Tẩy	27.0
+19		Vở	18.0
+20		(blank)	9.0
+21	Grand Total		199.0
+case	rr_tab
+f	Khu	row
+f	Hàng	row
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Khu	Hàng	Sum of Lượng
+3	Bắc	Bút	12.0
+4		Kéo	16.0
+5		Tẩy	12.0
+6		Vở	5.0
+7		(blank)	8.0
+8	Bắc Total		53.0
+9	Nam	Bút	15.0
+10		Kéo	15.0
+11		Tẩy	7.0
+12		Vở	20.0
+13		(blank)	8.0
+14	Nam Total		65.0
+15	Trung	Bút	18.0
+16		Kéo	9.0
+17		Tẩy	27.0
+18		Vở	18.0
+19		(blank)	9.0
+20	Trung Total		81.0
+21	Grand Total		199.0
+case	rrc
+f	Khu	row
+f	Hàng	row
+f	Tháng	column
+d	Tiền	average			
+o	compact	2	-	totals
+2	Average of Tiền	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	44.75	42.5	26.0	42.5	39.607142857142854
+5	Bút	59.0				59.0
+6	Kéo		42.5			42.5
+7	Tẩy			26.0		26.0
+8	Vở				47.0	47.0
+9	(blank)	2.0			33.5	17.75
+10	Nam	65.0	31.5	23.0	44.0	41.11538461538461
+11	Bút	65.0				65.0
+12	Kéo		31.5			31.5
+13	Tẩy			23.0		23.0
+14	Vở				44.0	44.0
+15	(blank)			23.0		23.0
+16	Trung	62.0	28.5	24.5	45.5	38.92307692307692
+17	Bút	62.0				62.0
+18	Kéo		36.5			36.5
+19	Tẩy			24.5		24.5
+20	Vở				45.5	45.5
+21	(blank)		12.5			12.5
+22	Grand Total	56.0	35.0	24.5	44.0	39.875
+case	2d
+f	Khu	row
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng	Sum of Tiền
+3	Bắc	53.0	554.5
+4	Nam	65.0	534.5
+5	Trung	81.0	506.0
+6	Grand Total	199.0	1595.0
+case	2dc
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum			
+d	Tiền	count			
+o	compact	2	-	totals
+2		Column Labels
+3		1.0		2.0		3.0		4.0		Total Sum of Lượng	Total Count of Tiền
+4	Row Labels	Sum of Lượng	Count of Tiền	Sum of Lượng	Count of Tiền	Sum of Lượng	Count of Tiền	Sum of Lượng	Count of Tiền
+5	Bắc	13.0	4.0	16.0	4.0	12.0	3.0	12.0	3.0	53.0	14.0
+6	Nam	15.0	3.0	15.0	3.0	15.0	3.0	20.0	4.0	65.0	13.0
+7	Trung	18.0	3.0	18.0	3.0	27.0	4.0	18.0	3.0	81.0	13.0
+8	Grand Total	46.0	10.0	49.0	10.0	54.0	10.0	50.0	10.0	199.0	40.0
+case	2dr
+f	Khu	row
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	down	totals
+2	Row Labels
+3	Bắc
+4	Sum of Lượng	53.0
+5	Sum of Tiền	554.5
+6	Nam
+7	Sum of Lượng	65.0
+8	Sum of Tiền	534.5
+9	Trung
+10	Sum of Lượng	81.0
+11	Sum of Tiền	506.0
+12	Total Sum of Lượng	199.0
+13	Total Sum of Tiền	1595.0
+case	rcc
+f	Hàng	row
+f	Khu	column
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc				Bắc Total	Nam				Nam Total	Trung				Trung Total	Grand Total
+4	Row Labels	1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0
+5	Bút	12.0				12.0	15.0				15.0	18.0				18.0	45.0
+6	Kéo		16.0			16.0		15.0			15.0		9.0			9.0	40.0
+7	Tẩy			12.0		12.0			7.0		7.0			27.0		27.0	46.0
+8	Vở				5.0	5.0				20.0	20.0				18.0	18.0	43.0
+9	(blank)	1.0			7.0	8.0			8.0		8.0		9.0			9.0	25.0
+10	Grand Total	13.0	16.0	12.0	12.0	53.0	15.0	15.0	15.0	20.0	65.0	18.0	18.0	27.0	18.0	81.0	199.0
+case	pg
+f	Hàng	row
+f	Tháng	page
+f	Khu	page	chosen=Nam
+d	Lượng	sum			
+o	compact	1	-	totals
+1	Khu	Nam
+2	Tháng	(All)
+4	Row Labels	Sum of Lượng
+5	Bút	15.0
+6	Kéo	15.0
+7	Tẩy	7.0
+8	Vở	20.0
+9	(blank)	8.0
+10	Grand Total	65.0
+case	nogt
+f	Khu	row
+f	Tháng	column
+d	Lượng	max			
+o	compact	2	-	-
+2	Max of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0
+4	Bắc	7.0	7.0	7.0	7.0
+5	Nam	8.0	8.0	8.0	8.0
+6	Trung	9.0	9.0	9.0	9.0
+case	pct
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	percent_of_total		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	0.06532663316582915	0.08040201005025126	0.06030150753768844	0.06030150753768844	0.2663316582914573
+5	Nam	0.07537688442211055	0.07537688442211055	0.07537688442211055	0.10050251256281408	0.32663316582914576
+6	Trung	0.09045226130653267	0.09045226130653267	0.135678391959799	0.09045226130653267	0.40703517587939697
+7	Grand Total	0.23115577889447236	0.24623115577889448	0.271356783919598	0.25125628140703515	1.0
+case	run
+f	Tháng	row
+d	Lượng	sum	running_total	Tháng	
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	1.0	46.0
+4	2.0	95.0
+5	3.0	149.0
+6	4.0	199.0
+7	Grand Total
+case	hid
+f	Hàng	row	hidden=Vở|(blank)
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Kéo	40.0
+5	Tẩy	46.0
+6	Grand Total	131.0
+case	desc
+f	Hàng	row	down
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	(blank)	25.0
+4	Vở	43.0
+5	Tẩy	46.0
+6	Kéo	40.0
+7	Bút	45.0
+8	Grand Total	199.0
+case	byv
+f	Hàng	row	down	by=Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Tẩy	46.0
+4	Bút	45.0
+5	Vở	43.0
+6	Kéo	40.0
+7	(blank)	25.0
+8	Grand Total	199.0
+case	col
+f	Khu	row	shut=Nam
+f	Hàng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	53.0
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Vở	5.0
+8	(blank)	8.0
+9	Nam	65.0
+10	Trung	81.0
+11	Bút	18.0
+12	Kéo	9.0
+13	Tẩy	27.0
+14	Vở	18.0
+15	(blank)	9.0
+16	Grand Total	199.0
+case	cnt
+f	Hàng	row
+d	Hàng	count			
+o	compact	2	-	totals
+2	Row Labels	Count of Hàng
+3	Bút	9.0
+4	Kéo	9.0
+5	Tẩy	9.0
+6	Vở	9.0
+7	(blank)
+8	Grand Total	36.0
+case	only
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng
+3	199.0
+case	rowonly
+f	Khu	row
+o	compact	2	-	totals
+2	Row Labels
+3	Bắc
+4	Nam
+5	Trung
+6	Grand Total
+case	date
+f	Ngày	row	date
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	2025	82.0
+4	Jan	6.0
+5	Feb	9.0
+6	Mar	4.0
+7	Apr	11.0
+8	May	7.0
+9	Jun	2.0
+10	Jul	7.0
+11	Aug	5.0
+12	Sep	9.0
+13	Oct	12.0
+14	Nov	3.0
+15	Dec	7.0
+16	2026	80.0
+17	Jan	8.0
+18	Feb	1.0
+19	Mar	5.0
+20	Apr	9.0
+21	May	12.0
+22	Jun	3.0
+23	Jul	7.0
+24	Aug	8.0
+25	Sep	1.0
+26	Oct	5.0
+27	Nov	13.0
+28	Dec	8.0
+29	2027	37.0
+30	Jan	3.0
+31	Feb	9.0
+32	Mar	6.0
+33	Apr	1.0
+34	May	14.0
+35	Jun	4.0
+36	Grand Total	199.0
+case	2drr
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	down	totals
+2	Row Labels
+3	Bắc
+4	Bút
+5	Sum of Lượng	12.0
+6	Sum of Tiền	177.0
+7	Tẩy
+8	Sum of Lượng	12.0
+9	Sum of Tiền	78.0
+10	Vở
+11	Sum of Lượng	5.0
+12	Sum of Tiền	94.0
+13	Bắc Sum of Lượng	29.0
+14	Bắc Sum of Tiền	349.0
+15	Nam
+16	Bút
+17	Sum of Lượng	15.0
+18	Sum of Tiền	195.0
+19	Tẩy
+20	Sum of Lượng	7.0
+21	Sum of Tiền	46.0
+22	Vở
+23	Sum of Lượng	20.0
+24	Sum of Tiền	176.0
+25	Nam Sum of Lượng	42.0
+26	Nam Sum of Tiền	417.0
+27	Trung
+28	Bút
+29	Sum of Lượng	18.0
+30	Sum of Tiền	186.0
+31	Tẩy
+32	Sum of Lượng	27.0
+33	Sum of Tiền	98.0
+34	Vở
+35	Sum of Lượng	18.0
+36	Sum of Tiền	136.5
+37	Trung Sum of Lượng	63.0
+38	Trung Sum of Tiền	420.5
+39	Total Sum of Lượng	134.0
+40	Total Sum of Tiền	1186.5
+case	2drr_tab
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+d	Lượng	sum			
+d	Tiền	sum			
+o	tabular	2	down	totals
+2	Khu	Hàng	Values
+3	Bắc	Bút	Sum of Lượng	12.0
+4			Sum of Tiền	177.0
+5		Tẩy	Sum of Lượng	12.0
+6			Sum of Tiền	78.0
+7		Vở	Sum of Lượng	5.0
+8			Sum of Tiền	94.0
+9	Bắc Sum of Lượng			29.0
+10	Bắc Sum of Tiền			349.0
+11	Nam	Bút	Sum of Lượng	15.0
+12			Sum of Tiền	195.0
+13		Tẩy	Sum of Lượng	7.0
+14			Sum of Tiền	46.0
+15		Vở	Sum of Lượng	20.0
+16			Sum of Tiền	176.0
+17	Nam Sum of Lượng			42.0
+18	Nam Sum of Tiền			417.0
+19	Trung	Bút	Sum of Lượng	18.0
+20			Sum of Tiền	186.0
+21		Tẩy	Sum of Lượng	27.0
+22			Sum of Tiền	98.0
+23		Vở	Sum of Lượng	18.0
+24			Sum of Tiền	136.5
+25	Trung Sum of Lượng			63.0
+26	Trung Sum of Tiền			420.5
+27	Total Sum of Lượng			134.0
+28	Total Sum of Tiền			1186.5
+case	2drr_out
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+d	Lượng	sum			
+d	Tiền	sum			
+o	outline	2	down	totals
+2	Khu	Hàng	Values
+3	Bắc
+4		Bút
+5			Sum of Lượng	12.0
+6			Sum of Tiền	177.0
+7		Tẩy
+8			Sum of Lượng	12.0
+9			Sum of Tiền	78.0
+10		Vở
+11			Sum of Lượng	5.0
+12			Sum of Tiền	94.0
+13	Bắc Sum of Lượng			29.0
+14	Bắc Sum of Tiền			349.0
+15	Nam
+16		Bút
+17			Sum of Lượng	15.0
+18			Sum of Tiền	195.0
+19		Tẩy
+20			Sum of Lượng	7.0
+21			Sum of Tiền	46.0
+22		Vở
+23			Sum of Lượng	20.0
+24			Sum of Tiền	176.0
+25	Nam Sum of Lượng			42.0
+26	Nam Sum of Tiền			417.0
+27	Trung
+28		Bút
+29			Sum of Lượng	18.0
+30			Sum of Tiền	186.0
+31		Tẩy
+32			Sum of Lượng	27.0
+33			Sum of Tiền	98.0
+34		Vở
+35			Sum of Lượng	18.0
+36			Sum of Tiền	136.5
+37	Trung Sum of Lượng			63.0
+38	Trung Sum of Tiền			420.5
+39	Total Sum of Lượng			134.0
+40	Total Sum of Tiền			1186.5
+case	2drc
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	down	totals
+2		Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc
+5	Sum of Lượng	13.0	16.0	12.0	12.0	53.0
+6	Sum of Tiền	179.0	170.0	78.0	127.5	554.5
+7	Nam
+8	Sum of Lượng	15.0	15.0	15.0	20.0	65.0
+9	Sum of Tiền	195.0	94.5	69.0	176.0	534.5
+10	Trung
+11	Sum of Lượng	18.0	18.0	27.0	18.0	81.0
+12	Sum of Tiền	186.0	85.5	98.0	136.5	506.0
+13	Total Sum of Lượng	46.0	49.0	54.0	50.0	199.0
+14	Total Sum of Tiền	560.0	350.0	245.0	440.0	1595.0
+case	2dr_only
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	down	totals
+2	Values
+3	Sum of Lượng	199.0
+4	Sum of Tiền	1595.0
+case	2d_only
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Sum of Tiền
+3	199.0	1595.0
+case	2dr_c
+f	Tháng	column
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	down	totals
+2		Column Labels
+3	Values	1.0	2.0	3.0	4.0	Grand Total
+4	Sum of Lượng	46.0	49.0	54.0	50.0	199.0
+5	Sum of Tiền	560.0	350.0	245.0	440.0	1595.0
+case	rc_tab
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Sum of Lượng	Tháng
+3	Khu	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	13.0	16.0	12.0	12.0	53.0
+5	Nam	15.0	15.0	15.0	20.0	65.0
+6	Trung	18.0	18.0	27.0	18.0	81.0
+7	Grand Total	46.0	49.0	54.0	50.0	199.0
+case	rrc_tab
+f	Khu	row
+f	Hàng	row	hidden=(blank)
+f	Tháng	column
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Sum of Lượng		Tháng
+3	Khu	Hàng	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	Bút	12.0				12.0
+5		Kéo		16.0			16.0
+6		Tẩy			12.0		12.0
+7		Vở				5.0	5.0
+8	Bắc Total		12.0	16.0	12.0	5.0	45.0
+9	Nam	Bút	15.0				15.0
+10		Kéo		15.0			15.0
+11		Tẩy			7.0		7.0
+12		Vở				20.0	20.0
+13	Nam Total		15.0	15.0	7.0	20.0	57.0
+14	Trung	Bút	18.0				18.0
+15		Kéo		9.0			9.0
+16		Tẩy			27.0		27.0
+17		Vở				18.0	18.0
+18	Trung Total		18.0	9.0	27.0	18.0	72.0
+19	Grand Total		45.0	40.0	46.0	43.0	174.0
+case	2dc_tab
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum			
+d	Tiền	sum			
+o	tabular	2	-	totals
+2		Tháng	Values
+3		1.0		2.0		3.0		4.0		Total Sum of Lượng	Total Sum of Tiền
+4	Khu	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền
+5	Bắc	13.0	179.0	16.0	170.0	12.0	78.0	12.0	127.5	53.0	554.5
+6	Nam	15.0	195.0	15.0	94.5	15.0	69.0	20.0	176.0	65.0	534.5
+7	Trung	18.0	186.0	18.0	85.5	27.0	98.0	18.0	136.5	81.0	506.0
+8	Grand Total	46.0	560.0	49.0	350.0	54.0	245.0	50.0	440.0	199.0	1595.0
+case	2dcc
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2		Column Labels
+3		Bắc						Bắc Sum of Lượng	Bắc Sum of Tiền	Nam						Nam Sum of Lượng	Nam Sum of Tiền	Trung						Trung Sum of Lượng	Trung Sum of Tiền	Total Sum of Lượng	Total Sum of Tiền
+4		Bút		Tẩy		Vở				Bút		Tẩy		Vở				Bút		Tẩy		Vở
+5	Row Labels	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền			Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền			Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền
+6	1.0	12.0	177.0					12.0	177.0	15.0	195.0					15.0	195.0	18.0	186.0					18.0	186.0	45.0	558.0
+7	3.0			12.0	78.0			12.0	78.0			7.0	46.0			7.0	46.0			27.0	98.0			27.0	98.0	46.0	222.0
+8	4.0					5.0	94.0	5.0	94.0					20.0	176.0	20.0	176.0					18.0	136.5	18.0	136.5	43.0	406.5
+9	Grand Total	12.0	177.0	12.0	78.0	5.0	94.0	29.0	349.0	15.0	195.0	7.0	46.0	20.0	176.0	42.0	417.0	18.0	186.0	27.0	98.0	18.0	136.5	63.0	420.5	134.0	1186.5
+case	rcc_tab
+f	Hàng	row
+f	Khu	column
+f	Tháng	column
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Sum of Lượng	Khu	Tháng
+3		Bắc				Bắc Total	Nam				Nam Total	Trung				Trung Total	Grand Total
+4	Hàng	1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0
+5	Bút	12.0				12.0	15.0				15.0	18.0				18.0	45.0
+6	Kéo		16.0			16.0		15.0			15.0		9.0			9.0	40.0
+7	Tẩy			12.0		12.0			7.0		7.0			27.0		27.0	46.0
+8	Vở				5.0	5.0				20.0	20.0				18.0	18.0	43.0
+9	(blank)	1.0			7.0	8.0			8.0		8.0		9.0			9.0	25.0
+10	Grand Total	13.0	16.0	12.0	12.0	53.0	15.0	15.0	15.0	20.0	65.0	18.0	18.0	27.0	18.0	81.0	199.0
+case	rcc_out
+f	Hàng	row
+f	Khu	column
+f	Tháng	column
+d	Lượng	sum			
+o	outline	2	-	totals
+2	Sum of Lượng	Khu	Tháng
+3		Bắc				Bắc Total	Nam				Nam Total	Trung				Trung Total	Grand Total
+4	Hàng	1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0		1.0	2.0	3.0	4.0
+5	Bút	12.0				12.0	15.0				15.0	18.0				18.0	45.0
+6	Kéo		16.0			16.0		15.0			15.0		9.0			9.0	40.0
+7	Tẩy			12.0		12.0			7.0		7.0			27.0		27.0	46.0
+8	Vở				5.0	5.0				20.0	20.0				18.0	18.0	43.0
+9	(blank)	1.0			7.0	8.0			8.0		8.0		9.0			9.0	25.0
+10	Grand Total	13.0	16.0	12.0	12.0	53.0	15.0	15.0	15.0	20.0	65.0	18.0	18.0	27.0	18.0	81.0	199.0
+case	c_only
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2		Column Labels
+3		1.0	2.0	3.0	4.0	Grand Total
+4	Sum of Lượng	46.0	49.0	54.0	50.0	199.0
+case	c_only2
+f	Tháng	column
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2	Column Labels
+3	1.0		2.0		3.0		4.0		Total Sum of Lượng	Total Sum of Tiền
+4	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền
+5	46.0	560.0	49.0	350.0	54.0	245.0	50.0	440.0	199.0	1595.0
+case	c_rowless
+f	Khu	row
+f	Tháng	column
+o	compact	2	-	totals
+2		Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc
+5	Nam
+6	Trung
+7	Grand Total
+case	2r_rowonly
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+o	compact	2	-	totals
+2	Row Labels
+3	Bắc
+4	Bút
+5	Tẩy
+6	Vở
+7	Nam
+8	Bút
+9	Tẩy
+10	Vở
+11	Trung
+12	Bút
+13	Tẩy
+14	Vở
+15	Grand Total
+case	colcol
+f	Hàng	row
+f	Khu	column	shut=Nam
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc				Bắc Total	Nam	Trung				Trung Total	Grand Total
+4	Row Labels	1.0	2.0	3.0	4.0			1.0	2.0	3.0	4.0
+5	Bút	12.0				12.0	15.0	18.0				18.0	45.0
+6	Kéo		16.0			16.0	15.0		9.0			9.0	40.0
+7	Tẩy			12.0		12.0	7.0			27.0		27.0	46.0
+8	Vở				5.0	5.0	20.0				18.0	18.0	43.0
+9	(blank)	1.0			7.0	8.0	8.0		9.0			9.0	25.0
+10	Grand Total	13.0	16.0	12.0	12.0	53.0	65.0	18.0	18.0	27.0	18.0	81.0	199.0
+case	col_tab
+f	Khu	row	shut=Nam
+f	Hàng	row
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Khu	Hàng	Sum of Lượng
+3	Bắc	Bút	12.0
+4		Kéo	16.0
+5		Tẩy	12.0
+6		Vở	5.0
+7		(blank)	8.0
+8	Bắc Total		53.0
+9	Nam		65.0
+10	Trung	Bút	18.0
+11		Kéo	9.0
+12		Tẩy	27.0
+13		Vở	18.0
+14		(blank)	9.0
+15	Trung Total		81.0
+16	Grand Total		199.0
+case	rrr
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	29.0
+4	Bút	12.0
+5	1.0	12.0
+6	Tẩy	12.0
+7	3.0	12.0
+8	Vở	5.0
+9	4.0	5.0
+10	Nam	42.0
+11	Bút	15.0
+12	1.0	15.0
+13	Tẩy	7.0
+14	3.0	7.0
+15	Vở	20.0
+16	4.0	20.0
+17	Trung	63.0
+18	Bút	18.0
+19	1.0	18.0
+20	Tẩy	27.0
+21	3.0	27.0
+22	Vở	18.0
+23	4.0	18.0
+24	Grand Total	134.0
+case	rrr_tab
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc	Bút	1.0	12.0
+4		Bút Total		12.0
+5		Tẩy	3.0	12.0
+6		Tẩy Total		12.0
+7		Vở	4.0	5.0
+8		Vở Total		5.0
+9	Bắc Total			29.0
+10	Nam	Bút	1.0	15.0
+11		Bút Total		15.0
+12		Tẩy	3.0	7.0
+13		Tẩy Total		7.0
+14		Vở	4.0	20.0
+15		Vở Total		20.0
+16	Nam Total			42.0
+17	Trung	Bút	1.0	18.0
+18		Bút Total		18.0
+19		Tẩy	3.0	27.0
+20		Tẩy Total		27.0
+21		Vở	4.0	18.0
+22		Vở Total		18.0
+23	Trung Total			63.0
+24	Grand Total			134.0
+case	rawdate
+f	Ngày	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	45662.0	1.0
+4	45685.0	5.0
+5	45708.0	9.0
+6	45731.0	4.0
+7	45754.0	8.0
+8	45777.0	3.0
+9	45800.0	7.0
+10	45823.0	2.0
+11	45846.0	6.0
+12	45869.0	1.0
+13	45892.0	5.0
+14	45915.0	9.0
+15	45938.0	4.0
+16	45961.0	8.0
+17	45984.0	3.0
+18	46007.0	7.0
+19	46030.0	2.0
+20	46053.0	6.0
+21	46076.0	1.0
+22	46099.0	5.0
+23	46122.0	9.0
+24	46145.0	4.0
+25	46168.0	8.0
+26	46191.0	3.0
+27	46214.0	7.0
+28	46237.0	2.0
+29	46260.0	6.0
+30	46283.0	1.0
+31	46306.0	5.0
+32	46329.0	9.0
+33	46352.0	4.0
+34	46375.0	8.0
+35	46398.0	3.0
+36	46421.0	7.0
+37	46444.0	2.0
+38	46467.0	6.0
+39	46490.0	1.0
+40	46513.0	5.0
+41	46536.0	9.0
+42	46559.0	4.0
+43	Grand Total	199.0
+case	nosub
+f	Khu	row	nosub
+f	Hàng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Vở	5.0
+8	(blank)	8.0
+9	Nam
+10	Bút	15.0
+11	Kéo	15.0
+12	Tẩy	7.0
+13	Vở	20.0
+14	(blank)	8.0
+15	Trung
+16	Bút	18.0
+17	Kéo	9.0
+18	Tẩy	27.0
+19	Vở	18.0
+20	(blank)	9.0
+21	Grand Total	199.0
+case	nosub_tab
+f	Khu	row	nosub
+f	Hàng	row
+d	Lượng	sum			
+o	tabular	2	-	totals
+2	Khu	Hàng	Sum of Lượng
+3	Bắc	Bút	12.0
+4		Kéo	16.0
+5		Tẩy	12.0
+6		Vở	5.0
+7		(blank)	8.0
+8	Nam	Bút	15.0
+9		Kéo	15.0
+10		Tẩy	7.0
+11		Vở	20.0
+12		(blank)	8.0
+13	Trung	Bút	18.0
+14		Kéo	9.0
+15		Tẩy	27.0
+16		Vở	18.0
+17		(blank)	9.0
+18	Grand Total		199.0
+case	multi
+f	Hàng	row
+f	Khu	page	hidden=Nam
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Khu	(Multiple Items)
+4	Row Labels	Sum of Lượng
+5	Bút	30.0
+6	Kéo	25.0
+7	Tẩy	39.0
+8	Vở	23.0
+9	(blank)	17.0
+10	Grand Total	134.0
+case	blankl
+f	Khu	row	blank
+f	Hàng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	53.0
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Vở	5.0
+8	(blank)	8.0
+10	Nam	65.0
+11	Bút	15.0
+12	Kéo	15.0
+13	Tẩy	7.0
+14	Vở	20.0
+15	(blank)	8.0
+17	Trung	81.0
+18	Bút	18.0
+19	Kéo	9.0
+20	Tẩy	27.0
+21	Vở	18.0
+22	(blank)	9.0
+24	Grand Total	199.0
+case	below
+f	Khu	row	below
+f	Hàng	row	below
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Vở	5.0
+8	(blank)	8.0
+9	Bắc Total	53.0
+10	Nam
+11	Bút	15.0
+12	Kéo	15.0
+13	Tẩy	7.0
+14	Vở	20.0
+15	(blank)	8.0
+16	Nam Total	65.0
+17	Trung
+18	Bút	18.0
+19	Kéo	9.0
+20	Tẩy	27.0
+21	Vở	18.0
+22	(blank)	9.0
+23	Trung Total	81.0
+24	Grand Total	199.0
+case	below_out
+f	Khu	row	below
+f	Hàng	row	below
+d	Lượng	sum			
+o	outline	2	-	totals
+2	Khu	Hàng	Sum of Lượng
+3	Bắc
+4		Bút	12.0
+5		Kéo	16.0
+6		Tẩy	12.0
+7		Vở	5.0
+8		(blank)	8.0
+9	Bắc Total		53.0
+10	Nam
+11		Bút	15.0
+12		Kéo	15.0
+13		Tẩy	7.0
+14		Vở	20.0
+15		(blank)	8.0
+16	Nam Total		65.0
+17	Trung
+18		Bút	18.0
+19		Kéo	9.0
+20		Tẩy	27.0
+21		Vở	18.0
+22		(blank)	9.0
+23	Trung Total		81.0
+24	Grand Total		199.0
+case	below3
+f	Khu	row	below
+f	Hàng	row	hidden=(blank)|Kéo	below
+f	Tháng	row	below
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng	Sum of Tiền
+3	Bắc
+4	Bút
+5	1.0	12.0	177.0
+6	Bút Total	12.0	177.0
+7	Tẩy
+8	3.0	12.0	78.0
+9	Tẩy Total	12.0	78.0
+10	Vở
+11	4.0	5.0	94.0
+12	Vở Total	5.0	94.0
+13	Bắc Total	29.0	349.0
+14	Nam
+15	Bút
+16	1.0	15.0	195.0
+17	Bút Total	15.0	195.0
+18	Tẩy
+19	3.0	7.0	46.0
+20	Tẩy Total	7.0	46.0
+21	Vở
+22	4.0	20.0	176.0
+23	Vở Total	20.0	176.0
+24	Nam Total	42.0	417.0
+25	Trung
+26	Bút
+27	1.0	18.0	186.0
+28	Bút Total	18.0	186.0
+29	Tẩy
+30	3.0	27.0	98.0
+31	Tẩy Total	27.0	98.0
+32	Vở
+33	4.0	18.0	136.5
+34	Vở Total	18.0	136.5
+35	Trung Total	63.0	420.5
+36	Grand Total	134.0	1186.5
+case	num
+f	Lượng	row	numeric
+d	Tiền	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Tiền
+3	1-3	479.0
+4	4-6	601.0
+5	7-9	515.0
+6	Grand Total	1595.0
+case	c_difference_from
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	difference_from	Khu	Nam
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	-3.0	5.0	-15.0	-13.0
+5	Bút	-3.0	0.0	0.0	-3.0
+6	Tẩy	0.0	5.0	0.0	5.0
+7	Vở	0.0	0.0	-15.0	-15.0
+8	Nam
+9	Bút
+10	Tẩy
+11	Vở
+12	Trung	3.0	20.0	-2.0	21.0
+13	Bút	3.0	0.0	0.0	3.0
+14	Tẩy	0.0	20.0	0.0	20.0
+15	Vở	0.0	0.0	-2.0	-2.0
+16	Grand Total
+case	d_difference_from
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	difference_from	Tháng	(previous)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc		3.0	-4.0	0.0
+5	Nam		0.0	0.0	5.0
+6	Trung		0.0	9.0	-9.0
+7	Grand Total		3.0	5.0	-4.0
+case	c_percent_of
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of	Khu	Nam
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.8	1.7142857142857142	0.25	0.6904761904761905
+5	Bút	0.8	#NULL!	#NULL!	0.8
+6	Tẩy	#NULL!	1.7142857142857142	#NULL!	1.7142857142857142
+7	Vở	#NULL!	#NULL!	0.25	0.25
+8	Nam	1.0	1.0	1.0	1.0
+9	Bút	1.0			1.0
+10	Tẩy		1.0		1.0
+11	Vở			1.0	1.0
+12	Trung	1.2	3.857142857142857	0.9	1.5
+13	Bút	1.2	#NULL!	#NULL!	1.2
+14	Tẩy	#NULL!	3.857142857142857	#NULL!	3.857142857142857
+15	Vở	#NULL!	#NULL!	0.9	0.9
+16	Grand Total
+case	d_percent_of
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	percent_of	Tháng	(previous)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	1.0	1.2307692307692308	0.75	1.0
+5	Nam	1.0	1.0	1.0	1.3333333333333333
+6	Trung	1.0	1.0	1.5	0.6666666666666666
+7	Grand Total	1.0	1.065217391304348	1.1020408163265305	0.9259259259259259
+case	c_percent_difference_from
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_difference_from	Khu	Nam
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	-0.2	0.7142857142857143	-0.75	-0.30952380952380953
+5	Bút	-0.2	#NULL!	#NULL!	-0.2
+6	Tẩy	#NULL!	0.7142857142857143	#NULL!	0.7142857142857143
+7	Vở	#NULL!	#NULL!	-0.75	-0.75
+8	Nam
+9	Bút
+10	Tẩy
+11	Vở
+12	Trung	0.2	2.857142857142857	-0.1	0.5
+13	Bút	0.2	#NULL!	#NULL!	0.2
+14	Tẩy	#NULL!	2.857142857142857	#NULL!	2.857142857142857
+15	Vở	#NULL!	#NULL!	-0.1	-0.1
+16	Grand Total
+case	d_percent_difference_from
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	percent_difference_from	Tháng	(previous)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc		0.23076923076923078	-0.25	0.0
+5	Nam		0.0	0.0	0.3333333333333333
+6	Trung		0.0	0.5	-0.3333333333333333
+7	Grand Total		0.06521739130434782	0.10204081632653061	-0.07407407407407407
+case	c_running_total
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	running_total	Khu	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	12.0	12.0	5.0	29.0
+5	Bút	12.0	0.0	0.0	12.0
+6	Tẩy	0.0	12.0	0.0	12.0
+7	Vở	0.0	0.0	5.0	5.0
+8	Nam	27.0	19.0	25.0	71.0
+9	Bút	27.0	0.0	0.0	27.0
+10	Tẩy	0.0	19.0	0.0	19.0
+11	Vở	0.0	0.0	25.0	25.0
+12	Trung	45.0	46.0	43.0	134.0
+13	Bút	45.0	0.0	0.0	45.0
+14	Tẩy	0.0	46.0	0.0	46.0
+15	Vở	0.0	0.0	43.0	43.0
+16	Grand Total
+case	d_running_total
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	running_total	Tháng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	13.0	29.0	41.0	53.0
+5	Nam	15.0	30.0	45.0	65.0
+6	Trung	18.0	36.0	63.0	81.0
+7	Grand Total	46.0	95.0	149.0	199.0
+case	c_percent_of_row
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_row		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.41379310344827586	0.41379310344827586	0.1724137931034483	1.0
+5	Bút	1.0	0.0	0.0	1.0
+6	Tẩy	0.0	1.0	0.0	1.0
+7	Vở	0.0	0.0	1.0	1.0
+8	Nam	0.35714285714285715	0.16666666666666666	0.47619047619047616	1.0
+9	Bút	1.0	0.0	0.0	1.0
+10	Tẩy	0.0	1.0	0.0	1.0
+11	Vở	0.0	0.0	1.0	1.0
+12	Trung	0.2857142857142857	0.42857142857142855	0.2857142857142857	1.0
+13	Bút	1.0	0.0	0.0	1.0
+14	Tẩy	0.0	1.0	0.0	1.0
+15	Vở	0.0	0.0	1.0	1.0
+16	Grand Total	0.3358208955223881	0.34328358208955223	0.3208955223880597	1.0
+case	c_percent_of_column
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_column		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.26666666666666666	0.2608695652173913	0.11627906976744186	0.21641791044776118
+5	Bút	0.26666666666666666	0.0	0.0	0.08955223880597014
+6	Tẩy	0.0	0.2608695652173913	0.0	0.08955223880597014
+7	Vở	0.0	0.0	0.11627906976744186	0.03731343283582089
+8	Nam	0.3333333333333333	0.15217391304347827	0.46511627906976744	0.31343283582089554
+9	Bút	0.3333333333333333	0.0	0.0	0.11194029850746269
+10	Tẩy	0.0	0.15217391304347827	0.0	0.05223880597014925
+11	Vở	0.0	0.0	0.46511627906976744	0.14925373134328357
+12	Trung	0.4	0.5869565217391305	0.4186046511627907	0.4701492537313433
+13	Bút	0.4	0.0	0.0	0.13432835820895522
+14	Tẩy	0.0	0.5869565217391305	0.0	0.20149253731343283
+15	Vở	0.0	0.0	0.4186046511627907	0.13432835820895522
+16	Grand Total	1.0	1.0	1.0	1.0
+case	c_percent_of_total
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_total		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.08955223880597014	0.08955223880597014	0.03731343283582089	0.21641791044776118
+5	Bút	0.08955223880597014	0.0	0.0	0.08955223880597014
+6	Tẩy	0.0	0.08955223880597014	0.0	0.08955223880597014
+7	Vở	0.0	0.0	0.03731343283582089	0.03731343283582089
+8	Nam	0.11194029850746269	0.05223880597014925	0.14925373134328357	0.31343283582089554
+9	Bút	0.11194029850746269	0.0	0.0	0.11194029850746269
+10	Tẩy	0.0	0.05223880597014925	0.0	0.05223880597014925
+11	Vở	0.0	0.0	0.14925373134328357	0.14925373134328357
+12	Trung	0.13432835820895522	0.20149253731343283	0.13432835820895522	0.4701492537313433
+13	Bút	0.13432835820895522	0.0	0.0	0.13432835820895522
+14	Tẩy	0.0	0.20149253731343283	0.0	0.20149253731343283
+15	Vở	0.0	0.0	0.13432835820895522	0.13432835820895522
+16	Grand Total	0.3358208955223881	0.34328358208955223	0.3208955223880597	1.0
+case	c_index
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	index		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	1.232183908045977	1.2053973013493253	0.53728949478749	1.0
+5	Bút	2.977777777777778	0.0	0.0	1.0
+6	Tẩy	0.0	2.9130434782608696	0.0	1.0
+7	Vở	0.0	0.0	3.116279069767442	1.0
+8	Nam	1.0634920634920635	0.4855072463768116	1.4839424141749724	1.0
+9	Bút	2.977777777777778	0.0	0.0	1.0
+10	Tẩy	0.0	2.9130434782608696	0.0	1.0
+11	Vở	0.0	0.0	3.116279069767442	1.0
+12	Trung	0.8507936507936508	1.2484472049689441	0.8903654485049833	1.0
+13	Bút	2.977777777777778	0.0	0.0	1.0
+14	Tẩy	0.0	2.9130434782608696	0.0	1.0
+15	Vở	0.0	0.0	3.116279069767442	1.0
+16	Grand Total	1.0	1.0	1.0	1.0
+case	c_percent_of_parent_row
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_parent_row		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.26666666666666666	0.2608695652173913	0.11627906976744186	0.21641791044776118
+5	Bút	1.0	0.0	0.0	0.41379310344827586
+6	Tẩy	0.0	1.0	0.0	0.41379310344827586
+7	Vở	0.0	0.0	1.0	0.1724137931034483
+8	Nam	0.3333333333333333	0.15217391304347827	0.46511627906976744	0.31343283582089554
+9	Bút	1.0	0.0	0.0	0.35714285714285715
+10	Tẩy	0.0	1.0	0.0	0.16666666666666666
+11	Vở	0.0	0.0	1.0	0.47619047619047616
+12	Trung	0.4	0.5869565217391305	0.4186046511627907	0.4701492537313433
+13	Bút	1.0	0.0	0.0	0.2857142857142857
+14	Tẩy	0.0	1.0	0.0	0.42857142857142855
+15	Vở	0.0	0.0	1.0	0.2857142857142857
+16	Grand Total	1.0	1.0	1.0	1.0
+case	c_percent_of_parent_column
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_parent_column		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.41379310344827586	0.41379310344827586	0.1724137931034483	1.0
+5	Bút	1.0	0.0	0.0	1.0
+6	Tẩy	0.0	1.0	0.0	1.0
+7	Vở	0.0	0.0	1.0	1.0
+8	Nam	0.35714285714285715	0.16666666666666666	0.47619047619047616	1.0
+9	Bút	1.0	0.0	0.0	1.0
+10	Tẩy	0.0	1.0	0.0	1.0
+11	Vở	0.0	0.0	1.0	1.0
+12	Trung	0.2857142857142857	0.42857142857142855	0.2857142857142857	1.0
+13	Bút	1.0	0.0	0.0	1.0
+14	Tẩy	0.0	1.0	0.0	1.0
+15	Vở	0.0	0.0	1.0	1.0
+16	Grand Total	0.3358208955223881	0.34328358208955223	0.3208955223880597	1.0
+case	c_percent_of_parent
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_of_parent	Khu	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	1.0	1.0	1.0	1.0
+5	Bút	1.0	0.0	0.0	0.41379310344827586
+6	Tẩy	0.0	1.0	0.0	0.41379310344827586
+7	Vở	0.0	0.0	1.0	0.1724137931034483
+8	Nam	1.0	1.0	1.0	1.0
+9	Bút	1.0	0.0	0.0	0.35714285714285715
+10	Tẩy	0.0	1.0	0.0	0.16666666666666666
+11	Vở	0.0	0.0	1.0	0.47619047619047616
+12	Trung	1.0	1.0	1.0	1.0
+13	Bút	1.0	0.0	0.0	0.2857142857142857
+14	Tẩy	0.0	1.0	0.0	0.42857142857142855
+15	Vở	0.0	0.0	1.0	0.2857142857142857
+16	Grand Total
+case	d_percent_of_parent
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	percent_of_parent	Tháng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	1.0	1.0	1.0	1.0
+5	Nam	1.0	1.0	1.0	1.0
+6	Trung	1.0	1.0	1.0	1.0
+7	Grand Total	1.0	1.0	1.0	1.0
+case	c_percent_running_total
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	percent_running_total	Khu	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	0.26666666666666666	0.2608695652173913	0.11627906976744186	0.21641791044776118
+5	Bút	0.26666666666666666			0.26666666666666666
+6	Tẩy		0.2608695652173913		0.2608695652173913
+7	Vở			0.11627906976744186	0.11627906976744186
+8	Nam	0.6	0.41304347826086957	0.5813953488372093	0.5298507462686567
+9	Bút	0.6			0.6
+10	Tẩy		0.41304347826086957		0.41304347826086957
+11	Vở			0.5813953488372093	0.5813953488372093
+12	Trung	1.0	1.0	1.0	1.0
+13	Bút	1.0			1.0
+14	Tẩy		1.0		1.0
+15	Vở			1.0	1.0
+16	Grand Total
+case	d_percent_running_total
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	percent_running_total	Tháng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	0.24528301886792453	0.5471698113207547	0.7735849056603774	1.0
+5	Nam	0.23076923076923078	0.46153846153846156	0.6923076923076923	1.0
+6	Trung	0.2222222222222222	0.4444444444444444	0.7777777777777778	1.0
+7	Grand Total	0.23115577889447236	0.47738693467336685	0.7487437185929648	1.0
+case	c_rank_ascending
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	rank_ascending	Khu	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	1.0	2.0	1.0	1.0
+5	Bút	1.0			1.0
+6	Tẩy		2.0		2.0
+7	Vở			1.0	1.0
+8	Nam	2.0	1.0	3.0	2.0
+9	Bút	2.0			2.0
+10	Tẩy		1.0		1.0
+11	Vở			3.0	3.0
+12	Trung	3.0	3.0	2.0	3.0
+13	Bút	3.0			3.0
+14	Tẩy		3.0		3.0
+15	Vở			2.0	2.0
+16	Grand Total
+case	d_rank_ascending
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	rank_ascending	Tháng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	2.0	3.0	1.0	1.0
+5	Nam	1.0	1.0	1.0	2.0
+6	Trung	1.0	1.0	2.0	1.0
+7	Grand Total	1.0	2.0	4.0	3.0
+case	c_rank_descending
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	column
+d	Lượng	sum	rank_descending	Khu	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	3.0	4.0	Grand Total
+4	Bắc	3.0	2.0	3.0	3.0
+5	Bút	3.0			3.0
+6	Tẩy		2.0		2.0
+7	Vở			3.0	3.0
+8	Nam	2.0	3.0	1.0	2.0
+9	Bút	2.0			2.0
+10	Tẩy		3.0		3.0
+11	Vở			1.0	1.0
+12	Trung	1.0	1.0	2.0	1.0
+13	Bút	1.0			1.0
+14	Tẩy		1.0		1.0
+15	Vở			2.0	2.0
+16	Grand Total
+case	d_rank_descending
+f	Khu	row
+f	Tháng	column
+d	Lượng	sum	rank_descending	Tháng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	2.0	1.0	3.0	3.0
+5	Nam	2.0	2.0	2.0	1.0
+6	Trung	2.0	2.0	1.0	2.0
+7	Grand Total	4.0	3.0	1.0	2.0
+case	f_label_equals
+f	Hàng	row	filter=label_equals|Bút||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Grand Total	45.0
+case	f_label_not_equals
+f	Hàng	row	filter=label_not_equals|Bút||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Tẩy	46.0
+5	Vở	43.0
+6	(blank)	25.0
+7	Grand Total	154.0
+case	f_label_begins_with
+f	Hàng	row	filter=label_begins_with|b||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Grand Total	45.0
+case	f_label_ends_with
+f	Hàng	row	filter=label_ends_with|y||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Tẩy	46.0
+4	Grand Total	46.0
+case	f_label_contains
+f	Hàng	row	filter=label_contains|é||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Grand Total	40.0
+case	f_label_not_contains
+f	Hàng	row	filter=label_not_contains|é||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Tẩy	46.0
+5	Vở	43.0
+6	(blank)	25.0
+7	Grand Total	159.0
+case	f_label_greater_than
+f	Hàng	row	filter=label_greater_than|Bút||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Tẩy	46.0
+5	Vở	43.0
+6	Grand Total	129.0
+case	f_label_less_than
+f	Hàng	row	filter=label_less_than|Tẩy||
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Kéo	40.0
+5	(blank)	25.0
+6	Grand Total	110.0
+case	f_label_between
+f	Hàng	row	filter=label_between|C|T|
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Grand Total	40.0
+case	f_value_equals
+f	Hàng	row	filter=value_equals|45||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Grand Total	45.0
+case	f_value_not_equals
+f	Hàng	row	filter=value_not_equals|45||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Tẩy	46.0
+5	Vở	43.0
+6	(blank)	25.0
+7	Grand Total	154.0
+case	f_value_greater_than
+f	Hàng	row	filter=value_greater_than|43||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Tẩy	46.0
+5	Grand Total	91.0
+case	f_value_greater_or_equal
+f	Hàng	row	filter=value_greater_or_equal|43||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Tẩy	46.0
+5	Vở	43.0
+6	Grand Total	134.0
+case	f_value_less_than
+f	Hàng	row	filter=value_less_than|43||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	(blank)	25.0
+5	Grand Total	65.0
+case	f_value_less_or_equal
+f	Hàng	row	filter=value_less_or_equal|43||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Vở	43.0
+5	(blank)	25.0
+6	Grand Total	108.0
+case	f_value_between
+f	Hàng	row	filter=value_between|40|45|Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Kéo	40.0
+5	Vở	43.0
+6	Grand Total	128.0
+case	f_top_count
+f	Hàng	row	filter=top_count|2||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Tẩy	46.0
+5	Grand Total	91.0
+case	f_bottom_count
+f	Hàng	row	filter=bottom_count|2||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	(blank)	25.0
+5	Grand Total	65.0
+case	f_top_percent
+f	Hàng	row	filter=top_percent|40||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bút	45.0
+4	Tẩy	46.0
+5	Grand Total	91.0
+case	f_bottom_percent
+f	Hàng	row	filter=bottom_percent|40||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Kéo	40.0
+4	Vở	43.0
+5	(blank)	25.0
+6	Grand Total	108.0
+case	e_percent_of_row
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of_row		
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc			1.0
+4		Bút		1.0
+5			1.0	1.0
+6		Tẩy		1.0
+7			3.0	1.0
+8		Vở		1.0
+9			4.0	1.0
+10	Nam			1.0
+11		Bút		1.0
+12			1.0	1.0
+13		Tẩy		1.0
+14			3.0	1.0
+15		Vở		1.0
+16			4.0	1.0
+17	Trung			1.0
+18		Bút		1.0
+19			1.0	1.0
+20		Tẩy		1.0
+21			3.0	1.0
+22		Vở		1.0
+23			4.0	1.0
+24	Grand Total			1.0
+case	g_percent_of_row
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of_row		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	0.26666666666666666	0.0	0.0	0.26666666666666666	0.3333333333333333	0.0	0.0	0.3333333333333333	0.4	0.0	0.0	0.4	1.0
+6	3.0	0.0	0.2608695652173913	0.0	0.2608695652173913	0.0	0.15217391304347827	0.0	0.15217391304347827	0.0	0.5869565217391305	0.0	0.5869565217391305	1.0
+7	4.0	0.0	0.0	0.11627906976744186	0.11627906976744186	0.0	0.0	0.46511627906976744	0.46511627906976744	0.0	0.0	0.4186046511627907	0.4186046511627907	1.0
+8	Grand Total	0.08955223880597014	0.08955223880597014	0.03731343283582089	0.21641791044776118	0.11194029850746269	0.05223880597014925	0.14925373134328357	0.31343283582089554	0.13432835820895522	0.20149253731343283	0.13432835820895522	0.4701492537313433	1.0
+case	e_percent_of_column
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of_column		
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc			0.21641791044776118
+4		Bút		0.08955223880597014
+5			1.0	0.08955223880597014
+6		Tẩy		0.08955223880597014
+7			3.0	0.08955223880597014
+8		Vở		0.03731343283582089
+9			4.0	0.03731343283582089
+10	Nam			0.31343283582089554
+11		Bút		0.11194029850746269
+12			1.0	0.11194029850746269
+13		Tẩy		0.05223880597014925
+14			3.0	0.05223880597014925
+15		Vở		0.14925373134328357
+16			4.0	0.14925373134328357
+17	Trung			0.4701492537313433
+18		Bút		0.13432835820895522
+19			1.0	0.13432835820895522
+20		Tẩy		0.20149253731343283
+21			3.0	0.20149253731343283
+22		Vở		0.13432835820895522
+23			4.0	0.13432835820895522
+24	Grand Total			1.0
+case	g_percent_of_column
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of_column		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	1.0	0.0	0.0	0.41379310344827586	1.0	0.0	0.0	0.35714285714285715	1.0	0.0	0.0	0.2857142857142857	0.3358208955223881
+6	3.0	0.0	1.0	0.0	0.41379310344827586	0.0	1.0	0.0	0.16666666666666666	0.0	1.0	0.0	0.42857142857142855	0.34328358208955223
+7	4.0	0.0	0.0	1.0	0.1724137931034483	0.0	0.0	1.0	0.47619047619047616	0.0	0.0	1.0	0.2857142857142857	0.3208955223880597
+8	Grand Total	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0
+case	e_percent_of_parent_row
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of_parent_row		
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc			0.21641791044776118
+4		Bút		0.41379310344827586
+5			1.0	1.0
+6		Tẩy		0.41379310344827586
+7			3.0	1.0
+8		Vở		0.1724137931034483
+9			4.0	1.0
+10	Nam			0.31343283582089554
+11		Bút		0.35714285714285715
+12			1.0	1.0
+13		Tẩy		0.16666666666666666
+14			3.0	1.0
+15		Vở		0.47619047619047616
+16			4.0	1.0
+17	Trung			0.4701492537313433
+18		Bút		0.2857142857142857
+19			1.0	1.0
+20		Tẩy		0.42857142857142855
+21			3.0	1.0
+22		Vở		0.2857142857142857
+23			4.0	1.0
+24	Grand Total			1.0
+case	g_percent_of_parent_row
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of_parent_row		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	1.0	0.0	0.0	0.41379310344827586	1.0	0.0	0.0	0.35714285714285715	1.0	0.0	0.0	0.2857142857142857	0.3358208955223881
+6	3.0	0.0	1.0	0.0	0.41379310344827586	0.0	1.0	0.0	0.16666666666666666	0.0	1.0	0.0	0.42857142857142855	0.34328358208955223
+7	4.0	0.0	0.0	1.0	0.1724137931034483	0.0	0.0	1.0	0.47619047619047616	0.0	0.0	1.0	0.2857142857142857	0.3208955223880597
+8	Grand Total	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0
+case	e_percent_of_parent_column
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of_parent_column		
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút
+5			1.0
+6		Tẩy
+7			3.0
+8		Vở
+9			4.0
+10	Nam
+11		Bút
+12			1.0
+13		Tẩy
+14			3.0
+15		Vở
+16			4.0
+17	Trung
+18		Bút
+19			1.0
+20		Tẩy
+21			3.0
+22		Vở
+23			4.0
+24	Grand Total
+case	g_percent_of_parent_column
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of_parent_column		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	1.0	0.0	0.0	0.26666666666666666	1.0	0.0	0.0	0.3333333333333333	1.0	0.0	0.0	0.4	1.0
+6	3.0	0.0	1.0	0.0	0.2608695652173913	0.0	1.0	0.0	0.15217391304347827	0.0	1.0	0.0	0.5869565217391305	1.0
+7	4.0	0.0	0.0	1.0	0.11627906976744186	0.0	0.0	1.0	0.46511627906976744	0.0	0.0	1.0	0.4186046511627907	1.0
+8	Grand Total	0.41379310344827586	0.41379310344827586	0.1724137931034483	0.21641791044776118	0.35714285714285715	0.16666666666666666	0.47619047619047616	0.31343283582089554	0.2857142857142857	0.42857142857142855	0.2857142857142857	0.4701492537313433	1.0
+case	e_percent_of_parent
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of_parent	Hàng	
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		1.0
+5			1.0	1.0
+6		Tẩy		1.0
+7			3.0	1.0
+8		Vở		1.0
+9			4.0	1.0
+10	Nam
+11		Bút		1.0
+12			1.0	1.0
+13		Tẩy		1.0
+14			3.0	1.0
+15		Vở		1.0
+16			4.0	1.0
+17	Trung
+18		Bút		1.0
+19			1.0	1.0
+20		Tẩy		1.0
+21			3.0	1.0
+22		Vở		1.0
+23			4.0	1.0
+24	Grand Total
+case	g_percent_of_parent
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of_parent	Hàng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	1.0				1.0				1.0
+6	3.0		1.0				1.0				1.0
+7	4.0			1.0				1.0				1.0
+8	Grand Total	1.0	1.0	1.0		1.0	1.0	1.0		1.0	1.0	1.0
+case	e_index
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	index		
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc			1.0
+4		Bút		1.0
+5			1.0	1.0
+6		Tẩy		1.0
+7			3.0	1.0
+8		Vở		1.0
+9			4.0	1.0
+10	Nam			1.0
+11		Bút		1.0
+12			1.0	1.0
+13		Tẩy		1.0
+14			3.0	1.0
+15		Vở		1.0
+16			4.0	1.0
+17	Trung			1.0
+18		Bút		1.0
+19			1.0	1.0
+20		Tẩy		1.0
+21			3.0	1.0
+22		Vở		1.0
+23			4.0	1.0
+24	Grand Total			1.0
+case	g_index
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	index		
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	2.977777777777778	0.0	0.0	1.232183908045977	2.9777777777777774	0.0	0.0	1.0634920634920635	2.977777777777778	0.0	0.0	0.8507936507936508	1.0
+6	3.0	0.0	2.9130434782608696	0.0	1.2053973013493253	0.0	2.9130434782608696	0.0	0.4855072463768116	0.0	2.9130434782608696	0.0	1.2484472049689441	1.0
+7	4.0	0.0	0.0	3.1162790697674416	0.53728949478749	0.0	0.0	3.1162790697674416	1.4839424141749722	0.0	0.0	3.116279069767442	0.8903654485049833	1.0
+8	Grand Total	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0	1.0
+case	e_running_total
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	running_total	Hàng	
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		12.0
+5			1.0	12.0
+6		Tẩy		24.0
+7			3.0	12.0
+8		Vở		29.0
+9			4.0	5.0
+10	Nam
+11		Bút		15.0
+12			1.0	15.0
+13		Tẩy		22.0
+14			3.0	7.0
+15		Vở		42.0
+16			4.0	20.0
+17	Trung
+18		Bút		18.0
+19			1.0	18.0
+20		Tẩy		45.0
+21			3.0	27.0
+22		Vở		63.0
+23			4.0	18.0
+24	Grand Total
+case	g_running_total
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	running_total	Hàng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	12.0	12.0	12.0		15.0	15.0	15.0		18.0	18.0	18.0
+6	3.0	0.0	12.0	12.0		0.0	7.0	7.0		0.0	27.0	27.0
+7	4.0	0.0	0.0	5.0		0.0	0.0	20.0		0.0	0.0	18.0
+8	Grand Total	12.0	24.0	29.0		15.0	22.0	42.0		18.0	45.0	63.0
+case	e_percent_running_total
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_running_total	Hàng	
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		0.41379310344827586
+5			1.0	1.0
+6		Tẩy		0.8275862068965517
+7			3.0	1.0
+8		Vở		1.0
+9			4.0	1.0
+10	Nam
+11		Bút		0.35714285714285715
+12			1.0	1.0
+13		Tẩy		0.5238095238095238
+14			3.0	1.0
+15		Vở		1.0
+16			4.0	1.0
+17	Trung
+18		Bút		0.2857142857142857
+19			1.0	1.0
+20		Tẩy		0.7142857142857143
+21			3.0	1.0
+22		Vở		1.0
+23			4.0	1.0
+24	Grand Total
+case	g_percent_running_total
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_running_total	Hàng	
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	1.0	1.0	1.0		1.0	1.0	1.0		1.0	1.0	1.0
+6	3.0	0.0	1.0	1.0		0.0	1.0	1.0		0.0	1.0	1.0
+7	4.0	0.0	0.0	1.0		0.0	0.0	1.0		0.0	0.0	1.0
+8	Grand Total	0.41379310344827586	0.8275862068965517	1.0		0.35714285714285715	0.5238095238095238	1.0		0.2857142857142857	0.7142857142857143	1.0
+case	e_percent_of
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_of	Hàng	(next)
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		1.0
+5			1.0	1.0
+6		Tẩy		2.4
+7			3.0	1.0
+8		Vở		1.0
+9			4.0	1.0
+10	Nam
+11		Bút		2.142857142857143
+12			1.0	1.0
+13		Tẩy		0.35
+14			3.0	1.0
+15		Vở		1.0
+16			4.0	1.0
+17	Trung
+18		Bút		0.6666666666666666
+19			1.0	1.0
+20		Tẩy		1.5
+21			3.0	1.0
+22		Vở		1.0
+23			4.0	1.0
+24	Grand Total
+case	g_percent_of
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_of	Hàng	(next)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0		#NULL!				#NULL!				#NULL!
+6	3.0	#NULL!				#NULL!				#NULL!
+7	4.0	#NULL!	#NULL!	1.0		#NULL!	#NULL!	1.0		#NULL!	#NULL!	1.0
+8	Grand Total	1.0	2.4	1.0		2.142857142857143	0.35	1.0		0.6666666666666666	1.5	1.0
+case	h_tie
+f	Khu	row
+f	Hàng	row	filter=top_count|1||Count of Lượng
+d	Lượng	count			
+o	compact	2	-	totals
+2	Row Labels	Count of Lượng
+3	Bắc	4.0
+4	Kéo	4.0
+5	Nam	4.0
+6	Vở	4.0
+7	Trung	4.0
+8	Tẩy	4.0
+9	Grand Total	12.0
+case	h_tie2
+f	Hàng	row	filter=bottom_count|1||Count of Lượng
+d	Lượng	count			
+o	compact	2	-	totals
+2	Row Labels	Count of Lượng
+3	(blank)	4.0
+4	Grand Total	4.0
+case	h_nest
+f	Khu	row
+f	Hàng	row	filter=top_count|1||Sum of Lượng
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc		16.0			16.0
+5	Kéo		16.0			16.0
+6	Nam				20.0	20.0
+7	Vở				20.0	20.0
+8	Trung			27.0		27.0
+9	Tẩy			27.0		27.0
+10	Grand Total		16.0	27.0	20.0	63.0
+case	h_both
+f	Khu	row	filter=top_count|2||Sum of Lượng
+f	Hàng	row	filter=value_greater_than|10||Sum of Lượng
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Nam	15.0	15.0		20.0	50.0
+5	Bút	15.0				15.0
+6	Kéo		15.0			15.0
+7	Vở				20.0	20.0
+8	Trung	18.0		27.0	18.0	63.0
+9	Bút	18.0				18.0
+10	Tẩy			27.0		27.0
+11	Vở				18.0	18.0
+12	Grand Total	33.0	15.0	27.0	38.0	113.0
+case	h_cols
+f	Khu	row
+f	Hàng	column	filter=top_count|2||Sum of Lượng
+d	Lượng	sum			
+d	Tiền	sum			
+o	compact	2	-	totals
+2		Column Labels
+3		Bút		Tẩy		Total Sum of Lượng	Total Sum of Tiền
+4	Row Labels	Sum of Lượng	Sum of Tiền	Sum of Lượng	Sum of Tiền
+5	Bắc	12.0	177.0	12.0	78.0	24.0	255.0
+6	Nam	15.0	195.0	7.0	46.0	22.0	241.0
+7	Trung	18.0	186.0	27.0	98.0	45.0	284.0
+8	Grand Total	45.0	558.0	46.0	222.0	91.0	780.0
+case	h_avg
+f	Khu	row
+f	Hàng	row	filter=bottom_count|2||Average of Tiền
+d	Tiền	average			
+o	compact	2	-	totals
+2	Row Labels	Average of Tiền
+3	Bắc	22.7
+4	Tẩy	26.0
+5	(blank)	17.75
+6	Nam	23.0
+7	Tẩy	23.0
+8	(blank)	23.0
+9	Trung	22.1
+10	Tẩy	24.5
+11	(blank)	12.5
+12	Grand Total	22.53846153846154
+case	h_lab
+f	Khu	row	filter=label_contains|a||
+f	Hàng	row
+f	Tháng	column	filter=value_greater_than|30||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	Grand Total
+4	Nam
+5	Bút
+6	Kéo
+7	Tẩy
+8	Vở
+9	(blank)
+10	Grand Total
+case	h_fold
+f	Khu	row	shut=Nam
+f	Hàng	row	filter=top_count|2||Sum of Lượng
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Bắc	40.0
+4	Bút	12.0
+5	Kéo	16.0
+6	Tẩy	12.0
+7	Nam	50.0
+8	Trung	63.0
+9	Bút	18.0
+10	Tẩy	27.0
+11	Vở	18.0
+12	Grand Total	153.0
+case	k_difference_from
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	difference_from	Hàng	(next)
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		0.0
+5			1.0
+6		Tẩy		7.0
+7			3.0
+8		Vở
+9			4.0
+10	Nam
+11		Bút		8.0
+12			1.0
+13		Tẩy		-13.0
+14			3.0
+15		Vở
+16			4.0
+17	Trung
+18		Bút		-9.0
+19			1.0
+20		Tẩy		9.0
+21			3.0
+22		Vở
+23			4.0
+24	Grand Total
+case	l_difference_from
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	difference_from	Hàng	(next)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0	12.0	0.0			15.0	0.0			18.0	0.0
+6	3.0	-12.0	12.0			-7.0	7.0			-27.0	27.0
+7	4.0	0.0	-5.0			0.0	-20.0			0.0	-18.0
+8	Grand Total	0.0	7.0			8.0	-13.0			-9.0	9.0
+case	k_percent_difference_from
+f	Khu	row
+f	Hàng	row	hidden=(blank)|Kéo
+f	Tháng	row
+d	Lượng	sum	percent_difference_from	Hàng	(next)
+o	outline	2	-	totals
+2	Khu	Hàng	Tháng	Sum of Lượng
+3	Bắc
+4		Bút		0.0
+5			1.0
+6		Tẩy		1.4
+7			3.0
+8		Vở
+9			4.0
+10	Nam
+11		Bút		1.1428571428571428
+12			1.0
+13		Tẩy		-0.65
+14			3.0
+15		Vở
+16			4.0
+17	Trung
+18		Bút		-0.3333333333333333
+19			1.0
+20		Tẩy		0.5
+21			3.0
+22		Vở
+23			4.0
+24	Grand Total
+case	l_percent_difference_from
+f	Tháng	row
+f	Khu	column
+f	Hàng	column	hidden=(blank)|Kéo
+d	Lượng	sum	percent_difference_from	Hàng	(next)
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3		Bắc			Bắc Total	Nam			Nam Total	Trung			Trung Total	Grand Total
+4	Row Labels	Bút	Tẩy	Vở		Bút	Tẩy	Vở		Bút	Tẩy	Vở
+5	1.0		#NULL!				#NULL!				#NULL!
+6	3.0	#NULL!				#NULL!				#NULL!
+7	4.0	#NULL!	#NULL!			#NULL!	#NULL!			#NULL!	#NULL!
+8	Grand Total	0.0	1.4			1.1428571428571428	-0.65			-0.3333333333333333	0.5
+case	l_percent_of
+f	Khu	row
+f	Hàng	row
+f	Tháng	column
+d	Lượng	sum	percent_of	Khu	Bắc
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+4	Bắc	1.0	1.0	1.0	1.0	1.0
+5	Bút	1.0				1.0
+6	Kéo		1.0			1.0
+7	Tẩy			1.0		1.0
+8	Vở				1.0	1.0
+9	(blank)	1.0			1.0	1.0
+10	Nam	1.1538461538461537	0.9375	1.25	1.6666666666666667	1.2264150943396226
+11	Bút	1.25	#NULL!	#NULL!	#NULL!	1.25
+12	Kéo	#NULL!	0.9375	#NULL!	#NULL!	0.9375
+13	Tẩy	#NULL!	#NULL!	0.5833333333333334	#NULL!	0.5833333333333334
+14	Vở	#NULL!	#NULL!	#NULL!	4.0	4.0
+15	(blank)	#NULL!	#NULL!		#NULL!	1.0
+16	Trung	1.3846153846153846	1.125	2.25	1.5	1.528301886792453
+17	Bút	1.5	#NULL!	#NULL!	#NULL!	1.5
+18	Kéo	#NULL!	0.5625	#NULL!	#NULL!	0.5625
+19	Tẩy	#NULL!	#NULL!	2.25	#NULL!	2.25
+20	Vở	#NULL!	#NULL!	#NULL!	3.6	3.6
+21	(blank)	#NULL!		#NULL!	#NULL!	1.125
+22	Grand Total
+case	h_none
+f	Khu	row
+f	Hàng	row	filter=value_greater_than|1000||Sum of Lượng
+f	Tháng	column
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Sum of Lượng	Column Labels
+3	Row Labels	1.0	2.0	3.0	4.0	Grand Total
+case	h_none1
+f	Khu	row	filter=value_greater_than|1000||Sum of Lượng
+f	Hàng	row
+d	Lượng	sum			
+o	compact	2	-	totals
+2	Row Labels	Sum of Lượng
+3	Grand Total
+case	h_zero
+f	Khu	row
+f	Lượng	column
+f	Tháng	page	chosen=1
+f	Hàng	page	chosen=Vở
+d	Tiền	sum			
+o	compact	1	-	totals
+1	Hàng	Vở
+2	Tháng	1.0
+4	Sum of Tiền	Column Labels
+5	Row Labels	Grand Total
+6	Grand Total
+case	h_zero1
+f	Khu	row
+f	Tháng	page	chosen=1
+f	Hàng	page	chosen=Vở
+d	Tiền	sum			
+o	compact	1	-	totals
+1	Hàng	Vở
+2	Tháng	1.0
+4	Row Labels	Sum of Tiền
+5	Grand Total

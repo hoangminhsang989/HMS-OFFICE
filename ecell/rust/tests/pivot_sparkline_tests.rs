@@ -1771,8 +1771,8 @@ fn test_pivot_and_slicer_excel16_ooxml_attributes_and_standard_roundtrip() {
 
     let pt_xml = read_zip_text(&bytes, "xl/pivotTables/pivotTable1.xml");
     assert!(!pt_xml.contains("mc:Ignorable=\"xr\""));
-    assert!(pt_xml.contains("baseItem=\"1048832\""));
-    assert!(pt_xml.contains("baseItem=\"1048833\""));
+    assert!(pt_xml.contains("baseItem=\"1048828\""));
+    assert!(pt_xml.contains("baseItem=\"1048829\""));
     assert!(pt_xml.contains("numFmtId=\"10\"")); // 0.00%
     assert!(pt_xml.contains("numFmtId=\"165\"")); // custom $#,##0.00 (164 is yyyy-mm-dd)
 
@@ -2393,12 +2393,13 @@ fn test_pivot_zero_record_filtered_ooxml_row_col_items() {
 
     let pt = &wb.pivot_tables()[0];
     let (loc_tl, loc_br) = pt.location_bounds.unwrap();
-    assert!(loc_br.row < loc_tl.row + pt.first_data_row);
+    // As in Excel only the totals are left, without a number.
+    assert_eq!(loc_br.row, loc_tl.row + pt.first_data_row);
 
     let bytes = write_xlsx_bytes(&wb).unwrap();
     let pt_xml = read_zip_text(&bytes, "xl/pivotTables/pivotTable1.xml");
-    assert!(pt_xml.contains("<rowItems count=\"1\"><i/></rowItems>"));
-    assert!(pt_xml.contains("<colItems count=\"1\"><i/></colItems>"));
+    assert!(pt_xml.contains("<rowItems count=\"1\"><i t=\"grand\"><x/></i></rowItems>"));
+    assert!(pt_xml.contains("<colItems count=\"1\"><i t=\"grand\"><x/></i></colItems>"));
 }
 
 #[test]

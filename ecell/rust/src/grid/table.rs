@@ -10,7 +10,7 @@ use super::coord::CellCoord;
 use super::filter_sort::AutoFilterState;
 use super::GridError;
 
-const DEFAULT_OFFICE_ACCENTS: [u32; 6] = [
+pub(crate) const DEFAULT_OFFICE_ACCENTS: [u32; 6] = [
     0x4472C4, // accent1: blue
     0xED7D31, // accent2: orange
     0xA5A5A5, // accent3: grey

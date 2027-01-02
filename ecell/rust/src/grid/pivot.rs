@@ -21,6 +21,14 @@ use super::table::{disambiguate_header_names, resolve_table_style_palette};
 use super::workbook::Workbook;
 use super::{AnchorKind, GridError};
 
+mod layout;
+mod looks;
+pub use layout::{
+    pivot_manner, set_pivot_manner, PivotColumn, PivotLine, PivotManner, PivotPlan, PivotWords,
+    PIVOT_ENGLISH, PIVOT_VIETNAMESE,
+};
+pub use looks::{pivot_style_names, PivotLook};
+
 const MONTH_ABBR: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -860,7 +868,7 @@ impl PivotCacheValue {
     fn canonical_eq_key(&self) -> String {
         match self {
             Self::Missing => "\0missing".to_string(),
-            Self::String(s) => format!("s:{}", s.to_ascii_lowercase()),
+            Self::String(s) => format!("s:{}", s.to_lowercase()),
             Self::Number(n) => format!("n:{}", format_general_number(*n)),
             Self::Boolean(b) => format!("b:{b}"),
             Self::Error(e) => format!("e:{}", e.as_str()),
@@ -1020,8 +1028,14 @@ pub struct PivotFieldSpec {
     pub collapsed_items: HashSet<String>,
     #[serde(default)]
     pub insert_blank_line: bool,
+    /// Totals of its items stand under their lines, also where they could stand beside the name.
+    #[serde(default)]
+    pub subtotals_below: bool,
     #[serde(default)]
     pub filters: Vec<PivotFieldFilter>,
+    /// Items in the order a person gave them; it counts while nothing sorts them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_order: Vec<String>,
 }
 
 impl PivotFieldSpec {
@@ -1042,7 +1056,9 @@ impl PivotFieldSpec {
             grouping: None,
             collapsed_items: HashSet::new(),
             insert_blank_line: false,
+            subtotals_below: false,
             filters: Vec::new(),
+            item_order: Vec::new(),
         }
     }
 
@@ -1236,6 +1252,9 @@ pub struct PivotTable {
     /// Expand/collapse `+/-` buttons materialized on label cells.
     #[serde(default)]
     pub expand_buttons: Vec<PivotExpandButton>,
+    /// What stands where, for painting and for the buttons of the fields.
+    #[serde(default)]
+    pub plan: PivotPlan,
 }
 
 impl PivotTable {
@@ -1273,6 +1292,7 @@ impl PivotTable {
             page_filters: Vec::new(),
             axis_aliases: HashMap::new(),
             expand_buttons: Vec::new(),
+            plan: PivotPlan::default(),
         }
     }
 
@@ -1824,7 +1844,8 @@ pub fn refresh_pivot_cache(wb: &Workbook, cache: &mut PivotCache) -> Result<(), 
                 cf
             })
             .collect();
-        let mut seen_shared: Vec<HashSet<String>> = vec![HashSet::new(); fields.len()];
+        let mut seen_shared: Vec<HashMap<String, PivotCacheValue>> =
+            vec![HashMap::new(); fields.len()];
         let mut records = Vec::with_capacity(base_tbl.row_count);
         for r in 0..base_tbl.row_count {
             let mut row_vals = Vec::with_capacity(fields.len());
@@ -1846,11 +1867,13 @@ pub fn refresh_pivot_cache(wb: &Workbook, cache: &mut PivotCache) -> Result<(), 
                         fields[ci].contains_string = true;
                     }
                 }
+                // The same words in other letters are one item, spelled as first met.
                 let key = pval.canonical_eq_key();
-                if seen_shared[ci].insert(key) {
+                let item = seen_shared[ci].entry(key).or_insert_with(|| {
                     fields[ci].shared_items.push(pval.clone());
-                }
-                row_vals.push(pval);
+                    pval
+                });
+                row_vals.push(item.clone());
             }
             records.push(row_vals);
         }
@@ -1954,7 +1977,7 @@ pub fn refresh_pivot_cache(wb: &Workbook, cache: &mut PivotCache) -> Result<(), 
         })
         .collect();
 
-    let mut seen_shared: Vec<HashSet<String>> = vec![HashSet::new(); col_count];
+    let mut seen_shared: Vec<HashMap<String, PivotCacheValue>> = vec![HashMap::new(); col_count];
     let mut records = Vec::new();
     let (d0, d1) = data_rows;
     if d0 <= d1 {
@@ -2014,11 +2037,13 @@ pub fn refresh_pivot_cache(wb: &Workbook, cache: &mut PivotCache) -> Result<(), 
                     }
                 };
 
+                // The same words in other letters are one item, spelled as first met.
                 let key = pval.canonical_eq_key();
-                if seen_shared[ci].insert(key) {
+                let item = seen_shared[ci].entry(key).or_insert_with(|| {
                     fields[ci].shared_items.push(pval.clone());
-                }
-                row_vals.push(pval);
+                    pval
+                });
+                row_vals.push(item.clone());
             }
             records.push(row_vals);
         }
@@ -2058,6 +2083,7 @@ struct AxisLevel {
     level_kind: AxisLevelKind,
     /// Field spec settings.
     show_subtotals: bool,
+    subtotals_below: bool,
     sort_order: Option<SortOrder>,
     sort_by_data_field: Option<String>,
     hidden_items: HashSet<String>,
@@ -2067,6 +2093,10 @@ struct AxisLevel {
     insert_blank_line: bool,
     filters: Vec<PivotFieldFilter>,
     allow_calc_items: bool,
+    item_order: Vec<String>,
+    /// What the labels of a field without groups stand for.
+    faces: HashMap<String, PivotCacheValue>,
+    date_format: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -2076,10 +2106,58 @@ enum AxisLevelKind {
     Numeric { start: f64, end: f64, by: f64 },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum SortBucketKey {
     Numeric(i64, u64),
     Text(String),
+    /// Truth values, then errors, then what was left empty.
+    Last(u8, String),
+}
+
+impl Ord for SortBucketKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use SortBucketKey::{Last, Numeric, Text};
+        match (self, other) {
+            (Numeric(a, b), Numeric(c, d)) => (a, b).cmp(&(c, d)),
+            // The order of the language of the computer, as in Excel.
+            (Text(a), Text(b)) => {
+                crate::win_locale::compare_text_excel(a, b, false).then_with(|| a.cmp(b))
+            }
+            (Last(a, b), Last(c, d)) => (a, b).cmp(&(c, d)),
+            (Numeric(..), _) | (Text(_), Last(..)) => std::cmp::Ordering::Less,
+            _ => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+impl PartialOrd for SortBucketKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The items of a field without groups as a PivotTable lists them: places in
+/// `shared_items`.
+pub(crate) fn pivot_item_order(
+    spec: &PivotFieldSpec,
+    shared: &[PivotCacheValue],
+    date_1904: bool,
+) -> Vec<usize> {
+    let mut all: Vec<(usize, SortBucketKey, usize)> = shared
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let (label, key) = eval_field_item(v, &AxisLevelKind::Raw, date_1904);
+            let at = spec.item_order.iter().position(|o| *o == label);
+            let at = at.filter(|_| spec.sort_order.is_none());
+            (at.unwrap_or(usize::MAX), key, i)
+        })
+        .collect();
+    all.sort();
+    if spec.sort_order == Some(SortOrder::Descending) {
+        all.reverse();
+    }
+    all.into_iter().map(|(_, _, i)| i).collect()
 }
 
 fn eval_field_item(
@@ -2092,11 +2170,16 @@ fn eval_field_item(
             let disp = val.display_string(date_1904);
             let sort = match val {
                 PivotCacheValue::Number(n) | PivotCacheValue::DateTime(n) => {
-                    let bits = if *n == 0.0 { 0.0f64 } else { *n };
-                    SortBucketKey::Numeric(0, bits.to_bits())
+                    let bits = if *n == 0.0 { 0.0f64 } else { *n }.to_bits();
+                    // Numbers below zero count backwards.
+                    let bits = if *n < 0.0 { !bits } else { bits | 1 << 63 };
+                    SortBucketKey::Numeric(0, bits)
                 }
-                PivotCacheValue::Missing => SortBucketKey::Numeric(2, 0),
-                _ => SortBucketKey::Text(disp.to_ascii_lowercase()),
+                PivotCacheValue::Missing => SortBucketKey::Last(3, String::new()),
+                PivotCacheValue::String(s) if s.is_empty() => SortBucketKey::Last(3, String::new()),
+                PivotCacheValue::Boolean(b) => SortBucketKey::Last(u8::from(*b), String::new()),
+                PivotCacheValue::Error(_) => SortBucketKey::Last(2, disp.clone()),
+                _ => SortBucketKey::Text(disp.clone()),
             };
             (disp, sort)
         }
@@ -2352,6 +2435,7 @@ pub(crate) fn compute_date_group_items(
 }
 
 fn build_axis_levels(
+    date_1904: bool,
     cache: &PivotCache,
     pt: &PivotTable,
     orientation: PivotFieldOrientation,
@@ -2383,6 +2467,20 @@ fn build_axis_levels(
             .as_ref()
             .or_else(|| cache.fields[f_idx].grouping.as_ref());
 
+        let (mut faces, mut date_format) = (HashMap::new(), None);
+        if eff_grouping.is_none() {
+            for v in &cache.fields[f_idx].shared_items {
+                faces
+                    .entry(v.display_string(date_1904))
+                    .or_insert_with(|| v.clone());
+            }
+            date_format = fspec
+                .num_format
+                .clone()
+                .or_else(|| cache.fields[f_idx].num_format.clone())
+                .filter(|f| is_date_num_format(f));
+        }
+
         match eff_grouping {
             None => {
                 let header = fspec
@@ -2401,6 +2499,7 @@ fn build_axis_levels(
                     cache_field_idx: f_idx,
                     level_kind: AxisLevelKind::Raw,
                     show_subtotals: fspec.show_subtotals,
+                    subtotals_below: fspec.subtotals_below,
                     sort_order: fspec.sort_order,
                     sort_by_data_field: fspec.sort_by_data_field.clone(),
                     hidden_items: fspec.hidden_items.clone(),
@@ -2409,7 +2508,10 @@ fn build_axis_levels(
                     collapsed_items: fspec.collapsed_items.clone(),
                     insert_blank_line: fspec.insert_blank_line,
                     filters: fspec.filters.clone(),
+                    item_order: fspec.item_order.clone(),
                     allow_calc_items: true,
+                    faces: faces.clone(),
+                    date_format: date_format.clone(),
                 });
             }
             Some(PivotGroupingSpec::Numeric { start, end, by }) => {
@@ -2434,6 +2536,7 @@ fn build_axis_levels(
                         by: *by,
                     },
                     show_subtotals: fspec.show_subtotals,
+                    subtotals_below: fspec.subtotals_below,
                     sort_order: fspec.sort_order,
                     sort_by_data_field: fspec.sort_by_data_field.clone(),
                     hidden_items: fspec.hidden_items.clone(),
@@ -2442,7 +2545,10 @@ fn build_axis_levels(
                     collapsed_items: fspec.collapsed_items.clone(),
                     insert_blank_line: fspec.insert_blank_line,
                     filters: fspec.filters.clone(),
+                    item_order: fspec.item_order.clone(),
                     allow_calc_items: false,
+                    faces: HashMap::new(),
+                    date_format: None,
                 });
             }
             Some(PivotGroupingSpec::Date {
@@ -2482,6 +2588,7 @@ fn build_axis_levels(
                         cache_field_idx: f_idx,
                         level_kind: AxisLevelKind::Date(dk, *start_serial, *end_serial),
                         show_subtotals: fspec.show_subtotals,
+                        subtotals_below: fspec.subtotals_below,
                         sort_order: fspec.sort_order,
                         sort_by_data_field: fspec.sort_by_data_field.clone(),
                         hidden_items: if is_last {
@@ -2503,6 +2610,9 @@ fn build_axis_levels(
                             Vec::new()
                         },
                         allow_calc_items: is_last,
+                        item_order: Vec::new(),
+                        faces: HashMap::new(),
+                        date_format: None,
                     });
                 }
             }
@@ -2935,7 +3045,12 @@ fn aggregate_records(
                         .is_some_and(|v| !matches!(v, PivotCacheValue::Missing))
                 })
                 .count();
-            CellValue::Number(cnt as f64)
+            // Items without anything to count stay empty.
+            if cnt == 0 {
+                CellValue::Empty
+            } else {
+                CellValue::Number(cnt as f64)
+            }
         }
         ConsolidationFunction::CountNums => {
             let cnt = rec_indices
@@ -3156,9 +3271,19 @@ struct AxisEntry {
     collapsed_parent: bool,
     indent: u8,
     calc_item: Option<(usize, String)>,
-    display_cells: Vec<String>,
     /// Record indices belonging to this entry (filtered by cache + page/slicer filters).
     record_indices: Vec<usize>,
+}
+
+impl AxisEntry {
+    /// A heading or a gap, that has no numbers beside it.
+    fn holds_no_value(&self) -> bool {
+        self.is_blank_separator
+            || (self.is_parent_header
+                && !self.is_subtotal
+                && !self.collapsed_parent
+                && self.calc_item.is_none())
+    }
 }
 
 type AxisSortEval<'a> = &'a dyn Fn(&[usize], &[AxisLevel], &[String], bool, &str) -> f64;
@@ -3254,6 +3379,13 @@ fn apply_axis_level_filters(
                     let n = param.floor() as usize;
                     scores.iter().take(n).map(|(idx, _)| *idx).collect()
                 };
+                // Those as good as the last one stay too.
+                let last = scores[..allow_idx.len()].last().map(|s| s.1);
+                let allow_idx: HashSet<usize> = scores
+                    .iter()
+                    .filter(|s| allow_idx.contains(&s.0) || Some(s.1) == last)
+                    .map(|s| s.0)
+                    .collect();
                 let mut filtered = Vec::new();
                 for (idx, it) in kept.into_iter().enumerate() {
                     if allow_idx.contains(&idx) {
@@ -3281,6 +3413,58 @@ fn apply_axis_level_filters(
     kept
 }
 
+/// The records of the items that the filters of an axis leave.
+#[allow(clippy::too_many_arguments)]
+fn records_left(
+    levels: &[AxisLevel],
+    depth: usize,
+    prefix: &[String],
+    records: Vec<(usize, Vec<(String, SortBucketKey)>)>,
+    is_row_axis: bool,
+    default_df_name: Option<&str>,
+    eval: AxisSortEval<'_>,
+    left: &mut HashSet<usize>,
+) {
+    let Some(lvl) = levels.get(depth) else {
+        left.extend(records.into_iter().map(|r| r.0));
+        return;
+    };
+    let mut groups: BTreeMap<String, AxisItemGroup> = BTreeMap::new();
+    for r in records {
+        let (label, key) = r.1[depth].clone();
+        groups
+            .entry(label.clone())
+            .or_insert_with(|| (label, key, Vec::new()))
+            .2
+            .push(r);
+    }
+    let items = groups.into_values().collect();
+    for (label, _, records) in apply_axis_level_filters(
+        lvl,
+        depth,
+        prefix,
+        levels,
+        is_row_axis,
+        default_df_name,
+        eval,
+        items,
+    ) {
+        let mut path = prefix.to_vec();
+        path.push(label);
+        let next = depth + 1;
+        records_left(
+            levels,
+            next,
+            &path,
+            records,
+            is_row_axis,
+            default_df_name,
+            eval,
+            left,
+        );
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_axis_entries(
     levels: &[AxisLevel],
@@ -3291,6 +3475,7 @@ fn build_axis_entries(
     report_layout: PivotReportLayout,
     calculated_items: &[PivotCalculatedItem],
     insert_blank_rows: bool,
+    totals_below: bool,
     default_df_name: Option<&str>,
     raw_eval_for_sort: AxisSortEval<'_>,
 ) -> Vec<AxisEntry> {
@@ -3305,7 +3490,6 @@ fn build_axis_entries(
             collapsed_parent: false,
             indent: 0,
             calc_item: None,
-            display_cells: vec!["Total".to_string()],
             record_indices: all_records.to_vec(),
         }];
         if !include_grand_total && !out.is_empty() {
@@ -3328,12 +3512,14 @@ fn build_axis_entries(
         report_layout: PivotReportLayout,
         calculated_items: &[PivotCalculatedItem],
         insert_blank_rows: bool,
+        totals_below: bool,
         default_df_name: Option<&str>,
         recs: &[RecordSortTuple],
         raw_eval_for_sort: AxisSortEval<'_>,
         out: &mut Vec<AxisEntry>,
     ) {
         let lvl = &levels[depth];
+        let below = totals_below || lvl.subtotals_below;
         let mut groups: SortGroupMap = BTreeMap::new();
         for (ri, tuple) in recs {
             let (ref lbl, ref skey) = tuple[depth];
@@ -3405,7 +3591,16 @@ fn build_axis_entries(
             }
         }
 
+        let by_hand = lvl.sort_order.is_none() && lvl.sort_by_data_field.is_none();
+        let place = |label: &str| {
+            let at = lvl.item_order.iter().position(|o| o == label);
+            at.filter(|_| by_hand).unwrap_or(usize::MAX)
+        };
         items.sort_by(|a, b| {
+            let (pa, pb) = (place(&a.0), place(&b.0));
+            if pa != pb {
+                return pa.cmp(&pb);
+            }
             let ord = if let Some(ref df_name) = lvl.sort_by_data_field {
                 if a.3.is_some() || b.3.is_some() {
                     a.1.cmp(&b.1)
@@ -3452,10 +3647,6 @@ fn build_axis_entries(
             let rec_ids: Vec<usize> = sub_recs.iter().map(|(ri, _)| *ri).collect();
 
             if let Some(formula) = calc_formula {
-                let mut display_cells = vec![String::new(); levels.len()];
-                for (i, p) in cur_path.iter().enumerate() {
-                    display_cells[i] = p.clone();
-                }
                 out.push(AxisEntry {
                     path: cur_path,
                     is_subtotal: false,
@@ -3470,17 +3661,12 @@ fn build_axis_entries(
                         0
                     },
                     calc_item: Some((depth, formula)),
-                    display_cells,
                     record_indices: Vec::new(),
                 });
                 continue;
             }
 
             if is_last_level {
-                let mut display_cells = vec![String::new(); levels.len()];
-                for (i, p) in cur_path.iter().enumerate() {
-                    display_cells[i] = p.clone();
-                }
                 out.push(AxisEntry {
                     path: cur_path,
                     is_subtotal: false,
@@ -3495,7 +3681,6 @@ fn build_axis_entries(
                         0
                     },
                     calc_item: None,
-                    display_cells,
                     record_indices: rec_ids,
                 });
             } else {
@@ -3505,10 +3690,6 @@ fn build_axis_entries(
                     .any(|c| c.eq_ignore_ascii_case(&item_lbl));
 
                 if is_collapsed {
-                    let mut display_cells = vec![String::new(); levels.len()];
-                    for (i, p) in cur_path.iter().enumerate() {
-                        display_cells[i] = p.clone();
-                    }
                     out.push(AxisEntry {
                         path: cur_path,
                         is_subtotal: false,
@@ -3523,17 +3704,12 @@ fn build_axis_entries(
                             0
                         },
                         calc_item: None,
-                        display_cells,
                         record_indices: rec_ids,
                     });
                 } else if is_compact_or_outline {
-                    let mut display_cells = vec![String::new(); levels.len()];
-                    for (i, p) in cur_path.iter().enumerate() {
-                        display_cells[i] = p.clone();
-                    }
                     out.push(AxisEntry {
                         path: cur_path.clone(),
-                        is_subtotal: lvl.show_subtotals,
+                        is_subtotal: lvl.show_subtotals && !below,
                         is_grand_total: false,
                         is_parent_header: true,
                         is_blank_separator: false,
@@ -3545,7 +3721,6 @@ fn build_axis_entries(
                             0
                         },
                         calc_item: None,
-                        display_cells,
                         record_indices: rec_ids.clone(),
                     });
                     build_recursive(
@@ -3556,11 +3731,26 @@ fn build_axis_entries(
                         report_layout,
                         calculated_items,
                         insert_blank_rows,
+                        totals_below,
                         default_df_name,
                         &sub_recs,
                         raw_eval_for_sort,
                         out,
                     );
+                    if below && lvl.show_subtotals {
+                        out.push(AxisEntry {
+                            path: cur_path,
+                            is_subtotal: true,
+                            is_grand_total: false,
+                            is_parent_header: false,
+                            is_blank_separator: false,
+                            expand_level: None,
+                            collapsed_parent: false,
+                            indent: 0,
+                            calc_item: None,
+                            record_indices: rec_ids,
+                        });
+                    }
                 } else {
                     let child_start = out.len();
                     build_recursive(
@@ -3571,6 +3761,7 @@ fn build_axis_entries(
                         report_layout,
                         calculated_items,
                         insert_blank_rows,
+                        totals_below,
                         default_df_name,
                         &sub_recs,
                         raw_eval_for_sort,
@@ -3584,11 +3775,6 @@ fn build_axis_entries(
                         }
                     }
                     if lvl.show_subtotals {
-                        let mut display_cells = vec![String::new(); levels.len()];
-                        for (i, p) in cur_path.iter().enumerate() {
-                            display_cells[i] = p.clone();
-                        }
-                        display_cells[depth] = format!("{item_lbl} Total");
                         out.push(AxisEntry {
                             path: cur_path,
                             is_subtotal: true,
@@ -3599,7 +3785,6 @@ fn build_axis_entries(
                             collapsed_parent: false,
                             indent: 0,
                             calc_item: None,
-                            display_cells,
                             record_indices: rec_ids,
                         });
                     }
@@ -3616,7 +3801,6 @@ fn build_axis_entries(
                         collapsed_parent: false,
                         indent: 0,
                         calc_item: None,
-                        display_cells: vec![String::new(); levels.len()],
                         record_indices: Vec::new(),
                     });
                 }
@@ -3633,15 +3817,14 @@ fn build_axis_entries(
         report_layout,
         calculated_items,
         insert_blank_rows,
+        totals_below,
         default_df_name,
         record_tuples,
         raw_eval_for_sort,
         &mut out,
     );
 
-    if include_grand_total && !out.is_empty() {
-        let mut display_cells = vec![String::new(); levels.len()];
-        display_cells[0] = "Grand Total".to_string();
+    if include_grand_total {
         out.push(AxisEntry {
             path: Vec::new(),
             is_subtotal: false,
@@ -3652,7 +3835,6 @@ fn build_axis_entries(
             collapsed_parent: false,
             indent: 0,
             calc_item: None,
-            display_cells,
             record_indices: all_records.to_vec(),
         });
     }
@@ -3716,9 +3898,18 @@ fn compute_show_values_as(
     if matches!(df.calculation, PivotFieldCalculation::Normal) {
         return raw_val.clone();
     }
-    let val_num = match cell_as_f64(raw_val) {
-        Ok(Some(v)) => v,
-        Ok(None) => return CellValue::Empty,
+    // Without records a cell counts as nothing, only its rank stays away.
+    let (val_num, no_value) = match cell_as_f64(raw_val) {
+        Ok(Some(v)) => (v, false),
+        Ok(None)
+            if matches!(
+                df.calculation,
+                PivotFieldCalculation::RankAscending | PivotFieldCalculation::RankDescending
+            ) || ctx.row_entries[r_idx].holds_no_value() =>
+        {
+            return CellValue::Empty;
+        }
+        Ok(None) => (0.0, true),
         Err(e) => return CellValue::Error(e),
     };
 
@@ -3790,6 +3981,13 @@ fn compute_show_values_as(
 
     let grand_row_path: Vec<String> = Vec::new();
     let grand_col_path: Vec<String> = Vec::new();
+    let itself = |gone: bool| {
+        if gone {
+            CellValue::Empty
+        } else {
+            CellValue::Number(1.0)
+        }
+    };
 
     match df.calculation {
         PivotFieldCalculation::Normal => unreachable!(),
@@ -3855,8 +4053,8 @@ fn compute_show_values_as(
         }
         PivotFieldCalculation::PercentOfParentRow => {
             if row_path.is_empty() {
-                // Grand Total Row -> 100% of itself
-                return CellValue::Number(1.0);
+                // The grand total is all of itself, where the axis has fields at all.
+                return itself(ctx.row_levels.is_empty());
             }
             let parent_rp = &row_path[..row_path.len() - 1];
             let par = match get_or_sum_raw_num(parent_rp, col_path) {
@@ -3872,7 +4070,7 @@ fn compute_show_values_as(
         }
         PivotFieldCalculation::PercentOfParentColumn => {
             if col_path.is_empty() {
-                return CellValue::Number(1.0);
+                return itself(ctx.col_levels.is_empty());
             }
             let parent_cp = &col_path[..col_path.len() - 1];
             let par = match get_or_sum_raw_num(row_path, parent_cp) {
@@ -3893,7 +4091,7 @@ fn compute_show_values_as(
                     return CellValue::Empty;
                 }
                 if row_path.len() == rl + 1 {
-                    return CellValue::Number(1.0);
+                    return itself(no_value);
                 }
                 let parent_rp = &row_path[..=rl];
                 let par = match get_or_sum_raw_num(parent_rp, col_path) {
@@ -3911,7 +4109,7 @@ fn compute_show_values_as(
                     return CellValue::Empty;
                 }
                 if col_path.len() == cl + 1 {
-                    return CellValue::Number(1.0);
+                    return itself(no_value);
                 }
                 let parent_cp = &col_path[..=cl];
                 let par = match get_or_sum_raw_num(row_path, parent_cp) {
@@ -3968,7 +4166,11 @@ fn compute_show_values_as(
             };
             let mut siblings: Vec<String> = Vec::new();
             for e in entries {
-                if e.path.len() > lvl_idx && e.path[..lvl_idx] == *prefix {
+                // Those that have the same items below.
+                if e.path.len() == cur_path.len()
+                    && e.path[..lvl_idx] == *prefix
+                    && e.path[lvl_idx + 1..] == cur_path[lvl_idx + 1..]
+                {
                     let s = &e.path[lvl_idx];
                     if siblings.last() != Some(s) && !siblings.contains(s) {
                         siblings.push(s.clone());
@@ -3993,17 +4195,13 @@ fn compute_show_values_as(
                     .cloned()
             };
 
+            // What is measured by itself: the first has none before it, for one.
+            let part = matches!(df.calculation, PivotFieldCalculation::PercentOf);
             let Some(ref b_item) = target_item else {
-                return CellValue::Empty;
+                return itself(!part || no_value || !base_item_str.starts_with('('));
             };
-            if b_item == cur_item
-                && matches!(
-                    df.calculation,
-                    PivotFieldCalculation::DifferenceFrom
-                        | PivotFieldCalculation::PercentDifferenceFrom
-                )
-            {
-                return CellValue::Empty;
+            if b_item == cur_item {
+                return itself(!part || no_value);
             }
 
             let mut base_path = cur_path.to_vec();
@@ -4015,10 +4213,15 @@ fn compute_show_values_as(
             };
             let b_val = match base_num {
                 Ok(Some(v)) => v,
-                Ok(None) => return CellValue::Empty,
+                Ok(None) if matches!(df.calculation, PivotFieldCalculation::DifferenceFrom) => 0.0,
+                Ok(None) if !no_value => return CellValue::Empty,
+                Ok(None) => return CellValue::Error(ExcelError::Null),
                 Err(e) => return CellValue::Error(e),
             };
 
+            if no_value && !matches!(df.calculation, PivotFieldCalculation::DifferenceFrom) {
+                return CellValue::Error(ExcelError::Null);
+            }
             match df.calculation {
                 PivotFieldCalculation::DifferenceFrom => CellValue::Number(val_num - b_val),
                 PivotFieldCalculation::PercentOf => {
@@ -4085,7 +4288,7 @@ fn compute_show_values_as(
                 return CellValue::Empty;
             };
             let mut run_sum = 0.0;
-            let mut total_sum = 0.0;
+            let (mut total_sum, mut any) = (0.0, false);
             for (pos, sib) in siblings.iter().enumerate() {
                 let mut p = Vec::with_capacity(cur_path.len());
                 p.extend_from_slice(prefix);
@@ -4097,6 +4300,7 @@ fn compute_show_values_as(
                     get_raw_num(row_path, &p)
                 };
                 if let Ok(Some(n)) = v {
+                    any = true;
                     total_sum += n;
                     if pos <= cur_pos {
                         run_sum += n;
@@ -4105,6 +4309,8 @@ fn compute_show_values_as(
             }
             if matches!(df.calculation, PivotFieldCalculation::RunningTotal) {
                 CellValue::Number(run_sum)
+            } else if !any {
+                CellValue::Empty
             } else if total_sum == 0.0 {
                 CellValue::Error(ExcelError::Div0)
             } else {
@@ -4153,8 +4359,9 @@ fn compute_show_values_as(
                     }
                 }
             }
-            let mut rank = 1usize;
             let ascending = matches!(df.calculation, PivotFieldCalculation::RankAscending);
+            // Equal values share a place, and the next one takes the place after it.
+            let mut ahead: Vec<f64> = Vec::new();
             for sib in &siblings {
                 let mut p = Vec::with_capacity(cur_path.len());
                 p.extend_from_slice(prefix);
@@ -4166,12 +4373,17 @@ fn compute_show_values_as(
                     get_raw_num(row_path, &p)
                 };
                 if let Ok(Some(other)) = v {
-                    if (ascending && other < val_num) || (!ascending && other > val_num) {
-                        rank += 1;
+                    let before = if ascending {
+                        other < val_num
+                    } else {
+                        other > val_num
+                    };
+                    if before && !ahead.contains(&other) {
+                        ahead.push(other);
                     }
                 }
             }
-            CellValue::Number(rank as f64)
+            CellValue::Number((ahead.len() + 1) as f64)
         }
     }
 }
@@ -4179,26 +4391,6 @@ fn compute_show_values_as(
 // ============================================================================
 // Materialization, Styling & Footprint Overlap Safety
 // ============================================================================
-
-struct PivotMaterializedGrid {
-    page_rows: Vec<(String, String)>,
-    header_rows: Vec<Vec<(String, bool)>>, // (text, is_col_field_hdr)
-    body_rows: Vec<BodyRow>,
-    table_cols: u16,
-    first_header_row: u32,
-    first_data_row: u32,
-    first_data_col: u16,
-}
-
-struct BodyRow {
-    row_labels: Vec<String>,
-    is_subtotal: bool,
-    is_grand_total: bool,
-    is_blank_separator: bool,
-    indent: u8,
-    expand_button: Option<(u16, String, String, Vec<String>, usize, bool)>,
-    data_cells: Vec<(CellValue, PivotCellEntry, Option<String>)>,
-}
 
 fn check_pivot_overlap(
     wb: &Workbook,
@@ -4286,9 +4478,9 @@ pub fn refresh_pivot_table(
         }
     }
 
-    let row_levels = build_axis_levels(&cache, &pt, PivotFieldOrientation::RowField)?;
-    let col_levels = build_axis_levels(&cache, &pt, PivotFieldOrientation::ColumnField)?;
-    let page_levels = build_axis_levels(&cache, &pt, PivotFieldOrientation::PageField)?;
+    let row_levels = build_axis_levels(date_1904, &cache, &pt, PivotFieldOrientation::RowField)?;
+    let col_levels = build_axis_levels(date_1904, &cache, &pt, PivotFieldOrientation::ColumnField)?;
+    let page_levels = build_axis_levels(date_1904, &cache, &pt, PivotFieldOrientation::PageField)?;
 
     // Gather active slicers targeting this PivotTable
     let active_slicers: Vec<PivotSlicer> = wb
@@ -4440,6 +4632,10 @@ pub fn refresh_pivot_table(
                     break;
                 }
             }
+            if !lvl.filters.iter().all(|f| f.matches_label(&pair.0)) {
+                pass = false;
+                break;
+            }
             r_tup.push(pair);
         }
         if !pass {
@@ -4466,6 +4662,10 @@ pub fn refresh_pivot_table(
                     pass = false;
                     break;
                 }
+            }
+            if !lvl.filters.iter().all(|f| f.matches_label(&pair.0)) {
+                pass = false;
+                break;
             }
             c_tup.push(pair);
         }
@@ -4559,26 +4759,72 @@ pub fn refresh_pivot_table(
     } else {
         pt.report_layout
     };
+    // What a filter by values leaves out counts in no total, on neither side.
+    let by_values = |l: &[AxisLevel]| {
+        l.iter()
+            .flat_map(|l| &l.filters)
+            .any(|f| !f.filter_type.is_label_filter())
+    };
+    let (mut shown_rows, mut shown_cols) = (row_levels.clone(), col_levels.clone());
+    for (levels, tuples, is_row) in [
+        (&row_levels, &row_tuples, true),
+        (&col_levels, &col_tuples, false),
+    ]
+    .map(|(l, t, is_row)| (l, t.clone(), is_row))
+    {
+        if !by_values(levels) {
+            continue;
+        }
+        let mut left = HashSet::new();
+        let name = default_df_name.as_deref();
+        records_left(
+            levels,
+            0,
+            &[],
+            tuples,
+            is_row,
+            name,
+            &raw_eval_for_sort,
+            &mut left,
+        );
+        // The items of the other side stay, even without numbers.
+        if is_row {
+            row_tuples.retain(|t| left.contains(&t.0));
+        } else {
+            col_tuples.retain(|t| left.contains(&t.0));
+        }
+    }
+    let of = |t: &[(usize, Vec<(String, SortBucketKey)>)]| t.iter().map(|t| t.0).collect();
+    let (row_records, col_records): (Vec<usize>, Vec<usize>) = (of(&row_tuples), of(&col_tuples));
+    for l in shown_rows.iter_mut().chain(&mut shown_cols) {
+        l.filters.retain(|f| f.filter_type.is_label_filter());
+    }
+    // As in Excel, no total is left where a filter of an inner field took all items.
+    let emptied = |t: &[(usize, Vec<(String, SortBucketKey)>)], l: &[AxisLevel]| {
+        t.is_empty() && l.len() > 1 && by_values(&l[1..])
+    };
     let row_entries = build_axis_entries(
-        &row_levels,
+        &shown_rows,
         &row_tuples,
-        &filtered_indices,
-        pt.col_grand_totals,
+        &row_records,
+        pt.col_grand_totals && !emptied(&row_tuples, &row_levels),
         true,
         eff_layout,
         &pt.calculated_items,
         pt.insert_blank_rows,
+        pt.values_in_rows && pt.data_fields.len() > 1,
         default_df_name.as_deref(),
         &raw_eval_for_sort,
     );
     let col_entries = build_axis_entries(
-        &col_levels,
+        &shown_cols,
         &col_tuples,
-        &filtered_indices,
-        pt.row_grand_totals,
+        &col_records,
+        pt.row_grand_totals && !emptied(&col_tuples, &col_levels),
         false,
         PivotReportLayout::Tabular,
         &pt.calculated_items,
+        false,
         false,
         default_df_name.as_deref(),
         &raw_eval_for_sort,
@@ -4618,13 +4864,7 @@ pub fn refresh_pivot_table(
     for re in &row_entries {
         let mut r_vec = Vec::with_capacity(col_entries.len());
         for ce in &col_entries {
-            if re.is_blank_separator
-                || ce.is_blank_separator
-                || (re.is_parent_header
-                    && !re.is_subtotal
-                    && !re.collapsed_parent
-                    && re.calc_item.is_none())
-            {
+            if re.holds_no_value() || ce.is_blank_separator {
                 r_vec.push(vec![CellValue::Empty; d_count]);
                 continue;
             }
@@ -4792,406 +5032,85 @@ pub fn refresh_pivot_table(
         col_path_map: &col_path_map,
     };
 
-    // Build materialized grid geometry
-    let page_rows: Vec<(String, String)> = page_levels
-        .iter()
-        .map(|pl| {
-            let disp = match &pl.selected_items {
-                None if pl.hidden_items.is_empty() => "(All)".to_string(),
-                Some(sel) if sel.len() == 1 => sel.iter().next().cloned().unwrap_or_default(),
-                _ => "(Multiple Items)".to_string(),
-            };
-            (pl.header.clone(), disp)
-        })
-        .collect();
-
-    let row_label_cols = if eff_layout == PivotReportLayout::Compact {
-        1u16
-    } else {
-        row_levels.len().max(1) as u16
-    };
-    let d_eff = d_count.max(1);
-    let data_col_count = col_entries.len().max(1) * d_eff;
-    let table_cols = row_label_cols + (data_col_count as u16);
-
-    // Header rows structure:
-    // - If col_levels.is_empty() && d_eff >= 1: 1 header row
-    // - If !col_levels.is_empty() && d_eff == 1: (col_levels.len().max(1) + 1) header rows (top row: data_caption & col_field_names or col items)
-    // - If !col_levels.is_empty() && d_eff > 1: (col_levels.len() + 1) header rows (last header row has row_field_names + data field captions)
-    let mut header_rows: Vec<Vec<(String, bool)>> = Vec::new();
-    let first_header_row;
-    let first_data_row;
-    if col_levels.is_empty() {
-        let mut hrow = vec![(String::new(), false); table_cols as usize];
-        if row_levels.is_empty() || eff_layout == PivotReportLayout::Compact {
-            if let Some(slot) = hrow.get_mut(0) {
-                *slot = ("Row Labels".to_string(), false);
-            }
-        } else {
-            for (i, rl) in row_levels.iter().enumerate() {
-                if let Some(slot) = hrow.get_mut(i) {
-                    *slot = (rl.header.clone(), false);
-                }
-            }
-        }
-        for (di, df) in pt.data_fields.iter().enumerate() {
-            if let Some(slot) = hrow.get_mut(row_label_cols as usize + di) {
-                *slot = (df.caption.clone(), false);
-            }
-        }
-        if pt.data_fields.is_empty() {
-            if let Some(slot) = hrow.get_mut(row_label_cols as usize) {
-                *slot = ("Values".to_string(), false);
-            }
-        }
-        header_rows.push(hrow);
-        first_header_row = 0;
-        first_data_row = 1;
-    } else if d_eff == 1 {
-        let single_cap = pt
-            .data_fields
-            .first()
-            .map_or_else(|| "Values".to_string(), |d| d.caption.clone());
-        if col_levels.len() == 1 {
-            let mut r0 = vec![(String::new(), false); table_cols as usize];
-            if let Some(slot) = r0.get_mut(0) {
-                *slot = (single_cap, false);
-            }
-            if let Some(slot) = r0.get_mut(row_label_cols as usize) {
-                *slot = (col_levels[0].header.clone(), true);
-            }
-            header_rows.push(r0);
-
-            let mut r1 = vec![(String::new(), false); table_cols as usize];
-            if row_levels.is_empty() {
-                if let Some(slot) = r1.get_mut(0) {
-                    *slot = ("Total".to_string(), false);
-                }
-            } else if eff_layout == PivotReportLayout::Compact {
-                if let Some(slot) = r1.get_mut(0) {
-                    *slot = ("Row Labels".to_string(), false);
-                }
-            } else {
-                for (i, rl) in row_levels.iter().enumerate() {
-                    if let Some(slot) = r1.get_mut(i) {
-                        *slot = (rl.header.clone(), false);
-                    }
-                }
-            }
-            for (ci, ce) in col_entries.iter().enumerate() {
-                let lbl = if ce.is_grand_total {
-                    "Grand Total".to_string()
-                } else {
-                    ce.display_cells.first().cloned().unwrap_or_default()
-                };
-                if let Some(slot) = r1.get_mut(row_label_cols as usize + ci) {
-                    *slot = (lbl, false);
-                }
-            }
-            header_rows.push(r1);
-            first_header_row = 1;
-            first_data_row = 2;
-        } else {
-            for cl in 0..col_levels.len() {
-                let mut hr = vec![(String::new(), false); table_cols as usize];
-                if cl == 0 {
-                    if let Some(slot) = hr.get_mut(0) {
-                        *slot = (single_cap.clone(), false);
-                    }
-                }
-                if cl + 1 == col_levels.len() {
-                    if row_levels.is_empty() {
-                        if let Some(slot) = hr.get_mut(0) {
-                            *slot = ("Total".to_string(), false);
-                        }
-                    } else if eff_layout == PivotReportLayout::Compact {
-                        if let Some(slot) = hr.get_mut(0) {
-                            *slot = ("Row Labels".to_string(), false);
-                        }
-                    } else {
-                        for (i, rl) in row_levels.iter().enumerate() {
-                            if let Some(slot) = hr.get_mut(i) {
-                                *slot = (rl.header.clone(), false);
-                            }
-                        }
-                    }
-                }
-                if col_entries.is_empty() {
-                    if let Some(slot) = hr.get_mut(row_label_cols as usize) {
-                        *slot = (col_levels[cl].header.clone(), true);
-                    }
-                } else {
-                    for (ci, ce) in col_entries.iter().enumerate() {
-                        let lbl = if ce.is_grand_total {
-                            if cl == 0 {
-                                "Grand Total".to_string()
-                            } else {
-                                String::new()
-                            }
-                        } else {
-                            ce.display_cells.get(cl).cloned().unwrap_or_default()
-                        };
-                        if let Some(slot) = hr.get_mut(row_label_cols as usize + ci) {
-                            *slot = (lbl, false);
-                        }
-                    }
-                }
-                header_rows.push(hr);
-            }
-            first_header_row = 0;
-            first_data_row = col_levels.len() as u32;
-        }
-    } else {
-        // Multi-data-fields with column fields
-        for (cl, col_level) in col_levels.iter().enumerate() {
-            let mut hr = vec![(String::new(), false); table_cols as usize];
-            if col_entries.is_empty() {
-                if let Some(slot) = hr.get_mut(row_label_cols as usize) {
-                    *slot = (col_level.header.clone(), true);
-                }
-            } else {
-                for (ci, ce) in col_entries.iter().enumerate() {
-                    let base_c = row_label_cols as usize + ci * d_eff;
-                    let lbl = if ce.is_grand_total {
-                        if cl == 0 {
-                            "Grand Total".to_string()
-                        } else {
-                            String::new()
-                        }
-                    } else {
-                        ce.display_cells.get(cl).cloned().unwrap_or_default()
-                    };
-                    if let Some(slot) = hr.get_mut(base_c) {
-                        *slot = (lbl, false);
-                    }
-                }
-            }
-            header_rows.push(hr);
-        }
-        let mut last_hr = vec![(String::new(), false); table_cols as usize];
-        if row_levels.is_empty() {
-            if let Some(slot) = last_hr.get_mut(0) {
-                *slot = ("Total".to_string(), false);
-            }
-        } else if eff_layout == PivotReportLayout::Compact {
-            if let Some(slot) = last_hr.get_mut(0) {
-                *slot = ("Row Labels".to_string(), false);
-            }
-        } else {
-            for (i, rl) in row_levels.iter().enumerate() {
-                if let Some(slot) = last_hr.get_mut(i) {
-                    *slot = (rl.header.clone(), false);
-                }
-            }
-        }
-        if col_entries.is_empty() {
-            for (di, df) in pt.data_fields.iter().enumerate() {
-                if let Some(slot) = last_hr.get_mut(row_label_cols as usize + di) {
-                    *slot = (df.caption.clone(), false);
-                }
-            }
-        } else {
-            for (ci, ce) in col_entries.iter().enumerate() {
-                for (di, df) in pt.data_fields.iter().enumerate() {
-                    let cap = if ce.is_grand_total {
-                        format!("Total {}", df.caption)
-                    } else {
-                        df.caption.clone()
-                    };
-                    if let Some(slot) = last_hr.get_mut(row_label_cols as usize + ci * d_eff + di) {
-                        *slot = (cap, false);
-                    }
-                }
-            }
-        }
-        header_rows.push(last_hr);
-        first_header_row = col_levels.len() as u32;
-        first_data_row = (col_levels.len() + 1) as u32;
-    }
-
-    // Build body rows & PivotCellEntry metadata
-    let mut body_rows = Vec::with_capacity(row_entries.len());
-    let mut prev_row_path: Option<Vec<String>> = None;
-    for (ri, re) in row_entries.iter().enumerate() {
-        if re.is_blank_separator {
-            prev_row_path = None;
-            body_rows.push(BodyRow {
-                row_labels: vec![String::new(); row_label_cols as usize],
-                is_subtotal: false,
-                is_grand_total: false,
-                is_blank_separator: true,
-                indent: 0,
-                expand_button: None,
-                data_cells: Vec::new(),
+    let manner = pivot_manner();
+    let value = |ri: usize, ci: usize, di: usize| {
+        let df = &pt.data_fields[di];
+        let format = df
+            .measure_name
+            .as_deref()
+            .and_then(|mn| wb.data_model().measure(mn))
+            .and_then(|m| m.num_format.as_deref())
+            .or_else(|| {
+                // Counting a date gives no date, and Excel gives no value the format
+                // of its source.
+                cache
+                    .field_index(&df.field_name)
+                    .and_then(|fi| cache.fields[fi].num_format.as_deref())
+                    .filter(|_| manner.baked)
             });
-            continue;
-        }
-
-        let mut row_labels = vec![String::new(); row_label_cols as usize];
-        if row_levels.is_empty() {
-            row_labels[0] = if re.is_grand_total {
-                "Grand Total".to_string()
-            } else {
-                "Total".to_string()
-            };
-        } else if eff_layout == PivotReportLayout::Compact {
-            if re.is_grand_total {
-                row_labels[0] = "Grand Total".to_string();
-            } else if re.is_subtotal && !re.is_parent_header {
-                let d = re.path.len().saturating_sub(1);
-                row_labels[0] = re
-                    .display_cells
-                    .get(d)
-                    .cloned()
-                    .or_else(|| re.path.last().cloned())
-                    .unwrap_or_default();
-            } else {
-                row_labels[0] = re.path.last().cloned().unwrap_or_default();
-            }
-        } else {
-            for (i, txt) in re.display_cells.iter().enumerate() {
-                let suppress_repeat = !pt.repeat_all_labels
-                    && row_levels.get(i).is_some_and(|l| !l.repeat_labels)
-                    && !re.is_subtotal
-                    && !re.is_grand_total
-                    && i + 1 < re.path.len()
-                    && prev_row_path
-                        .as_ref()
-                        .is_some_and(|pp| pp.get(i) == re.path.get(i));
-                if !suppress_repeat {
-                    row_labels[i] = txt.clone();
-                }
-            }
-        }
-
-        if (re.is_subtotal && !re.is_parent_header) || re.is_grand_total {
-            prev_row_path = None;
-        } else {
-            prev_row_path = Some(re.path.clone());
-        }
-
-        let expand_button = re.expand_level.and_then(|depth| {
-            let lvl = row_levels.get(depth)?;
-            let item_label = re.path.get(depth)?.clone();
-            let col_off = if eff_layout == PivotReportLayout::Compact {
-                0u16
-            } else {
-                depth as u16
-            };
-            Some((
-                col_off,
-                lvl.spec_name.clone(),
-                item_label,
-                re.path[..=depth].to_vec(),
-                depth,
-                re.collapsed_parent,
-            ))
-        });
-
-        let mut row_items_meta: Vec<(String, String)> = Vec::with_capacity(re.path.len());
-        for (lvl_i, item_lbl) in re.path.iter().enumerate() {
-            row_items_meta.push((row_levels[lvl_i].key.clone(), item_lbl.clone()));
-        }
-
-        let is_blank_parent = re.is_parent_header
-            && !re.is_subtotal
-            && !re.collapsed_parent
-            && re.calc_item.is_none();
-        let mut data_cells = Vec::with_capacity(data_col_count);
-        for (ci, ce) in col_entries.iter().enumerate() {
-            let mut col_items_meta: Vec<(String, String)> = Vec::with_capacity(ce.path.len());
-            for (lvl_i, item_lbl) in ce.path.iter().enumerate() {
-                col_items_meta.push((col_levels[lvl_i].key.clone(), item_lbl.clone()));
-            }
-            if pt.data_fields.is_empty() {
-                let entry = PivotCellEntry {
-                    row_items: row_items_meta.clone(),
-                    col_items: col_items_meta,
-                    data_field_idx: 0,
-                    is_row_subtotal: re.is_subtotal,
-                    is_col_subtotal: ce.is_subtotal,
-                    is_row_grand_total: re.is_grand_total,
-                    is_col_grand_total: ce.is_grand_total,
-                    is_row_blank_parent: is_blank_parent,
-                    value: CellValue::Empty,
-                };
-                data_cells.push((CellValue::Empty, entry, None));
-            } else {
-                for (di, df) in pt.data_fields.iter().enumerate() {
-                    let val = compute_show_values_as(&sv_ctx, ri, ci, di, df);
-                    let cache_fmt = df
-                        .measure_name
-                        .as_deref()
-                        .and_then(|mn| wb.data_model().measure(mn))
-                        .and_then(|m| m.num_format.as_deref())
-                        .or_else(|| {
-                            cache
-                                .field_index(&df.field_name)
-                                .and_then(|fi| cache.fields[fi].num_format.as_deref())
-                        });
-                    let eff_fmt = df.effective_num_format(cache_fmt);
-                    let entry = PivotCellEntry {
-                        row_items: row_items_meta.clone(),
-                        col_items: col_items_meta.clone(),
-                        data_field_idx: di,
-                        is_row_subtotal: re.is_subtotal,
-                        is_col_subtotal: ce.is_subtotal,
-                        is_row_grand_total: re.is_grand_total,
-                        is_col_grand_total: ce.is_grand_total,
-                        is_row_blank_parent: is_blank_parent,
-                        value: val.clone(),
-                    };
-                    data_cells.push((val, entry, eff_fmt));
-                }
-            }
-        }
-
-        body_rows.push(BodyRow {
-            row_labels,
-            is_subtotal: re.is_subtotal,
-            is_grand_total: re.is_grand_total,
-            is_blank_separator: false,
-            indent: re.indent,
-            expand_button,
-            data_cells,
-        });
-    }
-
-    let grid = PivotMaterializedGrid {
-        page_rows,
-        header_rows,
-        body_rows,
-        table_cols,
-        first_header_row,
-        first_data_row,
-        first_data_col: row_label_cols,
+        (
+            compute_show_values_as(&sv_ctx, ri, ci, di, df),
+            df.effective_num_format(format),
+        )
     };
+    let empty = row_levels.is_empty()
+        && col_levels.is_empty()
+        && page_levels.is_empty()
+        && pt.data_fields.is_empty();
+    let laid = layout::lay(
+        &layout::Given {
+            pt: &pt,
+            layout: eff_layout,
+            row_levels: &row_levels,
+            col_levels: &col_levels,
+            page_levels: &page_levels,
+            rows: &row_entries,
+            cols: &col_entries,
+            words: manner.words,
+        },
+        &value,
+    );
 
     // Compute new bounding boxes & verify overlap BEFORE touching Worksheet
-    let page_offset_rows = if grid.page_rows.is_empty() {
-        0u32
-    } else {
-        grid.page_rows.len() as u32 + 1
+    let page_offset_rows = match laid.pages.len() {
+        0 => 0,
+        n => n as u32 + 1,
     };
     let table_top = CellCoord::new(pt.top_left.row + page_offset_rows, pt.top_left.col)?;
-    let total_table_rows = (grid.header_rows.len() + grid.body_rows.len()).max(1) as u32;
-    let table_br = CellCoord::new(
-        table_top.row + total_table_rows - 1,
-        table_top.col + grid.table_cols.saturating_sub(1),
-    )?;
+    let (tall, wide) = if empty {
+        // The place Excel keeps for a table without fields.
+        (18, 3)
+    } else {
+        ((laid.head.len() + laid.lines.len()) as u32, laid.cols)
+    };
+    let table_br = CellCoord::new(table_top.row + tall - 1, table_top.col + wide - 1)?;
     let full_tl = pt.top_left;
     let full_br = CellCoord::new(
         table_br.row,
-        table_br.col.max(if grid.page_rows.is_empty() {
+        if laid.pages.is_empty() {
             table_br.col
         } else {
-            full_tl.col + 1
-        }),
+            table_br.col.max(full_tl.col + 1)
+        },
     )?;
 
     check_pivot_overlap(wb, &pt.sheet, pt.id, full_tl, full_br)?;
 
     let mut dirty_coords: Vec<(String, CellCoord)> = Vec::new();
+
+    // A table that keeps its size keeps the looks given to its cells by hand.
+    let mut worn: HashMap<CellCoord, u32> = HashMap::new();
+    if !manner.baked && pt.occupied_bounds == Some((full_tl, full_br)) {
+        let ws = wb.sheet_by_index(dest_sheet_idx);
+        for row in full_tl.row..=full_br.row {
+            for col in full_tl.col..=full_br.col {
+                let at = CellCoord { row, col };
+                if let Some(rec) = ws.get_record(at) {
+                    worn.insert(at, rec.style_id);
+                }
+            }
+        }
+    }
 
     // Clear previous footprint cleanly
     if let Some((prev_tl, prev_br)) = pt.occupied_bounds {
@@ -5337,120 +5256,159 @@ pub fn refresh_pivot_table(
         dirty_coords.push((pt.sheet.clone(), coord));
     };
 
+    // The format of a cell: the colours of the style, or only what belongs to the value.
+    let wear = |wb: &mut Workbook,
+                at: CellCoord,
+                baked: Option<u32>,
+                format: Option<&str>,
+                label: Option<u8>|
+     -> u32 {
+        if let Some(id) = baked {
+            let Some(f) = format else { return id };
+            let mut st = wb.styles().get(id).clone();
+            st.num_format = f.to_string();
+            return wb.styles_mut().intern(st);
+        }
+        let mut st = worn
+            .get(&at)
+            .map(|&id| wb.styles().get(id).clone())
+            .unwrap_or_default();
+        st.num_format = format.unwrap_or("General").to_string();
+        st.alignment.indent = label.unwrap_or(0);
+        if label.is_some() && eff_layout == PivotReportLayout::Compact {
+            st.alignment.horizontal = HorizontalAlign::Left;
+        } else if !worn.contains_key(&at) {
+            st.alignment.horizontal = HorizontalAlign::General;
+        }
+        wb.styles_mut().intern(st)
+    };
+
     // Materialize Page filter rows
-    for (pi, (fname, disp)) in grid.page_rows.iter().enumerate() {
-        let r = full_tl.row + pi as u32;
-        write_cell(
-            wb,
-            CellCoord {
-                row: r,
-                col: full_tl.col,
-            },
-            CellValue::Text(fname.clone()),
-            page_lbl_style_id,
-        );
-        write_cell(
-            wb,
-            CellCoord {
-                row: r,
-                col: full_tl.col + 1,
-            },
-            CellValue::Text(disp.clone()),
-            page_val_style_id,
-        );
+    for (pi, (name, shown)) in laid.pages.iter().enumerate() {
+        for (i, (f, id)) in [(name, page_lbl_style_id), (shown, page_val_style_id)]
+            .into_iter()
+            .enumerate()
+        {
+            let at = CellCoord {
+                row: full_tl.row + pi as u32,
+                col: full_tl.col + i as u16,
+            };
+            let sid = wear(
+                wb,
+                at,
+                manner.baked.then_some(id),
+                f.format.as_deref(),
+                None,
+            );
+            write_cell(wb, at, f.value.clone(), sid);
+        }
     }
 
     // Materialize Header rows
-    for (hi, hrow) in grid.header_rows.iter().enumerate() {
-        let r = table_top.row + hi as u32;
-        for (ci, (txt, _)) in hrow.iter().enumerate() {
-            let c = table_top.col + ci as u16;
-            let val = if txt.is_empty() {
-                CellValue::Empty
-            } else {
-                CellValue::Text(txt.clone())
-            };
-            write_cell(wb, CellCoord { row: r, col: c }, val, hdr_style_id);
+    if !empty {
+        for (hi, row) in laid.head.iter().enumerate() {
+            for (ci, f) in row.iter().enumerate() {
+                let at = CellCoord {
+                    row: table_top.row + hi as u32,
+                    col: table_top.col + ci as u16,
+                };
+                let sid = wear(
+                    wb,
+                    at,
+                    manner.baked.then_some(hdr_style_id),
+                    f.format.as_deref(),
+                    None,
+                );
+                write_cell(wb, at, f.value.clone(), sid);
+            }
         }
     }
 
     // Materialize Body rows + record cell_entries & expand/collapse buttons
     pt.cell_entries.clear();
     pt.expand_buttons.clear();
-    let body_start_row = table_top.row + grid.header_rows.len() as u32;
-    for (bi, brow) in grid.body_rows.iter().enumerate() {
+    let on_sheet = |c: CellCoord, row: u32| CellCoord {
+        row: row + c.row,
+        col: table_top.col + c.col,
+    };
+    for b in &laid.expands {
+        let mut b = b.clone();
+        b.coord = on_sheet(b.coord, table_top.row);
+        pt.expand_buttons.push(b);
+    }
+    let body_start_row = table_top.row + laid.head.len() as u32;
+    for (bi, line) in laid.lines.iter().enumerate() {
         let r = body_start_row + bi as u32;
-        if brow.is_blank_separator {
+        if empty || line.kind == PivotLine::Blank {
             continue;
         }
-        let is_summary = brow.is_subtotal || brow.is_grand_total;
+        let grand = line.kind == PivotLine::Grand;
+        let is_summary = match line.kind {
+            PivotLine::Grand | PivotLine::Total(_) => true,
+            PivotLine::Head(_) => line.cells.iter().any(|c| c.1.is_row_subtotal),
+            _ => false,
+        };
         let stripe_fill = if is_summary {
             tot_fill_rgb
+        } else if matches!(line.kind, PivotLine::Head(_)) {
+            // Its colours are those of the style: white names would be lost on a white stripe.
+            None
         } else if pt.style.show_row_stripes && bi % 2 == 1 {
             stripe2_rgb
         } else {
             None
         };
         let fg = if is_summary { tot_fg_rgb } else { None };
-        let lbl_sid = intern_pivot_style(
-            wb,
-            is_summary || pt.style.show_row_headers,
-            stripe_fill,
-            fg,
-            None,
-            is_summary,
-            brow.is_grand_total,
-            HorizontalAlign::Left,
-            brow.indent,
-        );
-        for (li, lbl) in brow.row_labels.iter().enumerate() {
-            let c = table_top.col + li as u16;
-            let val = if lbl.is_empty() {
-                CellValue::Empty
-            } else {
-                CellValue::Text(lbl.clone())
-            };
-            write_cell(wb, CellCoord { row: r, col: c }, val, lbl_sid);
-        }
-
-        if let Some((col_off, ref field_name, ref item_label, ref path, depth, collapsed)) =
-            brow.expand_button
-        {
-            pt.expand_buttons.push(PivotExpandButton {
-                coord: CellCoord {
-                    row: r,
-                    col: table_top.col + col_off,
-                },
-                axis: PivotFieldOrientation::RowField,
-                field_name: field_name.clone(),
-                item_label: item_label.clone(),
-                path: path.clone(),
-                depth,
-                collapsed,
-            });
-        }
-
-        for (di, (cv, entry, num_fmt_opt)) in brow.data_cells.iter().enumerate() {
-            let c = table_top.col + grid.first_data_col + di as u16;
-            let coord = CellCoord { row: r, col: c };
-            let bold = is_summary || (pt.style.show_last_column && entry.is_row_grand_total);
-            let data_fill = if is_summary || (entry.is_row_grand_total && pt.style.show_last_column)
-            {
-                tot_fill_rgb
-            } else {
-                stripe_fill
-            };
-            let sid = intern_pivot_style(
+        let lbl_sid = manner.baked.then(|| {
+            intern_pivot_style(
                 wb,
-                bold,
-                data_fill,
+                is_summary || pt.style.show_row_headers,
+                stripe_fill,
                 fg,
-                num_fmt_opt.as_deref(),
+                None,
                 is_summary,
-                brow.is_grand_total,
-                HorizontalAlign::Right,
-                0,
-            );
+                grand,
+                HorizontalAlign::Left,
+                line.indent,
+            )
+        });
+        for (li, f) in line.labels.iter().enumerate() {
+            let at = CellCoord {
+                row: r,
+                col: table_top.col + li as u16,
+            };
+            let sid = wear(wb, at, lbl_sid, f.format.as_deref(), Some(line.indent));
+            write_cell(wb, at, f.value.clone(), sid);
+        }
+        for b in &line.expand {
+            let mut b = b.clone();
+            b.coord = on_sheet(b.coord, r);
+            pt.expand_buttons.push(b);
+        }
+        for (di, (cv, entry, num_fmt)) in line.cells.iter().enumerate() {
+            let coord = CellCoord {
+                row: r,
+                col: table_top.col + laid.label_cols + di as u16,
+            };
+            let last = pt.style.show_last_column && entry.is_row_grand_total;
+            let baked = manner.baked.then(|| {
+                intern_pivot_style(
+                    wb,
+                    is_summary || last,
+                    if is_summary || last {
+                        tot_fill_rgb
+                    } else {
+                        stripe_fill
+                    },
+                    fg,
+                    num_fmt.as_deref(),
+                    is_summary,
+                    grand,
+                    HorizontalAlign::Right,
+                    0,
+                )
+            });
+            let sid = wear(wb, coord, baked, num_fmt.as_deref(), None);
             write_cell(wb, coord, cv.clone(), sid);
             pt.cell_entries.insert(coord, entry.clone());
         }
@@ -5459,13 +5417,26 @@ pub fn refresh_pivot_table(
     // Store lookup metadata for GETPIVOTDATA & OOXML location
     pt.location_bounds = Some((table_top, table_br));
     pt.occupied_bounds = Some((full_tl, full_br));
-    pt.first_header_row = grid.first_header_row;
-    pt.first_data_row = grid.first_data_row;
-    pt.first_data_col = grid.first_data_col;
+    pt.first_header_row = laid.first_header_row;
+    pt.first_data_row = laid.head.len() as u32;
+    pt.first_data_col = laid.label_cols;
+    pt.plan = if empty {
+        PivotPlan::default()
+    } else {
+        laid.plan
+    };
     pt.page_filters = page_levels
         .iter()
-        .zip(grid.page_rows.iter())
-        .map(|(pl, (_, disp))| {
+        .zip(laid.pages.iter())
+        .map(|(pl, (_, shown))| {
+            let disp = match &shown.value {
+                CellValue::Text(t) => t.clone(),
+                _ => pl
+                    .selected_items
+                    .as_ref()
+                    .and_then(|s| s.iter().next().cloned())
+                    .unwrap_or_default(),
+            };
             let allowed = if let Some(ref sel) = pl.selected_items {
                 Some(sel.clone())
             } else if !pl.hidden_items.is_empty() {
@@ -5483,7 +5454,7 @@ pub fn refresh_pivot_table(
             } else {
                 None
             };
-            (pl.key.clone(), allowed, disp.clone())
+            (pl.key.clone(), allowed, disp)
         })
         .collect();
     pt.axis_aliases.clear();
@@ -5499,6 +5470,66 @@ pub fn refresh_pivot_table(
 
     wb.restore_pivot_table_direct(pt);
     Ok(dirty_coords)
+}
+
+/// An item of a field: its label, and how a cell shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PivotItem {
+    pub label: String,
+    pub value: CellValue,
+    pub format: Option<String>,
+}
+
+/// The items of a field in the order a PivotTable lists them, also of one it does not
+/// use. Of a date in several groups, the innermost counts.
+pub fn pivot_field_items(wb: &Workbook, pivot_id: u32, field: &str) -> Vec<PivotItem> {
+    let Some(pt) = wb.get_pivot_table(pivot_id) else {
+        return Vec::new();
+    };
+    let Some(cache) = wb.get_pivot_cache(pt.cache_id) else {
+        return Vec::new();
+    };
+    let mut one = pt.clone();
+    one.fields.retain(|f| f.name.eq_ignore_ascii_case(field));
+    match one.fields.first_mut() {
+        Some(f) => f.orientation = PivotFieldOrientation::RowField,
+        None => one
+            .fields
+            .push(PivotFieldSpec::new(field, PivotFieldOrientation::RowField)),
+    }
+    let date_1904 = wb.date_1904();
+    let levels = build_axis_levels(date_1904, cache, &one, PivotFieldOrientation::RowField);
+    let Some(level) = levels.ok().and_then(|mut l| l.pop()) else {
+        return Vec::new();
+    };
+    let mut keys: HashMap<String, SortBucketKey> = HashMap::new();
+    for v in cache
+        .records
+        .iter()
+        .filter_map(|r| r.get(level.cache_field_idx))
+    {
+        let (label, key) = eval_field_item(v, &level.level_kind, date_1904);
+        keys.entry(label).or_insert(key);
+    }
+    let mut all: Vec<(usize, SortBucketKey, String)> = keys
+        .into_iter()
+        .map(|(label, key)| {
+            let at = level.item_order.iter().position(|o| *o == label);
+            (at.unwrap_or(usize::MAX), key, label)
+        })
+        .collect();
+    all.sort();
+    let words = pivot_manner().words;
+    all.into_iter()
+        .map(|(_, _, label)| {
+            let f = layout::face(&level, &label, &words);
+            PivotItem {
+                label,
+                value: f.value,
+                format: f.format,
+            }
+        })
+        .collect()
 }
 
 /// Rebuilds a PivotTable's `cell_entries` and `axis_aliases` after OOXML load without altering
@@ -5524,6 +5555,7 @@ pub(crate) fn rebuild_loaded_pivot_index(
             dst.axis_aliases = rebuilt.axis_aliases;
             dst.page_filters = rebuilt.page_filters;
             dst.expand_buttons = rebuilt.expand_buttons;
+            dst.plan = rebuilt.plan;
             if dst.location_bounds.is_none() {
                 dst.location_bounds = rebuilt.location_bounds;
             }
@@ -5672,7 +5704,7 @@ pub fn resolve_getpivotdata(
     //   a subtotal on Region has exact row_items=[(Region, "East")] and 0 col_items!)
     let mut best_match: Option<&PivotCellEntry> = None;
     for entry in pt.cell_entries.values() {
-        if entry.data_field_idx != df_idx {
+        if entry.data_field_idx != df_idx || entry.is_row_blank_parent {
             continue;
         }
         let mut all_entry_items: HashMap<&str, &str> = HashMap::new();
@@ -6092,8 +6124,13 @@ pub fn extract_pivot_drilldown(
         )));
     };
 
-    let row_levels = build_axis_levels(cache, pt, PivotFieldOrientation::RowField)?;
-    let col_levels = build_axis_levels(cache, pt, PivotFieldOrientation::ColumnField)?;
+    let row_levels = build_axis_levels(wb.date_1904(), cache, pt, PivotFieldOrientation::RowField)?;
+    let col_levels = build_axis_levels(
+        wb.date_1904(),
+        cache,
+        pt,
+        PivotFieldOrientation::ColumnField,
+    )?;
     let active_slicers: Vec<&PivotSlicer> = wb
         .pivot_slicers()
         .iter()
@@ -6197,7 +6234,29 @@ pub fn extract_pivot_drilldown(
             "PivotCache has no database columns for drill-down".into(),
         ));
     }
-    let num_formats: Vec<Option<String>> = db_cols.iter().map(|(_, _, nf)| nf.clone()).collect();
+    // A file does not keep the formats of the source: its first record has them.
+    let first = match cache.source_table.as_deref() {
+        Some(name) => wb
+            .find_table_by_name(name)
+            .map(|(i, t)| (wb.sheet_by_index(i), t.range.0)),
+        None => cache
+            .source_range
+            .and_then(|(tl, _)| Some((wb.sheet(&cache.source_sheet).ok()?, tl))),
+    };
+    let of_source = |i: usize| {
+        let (ws, tl) = first?;
+        let at = CellCoord {
+            row: tl.row + 1,
+            col: tl.col.checked_add(i as u16)?,
+        };
+        let id = ws.effective_style_id(at);
+        let f = &wb.styles().get(id).num_format;
+        (!f.is_empty() && !f.eq_ignore_ascii_case("general")).then(|| f.clone())
+    };
+    let num_formats: Vec<Option<String>> = db_cols
+        .iter()
+        .map(|(i, _, nf)| nf.clone().or_else(|| of_source(*i)))
+        .collect();
 
     let mut rows: Vec<Vec<PivotCacheValue>> = Vec::new();
     for rec in &cache.records {

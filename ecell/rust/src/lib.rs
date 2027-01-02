@@ -14903,8 +14903,14 @@ fn parse_pivot_field_list_py(val: &Bound<'_, PyAny>) -> PyResult<Vec<PivotFieldS
             .filter(|v| !v.is_none())
             .map(|v| v.extract())
             .transpose()?;
+        if let Some(v) = d.get_item("subtotals_below")?.filter(|v| !v.is_none()) {
+            spec.subtotals_below = v.extract()?;
+        }
         if let Some(v) = d.get_item("repeat_labels")?.filter(|v| !v.is_none()) {
             spec.repeat_labels = v.extract()?;
+        }
+        if let Some(v) = d.get_item("item_order")?.filter(|v| !v.is_none()) {
+            spec.item_order = v.extract()?;
         }
         if let Some(v) = d.get_item("insert_blank_line")?.filter(|v| !v.is_none()) {
             spec.insert_blank_line = v.extract()?;
@@ -15365,6 +15371,8 @@ fn pivot_table_to_py_dict(py: Python<'_>, pt: &PivotTable) -> PyResult<Py<PyDict
             fd.set_item("sort_by_data_field", &f.sort_by_data_field)?;
             fd.set_item("num_format", &f.num_format)?;
             fd.set_item("repeat_labels", f.repeat_labels)?;
+            fd.set_item("subtotals_below", f.subtotals_below)?;
+            fd.set_item("item_order", &f.item_order)?;
             let grp = f
                 .grouping
                 .as_ref()
@@ -15438,6 +15446,19 @@ fn pivot_table_to_py_dict(py: Python<'_>, pt: &PivotTable) -> PyResult<Py<PyDict
         })
         .collect::<PyResult<_>>()?;
     d.set_item("expand_buttons", expand_btns)?;
+    // Rows, first and last of each run, whose names leave room for the buttons of the groups.
+    let mut beside: Vec<(u32, u32)> = Vec::new();
+    if let Some((tl, br)) = pt.location_bounds {
+        for row in tl.row..=br.row {
+            if pt.is_beside_buttons(CellCoord { row, col: tl.col }) {
+                match beside.last_mut() {
+                    Some(run) if run.1 + 1 == row => run.1 = row,
+                    _ => beside.push((row, row)),
+                }
+            }
+        }
+    }
+    d.set_item("beside_buttons", beside)?;
 
     let st = PyDict::new(py);
     st.set_item("name", &pt.style.name)?;
@@ -16385,6 +16406,6 @@ mod tests {
         assert_eq!(MAX_ROWS, 1_048_576);
         assert_eq!(MAX_COLS, 16_384);
         assert_eq!(grid_limits(), (1_048_576, 16_384));
-        assert_eq!(version(), "0.1.10");
+        assert_eq!(version(), "0.1.11");
     }
 }

@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "hms_excel_core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "aes",
  "base64",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "hms_office_core"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "base64",
  "cfb",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "hms_shared"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "base64",
  "flate2",

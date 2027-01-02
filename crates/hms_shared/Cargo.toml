@@ -1,6 +1,6 @@
 [package]
 name = "hms_shared"
-version = "0.1.10"
+version = "0.1.11"
 edition = "2021"
 description = "Excel calculation and chart engines shared by hms_office_core and hms_excel_core"
 
